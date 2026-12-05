@@ -33,12 +33,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.data.repository.AuthorBooksRepository
@@ -95,6 +97,7 @@ fun AuthorBooksRouteScreen(
             item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                 AuthorHeader(
                     author = author,
+                    avatar = profile.avatar,
                     count = books.size,
                     bio = profile.bio,
                 )
@@ -131,6 +134,7 @@ fun AuthorBooksRouteScreen(
 @Composable
 private fun AuthorHeader(
     author: String,
+    avatar: String,
     count: Int,
     bio: String,
 ) {
@@ -147,11 +151,20 @@ private fun AuthorHeader(
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = author.take(1).ifBlank { stringResource(R.string.author).take(1) },
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            if (avatar.isNotBlank()) {
+                AsyncImage(
+                    model = avatar,
+                    contentDescription = author,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Text(
+                    text = author.take(1).ifBlank { stringResource(R.string.author).take(1) },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
         }
         Text(
             text = author,
@@ -159,7 +172,7 @@ private fun AuthorHeader(
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            text = stringResource(R.string.book_count, count),
+            text = "书架作品 · $count",
             modifier = Modifier.padding(top = 2.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
