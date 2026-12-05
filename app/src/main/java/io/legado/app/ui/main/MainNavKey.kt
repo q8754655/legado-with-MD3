@@ -220,6 +220,9 @@ data class MainRouteSearch(
 ) : MainRoute
 
 @Serializable
+data class MainRouteAuthorBooks(val author: String) : MainRoute
+
+@Serializable
 data class MainRouteBookInfo(
     val name: String?,
     val author: String?,
