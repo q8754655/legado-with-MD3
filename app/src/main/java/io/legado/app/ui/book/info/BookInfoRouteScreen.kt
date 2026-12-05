@@ -193,7 +193,10 @@ fun BookInfoRouteScreen(
 
                 is BookInfoEffect.OpenFile -> activity.openFileUri(effect.uri, effect.mimeType)
                 is BookInfoEffect.RunSourceCallback -> {
-                    runSourceCallback(activity, effect, viewModel, onOpenSearch, onOpenAuthor)
+                    runSourceCallback(activity, effect, viewModel, onOpenSearch)
+                }
+                is BookInfoEffect.OpenAuthor -> {
+                    onOpenAuthor(effect.author)
                 }
 
                 is BookInfoEffect.RunIntroJs -> {
@@ -311,10 +314,6 @@ private fun runSourceCallback(
                 onOpenSearch(action.keyword)
             }
 
-            is BookInfoCallbackAction.OpenAuthor -> {
-                onOpenAuthor(action.author)
-            }
-
             is BookInfoCallbackAction.ShareText -> {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     putExtra(Intent.EXTRA_TEXT, action.text)
@@ -343,7 +342,6 @@ private fun runSourceCallback(
 private val BookInfoCallbackAction.resultText: String?
     get() = when (this) {
         is BookInfoCallbackAction.Search -> keyword
-        is BookInfoCallbackAction.OpenAuthor -> author
         is BookInfoCallbackAction.ShareText -> text
         is BookInfoCallbackAction.CopyText -> text
         BookInfoCallbackAction.ClearCache -> null
