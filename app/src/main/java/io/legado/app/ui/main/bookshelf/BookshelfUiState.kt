@@ -69,6 +69,9 @@ sealed interface BookshelfIntent {
     data object InvertVisibleSelection : BookshelfIntent
     data class ToggleBookSelection(val bookUrl: String) : BookshelfIntent
     data class SetInFolderRoot(val value: Boolean) : BookshelfIntent
+
+    /** 文件夹卡片层拖动排序：[groupOrders] 为 分组ID 到新 order 的映射 */
+    data class ReorderGroups(val groupOrders: List<Pair<Long, Int>>) : BookshelfIntent
     data class MoveBooksToGroup(val bookUrls: Set<String>, val groupId: Long) : BookshelfIntent
     data class DownloadBooks(val bookUrls: Set<String>, val allChapters: Boolean = false) : BookshelfIntent
 
