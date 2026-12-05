@@ -413,6 +413,20 @@ fun BookshelfScreen(
     val selectedBookUrls = uiState.selectedBookUrls
     val isInFolderRoot = uiState.isInFolderRoot
     val bookGroupStyle = uiState.bookGroupStyle
+    // 两级文件夹导航：null=频道层；非 null=该频道下的分类层
+    var folderChannel by rememberSaveable { mutableStateOf<String?>(null) }
+    // 派生：folder root 当前该显示的分组（保留其在 uiState.groups 中的原始下标，供 pager 定位）
+    val folderGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> = remember(
+        uiState.groups, folderChannel
+    ) {
+        uiState.groups.mapIndexedNotNull { idx, g ->
+            val isChannel = !g.groupName.contains('·')
+            val inChannelLayer = folderChannel == null && isChannel
+            val inCatLayer = folderChannel != null &&
+                    g.groupName.startsWith(folderChannel + "·") && !isChannel
+            if (inChannelLayer || inCatLayer) idx to g else null
+        }
+    }
 
     val transitionState = remember { SeekableTransitionState(isInFolderRoot) }
     val folderTransition = rememberTransition(transitionState, label = "FolderTransition")
@@ -420,6 +434,9 @@ fun BookshelfScreen(
         if (transitionState.targetState != isInFolderRoot) {
             transitionState.animateTo(isInFolderRoot)
         }
+    }
+    LaunchedEffect(isInFolderRoot) {
+        if (!isInFolderRoot) folderChannel = null
     }
 
     val groupOrderKey = remember(uiState.groups) { uiState.groups.map { it.groupId } }
@@ -551,6 +568,11 @@ fun BookshelfScreen(
         } catch (e: CancellationException) {
             transitionState.animateTo(false)
         }
+    }
+    // 分类层再按返回：先回频道层（不退出 folder root）；频道层按返回才真的退出
+    BackHandler(enabled = bookGroupStyle == 2 && isInFolderRoot && folderChannel != null && !isEditMode) {
+        folderChannel = null
+        scope.launch { folderGridState.animateScrollToItem(0) }
     }
 
     val configuration = LocalConfiguration.current
@@ -972,8 +994,11 @@ fun BookshelfScreen(
                         showFastScroll = uiState.settings.showBookshelfFastScroller
                     ) {
                         itemsIndexed(
-                            uiState.groups,
-                            key = { _, it -> it.groupId }) { index, group ->
+                            folderGroups,
+                            key = { _, pair -> pair.second.groupId }) { index, pair ->
+                            val group = pair.second
+                            val realIndex = pair.first
+                            val isChannelGroup = !group.groupName.contains('·')
                             // 私密分组在文件夹根目录也不露出预览封面与书籍数量
                             val groupLocked = uiState.isGroupLocked(group)
                             val countText = if (uiState.settings.showBookCount && !groupLocked) {
@@ -998,8 +1023,13 @@ fun BookshelfScreen(
                                     titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
                                     coverShadow = uiState.settings.bookshelfCoverShadow,
                                     onClick = {
-                                        scope.launch { pagerState.scrollToPage(index) }
-                                        onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                        if (folderChannel == null && isChannelGroup) {
+                                            folderChannel = group.groupName
+                                            scope.launch { folderGridState.animateScrollToItem(0) }
+                                        } else {
+                                            scope.launch { pagerState.scrollToPage(realIndex) }
+                                            onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                        }
                                     },
                                     onLongClick = {
                                         onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
@@ -1019,8 +1049,13 @@ fun BookshelfScreen(
                                     titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
                                     coverShadow = uiState.settings.bookshelfCoverShadow,
                                     onClick = {
-                                        scope.launch { pagerState.scrollToPage(index) }
-                                        onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                        if (folderChannel == null && isChannelGroup) {
+                                            folderChannel = group.groupName
+                                            scope.launch { folderGridState.animateScrollToItem(0) }
+                                        } else {
+                                            scope.launch { pagerState.scrollToPage(realIndex) }
+                                            onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                        }
                                     },
                                     onLongClick = {
                                         onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
