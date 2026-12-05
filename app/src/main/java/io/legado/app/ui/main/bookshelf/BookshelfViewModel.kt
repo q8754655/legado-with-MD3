@@ -844,6 +844,7 @@ class BookshelfViewModel(
             BookshelfIntent.InvertVisibleSelection -> invertVisibleSelection()
             is BookshelfIntent.ToggleBookSelection -> toggleBookSelection(intent.bookUrl)
             is BookshelfIntent.SetInFolderRoot -> setInFolderRoot(intent.value)
+            is BookshelfIntent.ReorderGroups -> reorderGroups(intent.groupOrders)
             is BookshelfIntent.MoveBooksToGroup -> moveBooksToGroup(intent.bookUrls, intent.groupId)
             is BookshelfIntent.DownloadBooks -> downloadBooks(intent.bookUrls, intent.allChapters)
             is BookshelfIntent.DeleteBooks -> deleteBooks(intent.bookUrls, intent.deleteOriginal)
@@ -1064,6 +1065,22 @@ class BookshelfViewModel(
             isEditMode -> bookshelfTitle
             upBooksCount > 0 -> "$baseTitle ($upBooksCount)"
             else -> baseTitle
+        }
+    }
+
+    /**
+     * 文件夹卡片层拖动排序：只更新本次可见分组的 order，保留隐藏分组的相对位置。
+     */
+    private fun reorderGroups(groupOrders: List<Pair<Long, Int>>) {
+        viewModelScope.launch {
+            val newOrders = groupOrders.toMap()
+            if (newOrders.isEmpty()) return@launch
+            val updates = allGroupsFlow.value
+                .filter { it.groupId in newOrders }
+                .map { it.copy(order = newOrders.getValue(it.groupId)) }
+            if (updates.isNotEmpty()) {
+                bookGroupRepository.update(*updates.toTypedArray())
+            }
         }
     }
 
