@@ -1638,7 +1638,7 @@ class BookInfoViewModel(
                 event = if (longClick) SourceCallBack.LONG_CLICK_AUTHOR else SourceCallBack.CLICK_AUTHOR,
                 source = bookSource,
                 book = book.uiCopy(),
-                action = BookInfoCallbackAction.Search(author ?: book.author),
+                action = BookInfoCallbackAction.OpenAuthor(author ?: book.author),
             )
         )
     }
