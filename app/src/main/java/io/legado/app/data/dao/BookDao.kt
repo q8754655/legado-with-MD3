@@ -846,6 +846,10 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE name = :name and author = :author")
     fun getBook(name: String, author: String): Book?
 
+    /** 作者作品页：按作者精确匹配，最近阅读在前 */
+    @Query("SELECT * FROM books WHERE author = :author ORDER BY durChapterTime DESC")
+    fun flowByAuthor(author: String): Flow<List<Book>>
+
     @Query("""select distinct bs.* from books, book_sources bs 
         where origin == bookSourceUrl and origin not like '${BookType.localTag}%' 
         and origin not like '${BookType.webDavTag}%'""")
