@@ -292,6 +292,8 @@ sealed interface BookInfoIntent {
 }
 
 sealed interface BookInfoEffect {
+    /** 详情页点作者：直达作者作品页，不依赖书源回调（本地书没有书源时也能进） */
+    data class OpenAuthor(val author: String) : BookInfoEffect
     data class ShowMessage(val message: String) : BookInfoEffect
 
     /** 交给宿主弹出系统生物验证框（需要 FragmentActivity） */
@@ -368,7 +370,6 @@ sealed interface BookInfoEffect {
 
 sealed interface BookInfoCallbackAction {
     data class Search(val keyword: String) : BookInfoCallbackAction
-    data class OpenAuthor(val author: String) : BookInfoCallbackAction
     data class ShareText(val chooserTitle: String, val text: String) : BookInfoCallbackAction
     data class CopyText(val text: String) : BookInfoCallbackAction
     data object ClearCache : BookInfoCallbackAction
