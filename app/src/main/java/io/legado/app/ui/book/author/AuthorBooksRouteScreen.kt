@@ -40,8 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
-import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
+import io.legado.app.data.repository.AuthorBooksRepository
+import io.legado.app.data.repository.AuthorProfile
+import io.legado.app.data.repository.AuthorProfileRepository
 import io.legado.app.ui.widget.components.image.cover.BookshelfCover
 
 /**
@@ -56,7 +58,8 @@ fun AuthorBooksRouteScreen(
     onOpenBook: (Book) -> Unit,
 ) {
     val context = LocalContext.current
-    val books by appDb.bookDao.flowByAuthor(author)
+    val booksRepository = remember { AuthorBooksRepository() }
+    val books by booksRepository.flowByAuthor(author)
         .collectAsStateWithLifecycle(initialValue = emptyList())
     var profile by remember(author) { mutableStateOf(AuthorProfile(author = author)) }
 
