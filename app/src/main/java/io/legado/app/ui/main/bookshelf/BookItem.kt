@@ -511,7 +511,7 @@ fun BookGroupItemGrid(
                 cornerRadius = if (immersive) 0.dp else 4.dp,
             )
         },
-        title = group.groupName,
+        title = group.displayName,
         accessibilityLabel = groupAccessibilityLabel(group.groupName, countText),
         modifier = modifier,
         titleSmallFont = titleSmallFont,
@@ -573,7 +573,7 @@ fun BookGroupItemList(
                 modifier = it,
             )
         },
-        title = group.groupName,
+        title = group.displayName,
         subTitle = countText,
         descAnnotated = descAnnotated,
         accessibilityLabel = groupAccessibilityLabel(
