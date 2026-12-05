@@ -435,9 +435,6 @@ fun BookshelfScreen(
             transitionState.animateTo(isInFolderRoot)
         }
     }
-    LaunchedEffect(isInFolderRoot) {
-        if (!isInFolderRoot) folderChannel = null
-    }
 
     val groupOrderKey = remember(uiState.groups) { uiState.groups.map { it.groupId } }
     val pagerState = key(groupOrderKey) {
