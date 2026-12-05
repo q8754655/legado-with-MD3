@@ -166,6 +166,7 @@ import io.legado.app.ui.widget.components.reorderAccessibility
 import io.legado.app.ui.widget.components.tabRow.AppTabRow
 import io.legado.app.ui.widget.components.tabRow.AppTabRowIconButton
 import io.legado.app.ui.widget.components.text.AppText
+import io.legado.app.utils.move
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarScrollBehavior
@@ -427,6 +428,10 @@ fun BookshelfScreen(
             if (inChannelLayer || inCatLayer) idx to g else null
         }
     }
+    // 文件夹卡片层拖动排序的本地镜像；order 槽位在拖动前固定，拖完按槽位写回数据库
+    var folderDisplayGroups by remember { mutableStateOf(folderGroups) }
+    var folderSlotOrders by remember { mutableStateOf(folderGroups.map { it.second.order }) }
+    val folderHapticFeedback = LocalHapticFeedback.current
 
     val transitionState = remember { SeekableTransitionState(isInFolderRoot) }
     val folderTransition = rememberTransition(transitionState, label = "FolderTransition")
@@ -444,6 +449,28 @@ fun BookshelfScreen(
         )
     }
     val folderGridState = rememberLazyGridState()
+    val folderReorderState = rememberReorderableLazyGridState(folderGridState) { from, to ->
+        folderDisplayGroups = folderDisplayGroups.toMutableList().apply {
+            move(from.index, to.index)
+        }
+    }
+    fun commitFolderDisplayOrder() {
+        val updates = folderDisplayGroups.mapIndexed { index, pair ->
+            pair.second.groupId to folderSlotOrders.getOrElse(index) { pair.second.order }
+        }
+        onIntent(BookshelfIntent.ReorderGroups(updates))
+    }
+    LaunchedEffect(folderGroups) {
+        if (!folderReorderState.isAnyItemDragging) {
+            folderDisplayGroups = folderGroups
+            folderSlotOrders = folderGroups.map { it.second.order }
+        }
+    }
+    LaunchedEffect(folderReorderState.isAnyItemDragging) {
+        if (!folderReorderState.isAnyItemDragging && folderDisplayGroups.isNotEmpty()) {
+            commitFolderDisplayOrder()
+        }
+    }
     val standaloneSearchGridState = rememberLazyGridState()
     val groupGridStates = mutableMapOf<Long, LazyGridState>()
     uiState.groups.forEach { group ->
@@ -991,7 +1018,7 @@ fun BookshelfScreen(
                         showFastScroll = uiState.settings.showBookshelfFastScroller
                     ) {
                         itemsIndexed(
-                            folderGroups,
+                            folderDisplayGroups,
                             key = { _, pair -> pair.second.groupId }) { index, pair ->
                             val group = pair.second
                             val realIndex = pair.first
@@ -1010,54 +1037,83 @@ fun BookshelfScreen(
                             } else {
                                 uiState.groupPreviews[group.groupId] ?: emptyList()
                             }
-                            if (bookshelfFolderLayoutMode == 0) {
-                                BookGroupItemList(
-                                    settings = uiState.settings,
-                                    group = group,
-                                    previewBooks = previewBooks,
-                                    countText = countText,
-                                    isCompact = uiState.settings.bookshelfLayoutCompact,
-                                    titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
-                                    coverShadow = uiState.settings.bookshelfCoverShadow,
-                                    onClick = {
-                                        if (folderChannel == null && isChannelGroup) {
-                                            folderChannel = group.groupName
-                                            scope.launch { folderGridState.animateScrollToItem(0) }
-                                        } else {
-                                            scope.launch { pagerState.scrollToPage(realIndex) }
-                                            onIntent(BookshelfIntent.SetInFolderRoot(false))
+                            ReorderableItem(
+                                state = folderReorderState,
+                                key = group.groupId
+                            ) {
+                                val dragModifier = Modifier
+                                    .reorderAccessibility(
+                                        index = index,
+                                        itemCount = folderDisplayGroups.size
+                                    ) { from, to ->
+                                        folderDisplayGroups = folderDisplayGroups.toMutableList().apply {
+                                            move(from, to)
                                         }
-                                    },
-                                    onLongClick = {
-                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
-                                    },
-                                    onBookClick = { book -> openBook(book, null) }
-                                )
-                            } else {
-                                BookGroupItemGrid(
-                                    settings = uiState.settings,
-                                    group = group,
-                                    previewBooks = previewBooks,
-                                    countText = countText,
-                                    gridStyle = uiState.settings.bookshelfGridLayout,
-                                    immersive = folderImmersive,
-                                    titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
-                                    titleCenter = uiState.settings.bookshelfTitleCenter,
-                                    titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
-                                    coverShadow = uiState.settings.bookshelfCoverShadow,
-                                    onClick = {
-                                        if (folderChannel == null && isChannelGroup) {
-                                            folderChannel = group.groupName
-                                            scope.launch { folderGridState.animateScrollToItem(0) }
-                                        } else {
-                                            scope.launch { pagerState.scrollToPage(realIndex) }
-                                            onIntent(BookshelfIntent.SetInFolderRoot(false))
-                                        }
-                                    },
-                                    onLongClick = {
-                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
+                                        commitFolderDisplayOrder()
                                     }
-                                )
+                                    .longPressDraggableHandle(
+                                        onDragStarted = {
+                                            folderHapticFeedback.performHapticFeedback(
+                                                HapticFeedbackType.GestureThresholdActivate
+                                            )
+                                        },
+                                        onDragStopped = {
+                                            folderHapticFeedback.performHapticFeedback(
+                                                HapticFeedbackType.GestureEnd
+                                            )
+                                        }
+                                    )
+                                if (bookshelfFolderLayoutMode == 0) {
+                                    BookGroupItemList(
+                                        settings = uiState.settings,
+                                        group = group,
+                                        previewBooks = previewBooks,
+                                        countText = countText,
+                                        isCompact = uiState.settings.bookshelfLayoutCompact,
+                                        titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
+                                        coverShadow = uiState.settings.bookshelfCoverShadow,
+                                        modifier = dragModifier,
+                                        onClick = {
+                                            if (folderChannel == null && isChannelGroup) {
+                                                folderChannel = group.groupName
+                                                scope.launch { folderGridState.animateScrollToItem(0) }
+                                            } else {
+                                                scope.launch { pagerState.scrollToPage(realIndex) }
+                                                onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
+                                        },
+                                        onBookClick = { book -> openBook(book, null) }
+                                    )
+                                } else {
+                                    BookGroupItemGrid(
+                                        settings = uiState.settings,
+                                        group = group,
+                                        previewBooks = previewBooks,
+                                        countText = countText,
+                                        gridStyle = uiState.settings.bookshelfGridLayout,
+                                        immersive = folderImmersive,
+                                        titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
+                                        titleCenter = uiState.settings.bookshelfTitleCenter,
+                                        titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
+                                        coverShadow = uiState.settings.bookshelfCoverShadow,
+                                        modifier = dragModifier,
+                                        onClick = {
+                                            if (folderChannel == null && isChannelGroup) {
+                                                folderChannel = group.groupName
+                                                scope.launch { folderGridState.animateScrollToItem(0) }
+                                            } else {
+                                                scope.launch { pagerState.scrollToPage(realIndex) }
+                                                onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
