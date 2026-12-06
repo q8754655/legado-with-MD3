@@ -866,38 +866,52 @@ fun BookItem(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.TopStart,
                             ) {
-                                androidx.compose.material3.Surface(
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                                        topStart = 8.dp, topEnd = 0.dp,
-                                        bottomStart = 0.dp, bottomEnd = 0.dp,
-                                    ),
-                                    color = androidx.compose.ui.graphics.Color(0xDD212121),
-                                    modifier = Modifier.padding(0.dp),
+                                androidx.compose.foundation.Canvas(
+                                    modifier = Modifier.size(28.dp, 29.dp),
                                 ) {
-                                    androidx.compose.foundation.layout.Column(
-                                        modifier = Modifier.padding(
-                                            start = 4.dp, end = 5.dp, top = 3.dp, bottom = 2.dp
-                                        ),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        // 图钉横杠
-                                        androidx.compose.foundation.layout.Box(
-                                            modifier = Modifier
-                                                .size(width = 12.dp, height = 2.dp)
-                                                .background(androidx.compose.ui.graphics.Color.White)
-                                        )
-                                        // 向上箭头
-                                        androidx.compose.material3.Text(
-                                            text = "\u2191",
-                                            color = androidx.compose.ui.graphics.Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            lineHeight = androidx.compose.ui.unit.TextUnit(
-                                                14f, androidx.compose.ui.unit.TextUnitType.Sp
-                                            ),
-                                        )
+                                    val w = size.width
+                                    val h = size.height
+                                    val gray = androidx.compose.ui.graphics.Color(0xFF4C4C4C)
+                                    val white = androidx.compose.ui.graphics.Color.White
+                                    // 深灰底：左上圆角，右下角斜切（仿起点）
+                                    val bg = androidx.compose.ui.graphics.Path().apply {
+                                        val r = 6.dp.toPx()
+                                        val cut = 7.dp.toPx()
+                                        moveTo(0f, r)
+                                        quadraticTo(0f, 0f, r, 0f)
+                                        lineTo(w, 0f)
+                                        lineTo(w, h - cut)
+                                        lineTo(w - cut, h)
+                                        lineTo(0f, h)
+                                        close()
                                     }
+                                    drawPath(bg, gray)
+                                    // 横杠
+                                    val barY = 8.dp.toPx()
+                                    val barHalf = 6.dp.toPx()
+                                    drawLine(
+                                        white,
+                                        start = androidx.compose.ui.geometry.Offset(w / 2f - barHalf, barY),
+                                        end = androidx.compose.ui.geometry.Offset(w / 2f + barHalf, barY),
+                                        strokeWidth = 2.dp.toPx(),
+                                    )
+                                    // 实心三角箭头 + 竖杆
+                                    val headTop = 12.dp.toPx()
+                                    val headBottom = 18.dp.toPx()
+                                    val headHalf = 6.dp.toPx()
+                                    val stemHalf = 1.6.dp.toPx()
+                                    val stemBottom = 25.dp.toPx()
+                                    val arrow = androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(w / 2f, headTop)
+                                        lineTo(w / 2f + headHalf, headBottom)
+                                        lineTo(w / 2f + stemHalf, headBottom)
+                                        lineTo(w / 2f + stemHalf, stemBottom)
+                                        lineTo(w / 2f - stemHalf, stemBottom)
+                                        lineTo(w / 2f - stemHalf, headBottom)
+                                        lineTo(w / 2f - headHalf, headBottom)
+                                        close()
+                                    }
+                                    drawPath(arrow, white)
                                 }
                             }
                         }
