@@ -183,6 +183,23 @@ class BookRepository(
         }
     }
 
+    // 置顶/取消置顶（供书架长按面板调用，UI 层不直连 DAO）
+    suspend fun togglePin(bookUrl: String) {
+        val book = getBook(bookUrl) ?: return
+        update(book.copy(isPinned = !book.isPinned))
+    }
+
+    // 从书架移除（仅删书架记录）
+    suspend fun deleteBook(book: Book) {
+        bookDao.delete(book)
+    }
+
+    // 切换更新提醒
+    suspend fun toggleUpdateReminder(bookUrl: String) {
+        val book = getBook(bookUrl) ?: return
+        update(book.copy(canUpdate = !book.canUpdate))
+    }
+
     suspend fun update(vararg book: Book) {
         withContext(Dispatchers.IO) {
             bookDao.update(*book)
