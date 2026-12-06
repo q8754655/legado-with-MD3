@@ -177,8 +177,8 @@ private fun AuthorHeader(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        var bioExpanded by remember(bio) { mutableStateOf(false) }
         if (bio.isNotBlank()) {
-            var bioExpanded by remember { mutableStateOf(false) }
             Text(
                 text = bio,
                 modifier = Modifier
@@ -190,11 +190,11 @@ private fun AuthorHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = if (bioExpanded) "收起" else "更多",
+                text = if (bioExpanded) "▲ 收起" else "▼ 更多",
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .clickable { bioExpanded = !bioExpanded },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
