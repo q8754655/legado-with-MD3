@@ -868,20 +868,36 @@ fun BookItem(
                             ) {
                                 androidx.compose.material3.Surface(
                                     shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                                        topStart = 6.dp, topEnd = 0.dp,
-                                        bottomStart = 0.dp, bottomEnd = 6.dp,
+                                        topStart = 8.dp, topEnd = 0.dp,
+                                        bottomStart = 0.dp, bottomEnd = 0.dp,
                                     ),
                                     color = androidx.compose.ui.graphics.Color(0xDD212121),
                                     modifier = Modifier.padding(0.dp),
                                 ) {
-                                    androidx.compose.material3.Text(
-                                        text = "\u2191",
-                                        color = androidx.compose.ui.graphics.Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        modifier = Modifier.padding(start = 3.dp, end = 3.dp, top = 1.dp, bottom = 1.dp),
-                                    )
+                                    androidx.compose.foundation.layout.Column(
+                                        modifier = Modifier.padding(
+                                            start = 4.dp, end = 5.dp, top = 3.dp, bottom = 2.dp
+                                        ),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        // 图钉横杠
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier
+                                                .size(width = 12.dp, height = 2.dp)
+                                                .background(androidx.compose.ui.graphics.Color.White)
+                                        )
+                                        // 向上箭头
+                                        androidx.compose.material3.Text(
+                                            text = "\u2191",
+                                            color = androidx.compose.ui.graphics.Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            lineHeight = androidx.compose.ui.unit.TextUnit(
+                                                14f, androidx.compose.ui.unit.TextUnitType.Sp
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
