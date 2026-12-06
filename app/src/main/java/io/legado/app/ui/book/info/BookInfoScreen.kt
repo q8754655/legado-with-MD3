@@ -1425,27 +1425,40 @@ private fun BookInfoHeader(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 authorLabels.forEach { author ->
-                                    AnimatedTextLine(
-                                        text = author,
-                                        style = LegadoTheme.typography.bodyLarge,
-                                        color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.combinedClickable(
-                                            onClick = { onAuthorClick(false, author) },
-                                            onLongClick = { onAuthorClick(true, author) }
+                                    Box(
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .combinedClickable(
+                                                onClick = { onAuthorClick(false, author) },
+                                                onLongClick = { onAuthorClick(true, author) }
+                                            ),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        AnimatedTextLine(
+                                            text = author,
+                                            style = LegadoTheme.typography.bodyLarge,
+                                            color = LegadoTheme.colorScheme.onSurfaceVariant,
                                         )
-                                    )
+                                    }
                                 }
                             }
                         } else {
-                            AnimatedTextLine(
-                                text = stringResource(R.string.author_show, book.realAuthor),
-                                style = LegadoTheme.typography.bodyLarge,
-                                color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = { onAuthorClick(false, null) },
-                                    onLongClick = { onAuthorClick(true, null) }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 40.dp)
+                                    .combinedClickable(
+                                        onClick = { onAuthorClick(false, book.realAuthor) },
+                                        onLongClick = { onAuthorClick(true, book.realAuthor) }
+                                    ),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                AnimatedTextLine(
+                                    text = stringResource(R.string.author_show, book.realAuthor),
+                                    style = LegadoTheme.typography.bodyLarge,
+                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
                                 )
-                            )
+                            }
                         }
                         AnimatedTextLine(
                             text = stringResource(R.string.origin_show, book.originName),
