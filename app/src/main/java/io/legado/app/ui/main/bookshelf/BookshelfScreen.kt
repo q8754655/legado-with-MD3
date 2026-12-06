@@ -431,14 +431,27 @@ fun BookshelfScreen(
     // Tab 样式：顶栏只露频道（起点/番茄/刺猬猫/非起点），频道内先露题材文件夹
     var tabChannel by rememberSaveable { mutableStateOf<String?>(null) }
     var tabShowCategories by rememberSaveable { mutableStateOf(true) }
+    // 每个频道各自记住浏览层级：true=题材文件夹层，false=已进入某文件夹的书列表
+    var tabCatLayerByChannel by rememberSaveable {
+        mutableStateOf<Map<String, Boolean>>(emptyMap())
+    }
+    fun rememberCatLayer(channel: String?, showCategories: Boolean) {
+        if (channel == null) return
+        tabCatLayerByChannel = tabCatLayerByChannel + (channel to showCategories)
+    }
+    fun restoreCatLayer(channel: String?) {
+        if (channel == null) { tabShowCategories = true; return }
+        tabShowCategories = tabCatLayerByChannel[channel] ?: true
+    }
     val channelTabs = remember(uiState.groups) {
         uiState.groups.map { it.groupName.substringBefore('·', it.groupName) }
             .distinct()
     }
     LaunchedEffect(channelTabs) {
         if (tabChannel == null || tabChannel !in channelTabs) {
-            tabChannel = channelTabs.firstOrNull()
-            tabShowCategories = true
+            val c = channelTabs.firstOrNull()
+            tabChannel = c
+            restoreCatLayer(c)
         }
     }
     val tabCategoryGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> =
@@ -560,7 +573,11 @@ fun BookshelfScreen(
                     val pageChannel = groups[page].groupName.substringBefore(
                         '·', groups[page].groupName
                     )
-                    if (latestTabChannel != pageChannel) tabChannel = pageChannel
+                    if (latestTabChannel != pageChannel) {
+                        rememberCatLayer(latestTabChannel, tabShowCategories)
+                        tabChannel = pageChannel
+                        restoreCatLayer(pageChannel)
+                    }
                 }
             }
     }
@@ -652,6 +669,7 @@ fun BookshelfScreen(
     // Tab 样式：书页按返回先回题材文件夹层
     BackHandler(enabled = bookGroupStyle == 0 && !tabShowCategories && !isEditMode && !uiState.isSearch) {
         tabShowCategories = true
+        rememberCatLayer(tabChannel, true)
         scope.launch { tabGridState.animateScrollToItem(0) }
     }
 
@@ -728,8 +746,9 @@ fun BookshelfScreen(
                 tabTitles = channelTabs,
                 selectedTabIndex = selectedTabIndex,
                 onTabSelected = { index ->
+                    rememberCatLayer(tabChannel, tabShowCategories)
                     tabChannel = channelTabs[index]
-                    tabShowCategories = true
+                    restoreCatLayer(channelTabs[index])
                 },
                 horizontalPadding = 12.dp,
                 trailingAction = if (uiState.settings.shouldShowExpandButton) {
@@ -768,9 +787,12 @@ fun BookshelfScreen(
                                         )
                                     }
                                     if (index >= 0) {
-                                        tabChannel = group.groupName.substringBefore(
+                                        rememberCatLayer(tabChannel, tabShowCategories)
+                                        val newCh = group.groupName.substringBefore(
                                             '·', group.groupName
                                         )
+                                        tabChannel = newCh
+                                        tabCatLayerByChannel = tabCatLayerByChannel + (newCh to false)
                                         tabShowCategories = false
                                         scope.launch {
                                             pagerState.animateScrollToPage(index)
@@ -1323,6 +1345,7 @@ fun BookshelfScreen(
                                         modifier = dragModifier,
                                         onClick = {
                                             tabShowCategories = false
+                                            rememberCatLayer(tabChannel, false)
                                             scope.launch { pagerState.scrollToPage(realIndex) }
                                         },
                                         onLongClick = {
