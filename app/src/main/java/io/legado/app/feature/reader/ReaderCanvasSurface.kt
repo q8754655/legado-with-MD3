@@ -1,6 +1,7 @@
 package io.legado.app.feature.reader
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Paint
 import android.graphics.Shader
@@ -2926,7 +2927,10 @@ private fun ReaderPageCanvas(
             useMeasuredBounds = true,
         )
         value = withContext(Dispatchers.IO) {
-            (cachedImage(coverElement) ?: loadImage(coverElement))
+            val local = loadChapterCoverBitmapLocal(
+                header.coverSource, header.widthPx, header.heightPx,
+            )
+            (local ?: cachedImage(coverElement) ?: loadImage(coverElement))
                 ?.takeUnless(android.graphics.Bitmap::isRecycled)
         }
     }
@@ -3360,7 +3364,10 @@ private fun ReaderPageDecorationOverlay(
             useMeasuredBounds = true,
         )
         value = withContext(Dispatchers.IO) {
-            (cachedImage(coverElement) ?: loadImage(coverElement))
+            val local = loadChapterCoverBitmapLocal(
+                header.coverSource, header.widthPx, header.heightPx,
+            )
+            (local ?: cachedImage(coverElement) ?: loadImage(coverElement))
                 ?.takeUnless(android.graphics.Bitmap::isRecycled)
         }
     }
@@ -3382,6 +3389,35 @@ private fun createTipPaint(row: ReaderTipRow) = Paint(Paint.ANTI_ALIAS_FLAG or P
  * 章首页右上封面：圆角矩形内绘制封面图（centerCrop），加载失败保留浅灰占位。
  * 画在 page chrome 层，几何完全来自 decoration；正文已由分页侧下移，不与此重叠。
  */
+/**
+ * 章首封面加载：本地绝对路径（getDisplayCover 返回的 /storage/... 封面文件）
+ * 直接 decodeFile —— 阅读器图片加载器 loadImage 对该类裸路径会失败（网络书走 loadImage）。
+ * 采样缩放到目标尺寸，避免大封面占内存；失败返回 null 让调用方回落。
+ */
+private fun loadChapterCoverBitmapLocal(
+    path: String,
+    targetW: Float,
+    targetH: Float,
+): Bitmap? {
+    if (!path.startsWith("/")) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val ow = bounds.outWidth
+        val oh = bounds.outHeight
+        if (ow <= 0 || oh <= 0) return null
+        val target = maxOf(targetW, targetH, 1f)
+        val sample = maxOf(1, (maxOf(ow, oh) / target).toInt())
+        val opts = BitmapFactory.Options().apply {
+            inJustDecodeBounds = false
+            inSampleSize = sample
+        }
+        BitmapFactory.decodeFile(path, opts)
+    } catch (t: Throwable) {
+        null
+    }
+}
+
 private fun drawChapterHeader(
     canvas: android.graphics.Canvas,
     header: ReaderChapterHeader,
