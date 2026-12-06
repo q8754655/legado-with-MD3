@@ -59,11 +59,11 @@ fun BookActionSheet(
             )
             // 3x3 图标按钮网格（用文字代替图标，零额外依赖）
             val actions = listOf(
-                Action(if (book.isPinned) "取消置顶" else "置顶") { onTogglePin(book) },
-                Action("听书") { onReadAloud(book) },
-                Action("移至分组", dismissAfter = false) { showGroupPicker = true },
-                Action("详情") { onOpenInfo(book) },
-                Action("移除书架") { onRemoveFromShelf(book) },
+                Action(if (book.isPinned) "取消置顶" else "置顶", true) { onTogglePin(book) },
+                Action("听书", true) { onReadAloud(book) },
+                Action("移至分组", false) { showGroupPicker = true },
+                Action("详情", true) { onOpenInfo(book) },
+                Action("移除书架", true) { onRemoveFromShelf(book) },
             )
             for (row in actions.chunked(3)) {
                 Row(
@@ -141,6 +141,6 @@ fun BookActionSheet(
 
 private data class Action(
     val label: String,
+    val dismissAfter: Boolean,
     val onClick: () -> Unit,
-    val dismissAfter: Boolean = true,
 )
