@@ -43,6 +43,8 @@ data class ReaderPaginationConfig(
     val letterSpacingPx: Float = 0f,
     val revision: Long = 0L,
     val decoration: ReaderPageDecoration = ReaderPageDecoration(),
+    /** 仅每章第一页正文起始额外下移（章首封面预留空间）；翻页后恢复 paddingTop。 */
+    val firstPageTopInsetPx: Float = 0f,
     val titleTopSpacingPx: Float = 0f,
     val titleBottomSpacingPx: Float = 0f,
     val titleParagraphSpacingPx: Float? = null,
@@ -296,7 +298,7 @@ internal class ReaderPaginationSession(
     private val resultPages = mutableListOf<ReaderPage>()
     private var elements = mutableListOf<ReaderElement>()
     private var pageText = StringBuilder()
-    private var y = config.paddingTopPx
+    private var y = config.paddingTopPx + config.firstPageTopInsetPx
     private var columnIndex = 0
     private var columnElementStart = 0
     private var columnRows = mutableListOf<ReaderLayoutRow>()
