@@ -61,7 +61,7 @@ fun BookActionSheet(
             val actions = listOf(
                 Action(if (book.isPinned) "取消置顶" else "置顶") { onTogglePin(book) },
                 Action("听书") { onReadAloud(book) },
-                Action("移至分组") { showGroupPicker = true },
+                Action("移至分组", dismissAfter = false) { showGroupPicker = true },
                 Action("详情") { onOpenInfo(book) },
                 Action("移除书架") { onRemoveFromShelf(book) },
             )
@@ -79,7 +79,7 @@ fun BookActionSheet(
                                 .padding(horizontal = 4.dp)
                                 .clickable {
                                     action.onClick()
-                                    onDismiss()
+                                    if (action.dismissAfter) onDismiss()
                                 },
                         ) {
                             Text(
@@ -139,4 +139,8 @@ fun BookActionSheet(
     }
 }
 
-private data class Action(val label: String, val onClick: () -> Unit)
+private data class Action(
+    val label: String,
+    val onClick: () -> Unit,
+    val dismissAfter: Boolean = true,
+)
