@@ -282,6 +282,7 @@ fun BookInfoRouteScreen(
                 onNavigateToExploreShow(title, origin, url, true)
             }
         },
+        onOpenAuthor = onOpenAuthor,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         sharedCoverKey = sharedCoverKey,
