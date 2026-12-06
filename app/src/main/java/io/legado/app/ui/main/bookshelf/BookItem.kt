@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.constant.BookType
 import io.legado.app.domain.model.settings.BookshelfSettings
@@ -866,15 +867,20 @@ fun BookItem(
                                 contentAlignment = Alignment.TopStart,
                             ) {
                                 androidx.compose.material3.Surface(
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(4.dp),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                                        topStart = 6.dp, topEnd = 0.dp,
+                                        bottomStart = 0.dp, bottomEnd = 6.dp,
+                                    ),
+                                    color = androidx.compose.ui.graphics.Color(0xDD212121),
+                                    modifier = Modifier.padding(0.dp),
                                 ) {
                                     androidx.compose.material3.Text(
-                                        text = "顶",
-                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary,
-                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 3.dp),
+                                        text = "\u2191",
+                                        color = androidx.compose.ui.graphics.Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.padding(start = 3.dp, end = 3.dp, top = 1.dp, bottom = 1.dp),
                                     )
                                 }
                             }
