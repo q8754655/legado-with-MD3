@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -856,8 +857,32 @@ fun BookItem(
                 contentBlur = coverBlur,
                 // 与详情页脱敏态共用同一份"已隐藏"叠层，只是整体做淡入淡出，
                 // 避免"糊一下、锁一下"的跳变
-                overlayContent = if (lockOverlayAlpha > 0f) {
-                    { PrivateLockedCoverOverlay(modifier = Modifier.alpha(lockOverlayAlpha)) }
+                overlayContent = if (lockOverlayAlpha > 0f || book.isPinned) {
+                    {
+                        // 置顶角标：封面左上角小图钉/旗帜，与锁定遮罩共存
+                        if (book.isPinned) {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.TopStart,
+                            ) {
+                                androidx.compose.material3.Surface(
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                    color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(4.dp),
+                                ) {
+                                    androidx.compose.material3.Text(
+                                        text = "顶",
+                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary,
+                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (lockOverlayAlpha > 0f) {
+                            PrivateLockedCoverOverlay(modifier = Modifier.alpha(lockOverlayAlpha))
+                        }
+                    }
                 } else {
                     null
                 },
