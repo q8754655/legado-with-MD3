@@ -123,6 +123,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         where type & ${BookType.text} > 0
@@ -167,6 +168,7 @@ interface BookDao {
         customTag,
         seriesId,
         seriesOrder,
+        isPinned,
         wordCount
     FROM books
     WHERE $PUBLIC_BOOK_FILTER
@@ -205,6 +207,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books
         WHERE type & ${BookType.audio} > 0
@@ -258,6 +261,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE type & ${BookType.local} > 0
@@ -301,6 +305,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         where type & ${BookType.audio} = 0 and type & ${BookType.video} = 0 and type & ${BookType.local} = 0
@@ -345,6 +350,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         where type & ${BookType.local} > 0
@@ -384,6 +390,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE (`group` & :group) > 0
@@ -424,6 +431,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE (name like '%'||:key||'%' or author like '%'||:key||'%' or originName like '%'||:key||'%'
@@ -463,6 +471,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         where type & ${BookType.updateError} > 0 
@@ -502,6 +511,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE durChapterIndex = 0 AND durChapterPos = 0
@@ -540,6 +550,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1
@@ -580,6 +591,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1 AND canUpdate = 1
@@ -620,6 +632,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1 AND canUpdate = 0
@@ -658,6 +671,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE totalChapterNum > 0 AND durChapterIndex > 0 AND durChapterIndex < totalChapterNum - 1
@@ -699,6 +713,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE type & ${BookType.image} > 0
@@ -734,6 +749,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books
         WHERE type & ${BookType.video} > 0
@@ -772,6 +788,7 @@ interface BookDao {
             customTag,
             seriesId,
             seriesOrder,
+            isPinned,
             wordCount
         FROM books 
         WHERE type & ${BookType.text} > 0
@@ -1099,8 +1116,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE $PUBLIC_BOOK_FILTER
         ORDER BY isPinned DESC, durChapterTime DESC
@@ -1115,8 +1132,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.text} > 0 AND type & ${BookType.local} = 0
             AND ($PUBLIC_GROUP_MASK & `group`) = 0
@@ -1134,8 +1151,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.local} > 0
             AND $PUBLIC_BOOK_FILTER
@@ -1151,8 +1168,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.audio} > 0
             AND $PUBLIC_BOOK_FILTER
@@ -1168,8 +1185,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.audio} = 0 AND type & ${BookType.video} = 0 AND type & ${BookType.local} = 0
             AND ($PUBLIC_GROUP_MASK & `group`) = 0
@@ -1186,8 +1203,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.local} > 0
             AND ($PUBLIC_GROUP_MASK & `group`) = 0
@@ -1204,8 +1221,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.image} > 0
             AND $PUBLIC_BOOK_FILTER
@@ -1221,8 +1238,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.video} > 0
             AND $PUBLIC_BOOK_FILTER
@@ -1238,8 +1255,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.text} > 0
             AND $PUBLIC_BOOK_FILTER
@@ -1255,8 +1272,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE type & ${BookType.updateError} > 0
             AND $PUBLIC_BOOK_FILTER
@@ -1272,8 +1289,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE durChapterIndex = 0 AND durChapterPos = 0
             AND $PUBLIC_BOOK_FILTER
@@ -1289,8 +1306,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex > 0 AND durChapterIndex < totalChapterNum - 1
             AND $PUBLIC_BOOK_FILTER
@@ -1306,8 +1323,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1
             AND $PUBLIC_BOOK_FILTER
@@ -1323,8 +1340,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1 AND canUpdate = 1
             AND $PUBLIC_BOOK_FILTER
@@ -1340,8 +1357,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1 AND canUpdate = 0
             AND $PUBLIC_BOOK_FILTER
@@ -1357,8 +1374,8 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate, isPinned,
-            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
+            type, `group`, `order`, canUpdate,
+            ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, isPinned, wordCount
         FROM books
         WHERE (`group` & :groupId) > 0
             AND ((SELECT isPrivate FROM book_groups WHERE groupId = :groupId) = 1 OR $PUBLIC_BOOK_FILTER)
