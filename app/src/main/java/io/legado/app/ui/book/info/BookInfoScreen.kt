@@ -1434,7 +1434,10 @@ private fun BookInfoHeader(
                                         modifier = Modifier
                                             .heightIn(min = 40.dp)
                                             .combinedClickable(
-                                                onClick = { onOpenAuthor(author) },
+                                                onClick = {
+                                                    android.widget.Toast.makeText(clickContext, "AUTHOR_CLICK:" + author, android.widget.Toast.LENGTH_SHORT).show()
+                                                    onOpenAuthor(author)
+                                                },
                                                 onLongClick = { onOpenAuthor(author) }
                                             ),
                                         contentAlignment = Alignment.CenterStart,
@@ -1453,7 +1456,10 @@ private fun BookInfoHeader(
                                     .fillMaxWidth()
                                     .heightIn(min = 40.dp)
                                     .combinedClickable(
-                                        onClick = { onOpenAuthor(book.realAuthor) },
+                                        onClick = {
+                                            android.widget.Toast.makeText(clickContext, "AUTHOR_CLICK:" + book.realAuthor, android.widget.Toast.LENGTH_SHORT).show()
+                                            onOpenAuthor(book.realAuthor)
+                                        },
                                         onLongClick = { onOpenAuthor(book.realAuthor) }
                                     ),
                                 contentAlignment = Alignment.CenterStart,
