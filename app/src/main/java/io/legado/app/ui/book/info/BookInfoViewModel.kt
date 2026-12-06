@@ -1632,14 +1632,12 @@ class BookInfoViewModel(
     }
 
     private fun onAuthorClick(longClick: Boolean, author: String? = null) {
-        val book = currentBook ?: return
-        // 旧实现把跳转塞在书源回调的 noCall 里，本地书/回调脚本返回 true 时就没反应；
-        // 作者页是本地书架视图，直接发跳转效果最稳。
-        emitEffect(
-            BookInfoEffect.OpenAuthor(
-                author?.takeIf { it.isNotBlank() } ?: book.author
-            )
-        )
+        // 作者页是本地书架视图，直接发跳转效果最稳；不再依赖 currentBook 是否就绪，
+        // 竖屏/切换后点击时 book 可能尚未加载，UI 侧已把作者名透传进来。
+        val name = author?.takeIf { it.isNotBlank() }
+            ?: currentBook?.author?.takeIf { it.isNotBlank() }
+        if (name.isNullOrBlank()) return
+        emitEffect(BookInfoEffect.OpenAuthor(name))
     }
 
     private fun onBookNameClick(longClick: Boolean) {
