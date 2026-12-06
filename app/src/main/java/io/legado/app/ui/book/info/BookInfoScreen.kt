@@ -195,6 +195,7 @@ fun BookInfoScreen(
     onIntent: (BookInfoIntent) -> Unit,
     onBack: () -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit = { _, _ -> },
+    onOpenAuthor: (String) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
@@ -259,6 +260,7 @@ fun BookInfoScreen(
             backdropStyle = backdropStyle,
             usesDefaultCover = usesDefaultCover,
             onOpenExplore = onOpenExplore,
+            onOpenAuthor = onOpenAuthor,
             onNetworkCoverLoadError = { failedCoverPath ->
                 if (failedCoverPath == state.book?.coverPath) {
                     usesDefaultCover = true
@@ -305,6 +307,7 @@ private fun BookInfoScreenContent(
     usesDefaultCover: Boolean,
     onNetworkCoverLoadError: (String?) -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit,
+    onOpenAuthor: (String) -> Unit = {},
 ) {
     val isMiuix = LegadoTheme.composeEngine == ComposeEngine.Miuix
     val intro = state.book?.intro
@@ -427,6 +430,7 @@ private fun BookInfoScreenContent(
                                         onCoverClick = { onIntent(BookInfoIntent.CoverClick) },
                                         onCoverLongClick = { onIntent(BookInfoIntent.CoverLongClick) },
                                         onAuthorClick = { longClick, author -> onIntent(BookInfoIntent.AuthorClick(longClick, author)) },
+                                        onOpenAuthor = onOpenAuthor,
                                         onBookNameClick = { onIntent(BookInfoIntent.BookNameClick(it)) },
                                         onOriginClick = { onIntent(BookInfoIntent.OriginClick) },
                                         onNetworkCoverLoadError = {
@@ -1246,6 +1250,7 @@ private fun BookInfoHeader(
     onCoverClick: () -> Unit,
     onCoverLongClick: () -> Unit,
     onAuthorClick: (Boolean, String?) -> Unit,
+    onOpenAuthor: (String) -> Unit = {},
     onBookNameClick: (Boolean) -> Unit,
     onOriginClick: () -> Unit,
     onNetworkCoverLoadError: () -> Unit,
@@ -1429,8 +1434,8 @@ private fun BookInfoHeader(
                                         modifier = Modifier
                                             .heightIn(min = 40.dp)
                                             .combinedClickable(
-                                                onClick = { onAuthorClick(false, author) },
-                                                onLongClick = { onAuthorClick(true, author) }
+                                                onClick = { onOpenAuthor(author) },
+                                                onLongClick = { onOpenAuthor(author) }
                                             ),
                                         contentAlignment = Alignment.CenterStart,
                                     ) {
@@ -1448,8 +1453,8 @@ private fun BookInfoHeader(
                                     .fillMaxWidth()
                                     .heightIn(min = 40.dp)
                                     .combinedClickable(
-                                        onClick = { onAuthorClick(false, book.realAuthor) },
-                                        onLongClick = { onAuthorClick(true, book.realAuthor) }
+                                        onClick = { onOpenAuthor(book.realAuthor) },
+                                        onLongClick = { onOpenAuthor(book.realAuthor) }
                                     ),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
