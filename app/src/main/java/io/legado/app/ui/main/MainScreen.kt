@@ -110,6 +110,8 @@ import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSize
 import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSlot
 import io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus
 import io.legado.app.ui.book.readaloud.morph.ReadAloudMorphState
+import io.legado.app.ui.main.bookshelf.BookActionSheet
+import io.legado.app.ui.main.bookshelf.toLightBook
 import io.legado.app.ui.main.bookshelf.BookShelfItem
 import io.legado.app.ui.main.bookshelf.BookshelfRouteScreen
 import io.legado.app.ui.main.bookshelf.BookshelfViewModel
@@ -228,6 +230,8 @@ fun MainScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    // 书架长按操作面板：选中书非空时弹出（仿起点长按面板）
+    var actionSheetBook by remember { mutableStateOf<io.legado.app.data.entities.Book?>(null) }
 
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
@@ -842,14 +846,7 @@ fun MainScreen(
                                     onOpenBookshelfBook(book, sharedCoverKey)
                                 },
                                 onBookLongClick = { book, sharedCoverKey ->
-                                    onNavigateToBookInfo(
-                                        book.name,
-                                        book.author,
-                                        book.bookUrl,
-                                        book.origin,
-                                        book.getDisplayCover(),
-                                        sharedCoverKey
-                                    )
+                                    actionSheetBook = book.toLightBook()
                                 },
                                 onNavigateToSearch = { query -> onNavigateToSearch(query) },
                                 onNavigateToRemoteImport = onNavigateToRemoteImport,
@@ -1112,6 +1109,56 @@ fun MainScreen(
                 }
             }
         }
+
+        // 书架长按操作面板
+        BookActionSheet(
+            book = actionSheetBook,
+            onDismiss = { actionSheetBook = null },
+            onTogglePin = { b ->
+                coroutineScope.launch {
+                    io.legado.app.data.appDb.bookDao.update(*listOf(b.copy(isPinned = !b.isPinned)).toTypedArray())
+                }
+            },
+            onReadAloud = { b ->
+                coroutineScope.launch {
+                    io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus.request(
+                        io.legado.app.domain.model.PlaybackCapsuleState(
+                            source = io.legado.app.domain.model.PlaybackCapsuleSource.ReadAloud,
+                            bookUrl = b.bookUrl,
+                            bookName = b.name,
+                            author = b.author,
+                            coverPath = b.getDisplayCover(),
+                        )
+                    )
+                }
+            },
+            onRemoveFromShelf = { b ->
+                coroutineScope.launch {
+                    io.legado.app.data.appDb.bookDao.delete(b)
+                }
+            },
+            onOpenInfo = { b ->
+                onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
+            },
+            onMoveToGroup = { b ->
+                // 移至分组：进书架编辑态由用户勾选，这里先打开书籍详情供后续操作
+                onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
+            },
+            onDownload = { b ->
+                // 下载走书籍详情页的缓存入口，避免重复实现下载链路
+                onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
+            },
+            onUpdateReminder = { b ->
+                coroutineScope.launch {
+                    io.legado.app.data.appDb.bookDao.update(b.copy(canUpdate = !b.canUpdate))
+                }
+            },
+            onAutoSubscribeNext = { },
+            onBatchSubscribe = { },
+            onShare = { b ->
+                context.sendToClip(b.name + " " + b.author)
+            },
+        )
     }
 }
 
