@@ -848,6 +848,7 @@ class BookshelfViewModel(
             is BookshelfIntent.MoveBooksToGroup -> moveBooksToGroup(intent.bookUrls, intent.groupId)
             is BookshelfIntent.DownloadBooks -> downloadBooks(intent.bookUrls, intent.allChapters)
             is BookshelfIntent.DeleteBooks -> deleteBooks(intent.bookUrls, intent.deleteOriginal)
+            is BookshelfIntent.TogglePin -> togglePin(intent.bookUrl)
             is BookshelfIntent.RefreshBooks -> refreshBooks(intent.books)
             is BookshelfIntent.StartDragging -> startDraggingBooks(intent.books)
             is BookshelfIntent.MoveDragging -> moveDraggingBook(intent.from, intent.to, intent.books)
@@ -1228,6 +1229,14 @@ class BookshelfViewModel(
             }
         }.onError {
             showMessage("批量缓存失败\n${it.localizedMessage}")
+        }
+    }
+
+    /** 置顶/取消置顶：只改 isPinned 一个字段，排序由 DAO 的 ORDER BY 负责 */
+    fun togglePin(bookUrl: String) {
+        viewModelScope.launch {
+            val book = bookRepository.getBook(bookUrl) ?: return@launch
+            bookRepository.update(book.copy(isPinned = !book.isPinned))
         }
     }
 
