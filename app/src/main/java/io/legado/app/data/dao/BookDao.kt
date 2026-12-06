@@ -134,7 +134,7 @@ interface BookDao {
     )
     fun flowBookShelfRoot(): Flow<List<BookShelfItem>>
 
-    @Query("SELECT * FROM books order by durChapterTime desc")
+    @Query("SELECT * FROM books order by isPinned desc, durChapterTime desc")
     fun flowAll(): Flow<List<Book>>
 
     @Query("SELECT * FROM books")
@@ -170,7 +170,7 @@ interface BookDao {
         wordCount
     FROM books
     WHERE $PUBLIC_BOOK_FILTER
-    ORDER BY durChapterTime DESC
+    ORDER BY isPinned DESC, durChapterTime DESC
 """
     )
     fun flowBookShelf(): Flow<List<BookShelfItem>>
@@ -433,7 +433,7 @@ interface BookDao {
     )
     fun flowBookShelfSearch(key: String): Flow<List<BookShelfItem>>
 
-    @Query("SELECT * FROM books where type & ${BookType.updateError} > 0 order by durChapterTime desc")
+    @Query("SELECT * FROM books where type & ${BookType.updateError} > 0 order by isPinned desc, durChapterTime desc")
     fun flowUpdateError(): Flow<List<Book>>
 
     @Query(
@@ -467,7 +467,7 @@ interface BookDao {
         FROM books 
         where type & ${BookType.updateError} > 0 
         and $PUBLIC_BOOK_FILTER
-        order by durChapterTime desc
+        order by isPinned desc, durChapterTime desc
         """
     )
     fun flowBookShelfUpdateError(): Flow<List<BookShelfItem>>
@@ -847,7 +847,7 @@ interface BookDao {
     fun getBook(name: String, author: String): Book?
 
     /** 作者作品页：按作者精确匹配，最近阅读在前 */
-    @Query("SELECT * FROM books WHERE author = :author ORDER BY durChapterTime DESC")
+    @Query("SELECT * FROM books WHERE author = :author ORDER BY isPinned DESC, durChapterTime DESC")
     fun flowByAuthor(author: String): Flow<List<Book>>
 
     @Query("""select distinct bs.* from books, book_sources bs 
@@ -873,7 +873,7 @@ interface BookDao {
     @Query("SELECT * FROM books where type & :type > 0 and type & ${BookType.local} = 0")
     fun getByTypeOnLine(type: Int): List<Book>
 
-    @get:Query("SELECT * FROM books where type & ${BookType.text} > 0 ORDER BY durChapterTime DESC limit 1")
+    @get:Query("SELECT * FROM books where type & ${BookType.text} > 0 ORDER BY isPinned DESC, durChapterTime DESC limit 1")
     val lastReadBook: Book?
 
     /** The reader shortcut can also open local comics, including older CBZ records. */
@@ -886,7 +886,7 @@ interface BookDao {
                    (type = 0 AND (origin = '${BookType.localTag}' OR instr(origin, '${BookType.webDavTag}') = 1)))
                AND (type & ${BookType.image} > 0 OR lower(originName) LIKE '%.cbz')
            )
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 1
         """
     )
@@ -1099,11 +1099,11 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1115,14 +1115,14 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.text} > 0 AND type & ${BookType.local} = 0
             AND ($PUBLIC_GROUP_MASK & `group`) = 0
             AND $PUBLIC_BOOK_FILTER
             AND (SELECT show FROM book_groups WHERE groupId = ${BookGroup.IdNetNone}) != 1
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1134,12 +1134,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.local} > 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1151,12 +1151,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.audio} > 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1168,13 +1168,13 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.audio} = 0 AND type & ${BookType.video} = 0 AND type & ${BookType.local} = 0
             AND ($PUBLIC_GROUP_MASK & `group`) = 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1186,13 +1186,13 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.local} > 0
             AND ($PUBLIC_GROUP_MASK & `group`) = 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1204,12 +1204,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.image} > 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1221,12 +1221,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.video} > 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1238,12 +1238,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.text} > 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1255,12 +1255,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE type & ${BookType.updateError} > 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1272,12 +1272,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE durChapterIndex = 0 AND durChapterPos = 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1289,12 +1289,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex > 0 AND durChapterIndex < totalChapterNum - 1
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1306,12 +1306,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1323,12 +1323,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1 AND canUpdate = 1
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1340,12 +1340,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE totalChapterNum > 0 AND durChapterIndex >= totalChapterNum - 1 AND canUpdate = 0
             AND $PUBLIC_BOOK_FILTER
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
@@ -1357,12 +1357,12 @@ interface BookDao {
             coverUrl, customCoverUrl, durChapterTitle, durChapterTime,
             durChapterPos, latestChapterTitle, latestChapterTime,
             lastCheckCount, totalChapterNum, durChapterIndex,
-            type, `group`, `order`, canUpdate,
+            type, `group`, `order`, canUpdate, isPinned,
             ifnull(customIntro, ifnull(listIntro, intro)) as intro, kind, customTag, seriesId, seriesOrder, wordCount
         FROM books
         WHERE (`group` & :groupId) > 0
             AND ((SELECT isPrivate FROM book_groups WHERE groupId = :groupId) = 1 OR $PUBLIC_BOOK_FILTER)
-        ORDER BY durChapterTime DESC
+        ORDER BY isPinned DESC, durChapterTime DESC
         LIMIT 10
         """
     )
