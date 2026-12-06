@@ -1140,7 +1140,10 @@ fun MainScreen(
             groups = groupPickerGroups,
             onPickGroup = { b, groupId ->
                 coroutineScope.launch {
-                    bookRepository.update(b.copy(group = groupId))
+                    // 必须取库里完整 Book 再改 group，不能用轻量副本全字段 update
+                    bookRepository.getBook(b.bookUrl)?.let { full ->
+                        bookRepository.update(full.copy(group = groupId))
+                    }
                 }
             },
             onShare = { b -> context.sendToClip(b.name + " " + b.author) },
