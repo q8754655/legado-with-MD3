@@ -29,6 +29,8 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.book.BookContent
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.model.ReadBook
+import io.legado.app.feature.reader.core.model.ReaderChapterHeader
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ImageProvider
 import io.legado.app.utils.dpToPx
@@ -263,9 +265,18 @@ object LegacyReaderChapterPaginator {
         )
         // 分页会话先于测量建立：块一到就推进排版游标，页成型即经 [onPage] 流出
         // （旧 View `TextChapterLayout` 也是边排版边 `channel.trySend`）。
+        // 章首封面：有封面时第一页正文整体下移，给右上角封面让位（掌阅布局）。
+        val chapterCoverContentWidth = (viewportWidthPx -
+                paginationStyle.paddingLeftPx - contentPaddingLeftPx -
+                paginationStyle.paddingRightPx - contentPaddingRightPx)
+            .coerceAtLeast(1).toFloat()
+        val chapterCoverInset = if (ReadBook.book?.getDisplayCover().orEmpty().isNotBlank()) {
+            ReaderChapterHeader.topInsetPx(chapterCoverContentWidth, 1f.dpToPx())
+        } else 0f
         val paginationConfig = ReaderPaginationConfig(
             chapterIndex = chapter.index,
             chapterTitle = displayTitle,
+            firstPageTopInsetPx = chapterCoverInset,
             columnCount = paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
             viewportWidthPx = viewportWidthPx,
             viewportHeightPx = viewportHeightPx,
