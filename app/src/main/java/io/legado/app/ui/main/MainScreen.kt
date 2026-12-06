@@ -233,8 +233,13 @@ fun MainScreen(
     val coroutineScope = rememberCoroutineScope()
     val bookRepository: BookRepository = org.koin.compose.koinInject()
     val bookGroupRepo: io.legado.app.data.repository.BookGroupRepository = org.koin.compose.koinInject()
-    val groupPickerGroups by bookGroupRepo.flowShow()
-        .collectAsStateWithLifecycle()
+    val groupPickerGroups by androidx.compose.runtime.produceState(
+        initialValue = emptyList<io.legado.app.data.entities.BookGroup>()
+    ) {
+        var groups: List<io.legado.app.data.entities.BookGroup> = emptyList()
+        bookGroupRepo.flowShow().collect { groups = it }
+        groups
+    }
     var actionSheetBook by remember { mutableStateOf<io.legado.app.data.entities.Book?>(null) }
 
     LaunchedEffect(effects, context) {
