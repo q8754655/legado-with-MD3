@@ -153,7 +153,7 @@ private fun AuthorHeader(
         ) {
             if (avatar.isNotBlank()) {
                 AsyncImage(
-                    model = avatar,
+                    model = if (avatar.startsWith("/")) java.io.File(avatar) else avatar,
                     contentDescription = author,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
