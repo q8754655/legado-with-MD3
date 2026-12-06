@@ -11,12 +11,20 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+import android.util.Log
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 
 private val GSON = Gson()
+private val profileHttpClient = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .build()
 
 data class AuthorProfile(
     val author: String = "",
@@ -284,8 +292,17 @@ object AuthorProfileRepository {
         val apiUrl = "https://baike.baidu.com/api/openapi/BaikeLemmaCardApi" +
             "?scope=103&format=json&appid=379020&bk_key=$encoded"
         val apiBody = runCatching {
-            AnalyzeUrl(apiUrl).getStrResponseAwait(useWebView = false, skipRateLimit = true).body
-        }.getOrNull()
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+                .header("Referer", "https://baike.baidu.com/")
+                .build()
+            profileHttpClient.newCall(req).execute().use { resp ->
+                Log.d("AuthorProfile", "baike status=" + resp.code)
+                resp.body?.string().orEmpty()
+            }
+        }.onFailure { Log.d("AuthorProfile", "baike err=" + it.message) }
+            .getOrNull().also { Log.d("AuthorProfile", "baike len=" + (it?.length ?: -1)) }
         if (!apiBody.isNullOrBlank()) {
             val json = runCatching {
                 GSON.fromJson(apiBody.trim(), JsonObject::class.java)
@@ -485,6 +502,7 @@ object AuthorProfileRepository {
     }
 
     private fun isJunkProfile(p: AuthorProfile): Boolean {
+        if (p.avatar.isBlank() && p.bio.isBlank()) return true
         if (p.avatar.isNotBlank() && cleanAvatar(p.avatar).isBlank()) return true
         if (p.bio.isNotBlank()) {
             val cleaned = if (p.source == "baike") cleanBaikeBio(p.bio) else cleanBio(p.bio)
