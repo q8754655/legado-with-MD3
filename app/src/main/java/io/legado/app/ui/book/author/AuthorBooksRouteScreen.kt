@@ -178,13 +178,24 @@ private fun AuthorHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (bio.isNotBlank()) {
+            var bioExpanded by remember { mutableStateOf(false) }
             Text(
                 text = bio,
-                modifier = Modifier.padding(top = 8.dp),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .clickable { bioExpanded = !bioExpanded },
+                maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
+                overflow = if (bioExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (bioExpanded) "收起" else "更多",
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clickable { bioExpanded = !bioExpanded },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }
