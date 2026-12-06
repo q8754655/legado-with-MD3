@@ -130,6 +130,9 @@ data class Book(
     // 手动排序
     @ColumnInfo(defaultValue = "0")
     var order: Int = 0,
+    // 置顶标记（书架置顶区，独立于手动排序；排序时优先于最近阅读时间）
+    @ColumnInfo(defaultValue = "0")
+    var isPinned: Boolean = false,
     //书源排序
     @ColumnInfo(defaultValue = "0")
     var originOrder: Int = 0,
@@ -430,6 +433,7 @@ data class Book(
         newBook.durChapterTime = durChapterTime
         newBook.group = group
         newBook.order = order
+        newBook.isPinned = isPinned
         newBook.customCoverUrl = customCoverUrl
         newBook.customIntro = customIntro
         newBook.customTag = customTag
