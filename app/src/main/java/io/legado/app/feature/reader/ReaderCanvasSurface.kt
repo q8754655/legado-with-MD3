@@ -109,6 +109,7 @@ import io.legado.app.feature.reader.core.gesture.ReaderPageViewportLayout
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
 import io.legado.app.feature.reader.core.model.ReaderElement
+import io.legado.app.feature.reader.core.model.ReaderChapterHeader
 import io.legado.app.feature.reader.core.model.ReaderEmphasisUnderlineRun
 import io.legado.app.feature.reader.core.model.ReaderImageDrawLayout
 import io.legado.app.feature.reader.core.model.ReaderNineSliceLayout
@@ -1888,7 +1889,7 @@ fun ReaderCanvasSurface(
             }
         }
         if (ReaderViewportLayerPolicy.usesFixedPageChrome(transitionMode)) {
-            ReaderPageDecorationOverlay(current, Modifier.fillMaxSize())
+            ReaderPageDecorationOverlay(current, Modifier.fillMaxSize(), cachedImage, loadImage)
         }
         val hiddenHandleEndpoint = selectionDragEndpoint.takeIf {
             selectionDragHandleCenter != null
@@ -2911,6 +2912,24 @@ private fun ReaderPageCanvas(
     val badgeImage by produceState(cachedBadgeImage, badge) {
         value = badge?.let { it to withContext(Dispatchers.IO) { ReaderBookmarkBadgeRenderer.load(it) } }
     }
+    // 章首封面：包装成临时 Image 元素，复用 controller 的加载器（本地文件/网络/content 都能解）。
+    val chapterHeader = page.decoration.chapterHeader.takeIf { drawDecoration }
+    val chapterCoverBitmap by produceState<android.graphics.Bitmap?>(
+        null, chapterHeader?.coverSource, chapterHeader?.widthPx, chapterHeader?.heightPx,
+    ) {
+        val header = chapterHeader ?: return@produceState
+        if (header.coverSource.isBlank()) return@produceState
+        val coverElement = ReaderElement.Image(
+            bounds = ReaderRect(0f, 0f, header.widthPx, header.coverHeightPxForLoad()),
+            source = header.coverSource,
+            action = null,
+            useMeasuredBounds = true,
+        )
+        value = withContext(Dispatchers.IO) {
+            (cachedImage(coverElement) ?: loadImage(coverElement))
+                ?.takeUnless(android.graphics.Bitmap::isRecycled)
+        }
+    }
     val pageImages = page.elements.filterIsInstance<ReaderElement.Image>()
     val cachedImages = pageImages.mapNotNull { element ->
         cachedImage(element)?.takeUnless(Bitmap::isRecycled)?.let { element to it }
@@ -3130,7 +3149,7 @@ private fun ReaderPageCanvas(
         // 之外），不受 `visibleRect` 约束；页脚整体位于 `contentBottomPx` 之下、页眉在
         // `contentTopPx` 之上，若留在裁剪里会被整条裁掉。
         native.restoreToCount(contentClipSave)
-        if (drawDecoration) drawPageDecoration(native, page, tipPaints, badgeImage)
+        if (drawDecoration) drawPageDecoration(native, page, tipPaints, badgeImage, chapterCoverBitmap)
     }
 }
 
@@ -3317,17 +3336,39 @@ private fun ReaderPage.dynamicEmphasisUnderlineRuns(): List<ReaderEmphasisUnderl
 }
 
 @Composable
-private fun ReaderPageDecorationOverlay(page: ReaderPage, modifier: Modifier) {
+private fun ReaderPageDecorationOverlay(
+    page: ReaderPage,
+    modifier: Modifier,
+    cachedImage: (ReaderElement.Image) -> Bitmap?,
+    loadImage: suspend (ReaderElement.Image) -> Bitmap?,
+) {
     val badge = page.decoration.bookmarkBadge
     val cachedBadgeImage = badge?.let(ReaderBookmarkBadgeRenderer::cachedResult)
     val badgeImage by produceState(cachedBadgeImage, badge) {
         value = badge?.let { it to withContext(Dispatchers.IO) { ReaderBookmarkBadgeRenderer.load(it) } }
     }
+    val chapterHeader = page.decoration.chapterHeader
+    val chapterCoverBitmap by produceState<android.graphics.Bitmap?>(
+        null, chapterHeader?.coverSource, chapterHeader?.widthPx,
+    ) {
+        val header = chapterHeader ?: return@produceState
+        if (header.coverSource.isBlank()) return@produceState
+        val coverElement = ReaderElement.Image(
+            bounds = ReaderRect(0f, 0f, header.widthPx, header.coverHeightPxForLoad()),
+            source = header.coverSource,
+            action = null,
+            useMeasuredBounds = true,
+        )
+        value = withContext(Dispatchers.IO) {
+            (cachedImage(coverElement) ?: loadImage(coverElement))
+                ?.takeUnless(android.graphics.Bitmap::isRecycled)
+        }
+    }
     val tipPaints = remember(page.decoration.header, page.decoration.footer) {
         listOfNotNull(page.decoration.header, page.decoration.footer).associateWith(::createTipPaint)
     }
     Canvas(modifier) {
-        drawPageDecoration(drawContext.canvas.nativeCanvas, page, tipPaints, badgeImage)
+        drawPageDecoration(drawContext.canvas.nativeCanvas, page, tipPaints, badgeImage, chapterCoverBitmap)
     }
 }
 
@@ -3335,6 +3376,81 @@ private fun createTipPaint(row: ReaderTipRow) = Paint(Paint.ANTI_ALIAS_FLAG or P
     color = row.colorArgb
     textSize = row.fontSizePx
     typeface = ReaderAndroidPaintFactory.loadTypeface(row.fontPath, 400, false, row.fontFamily)
+}
+
+/** 封面卡加载时的解码高度：去掉书名条，只按封面区比例请求，避免解码过大图。 */
+internal fun ReaderChapterHeader.coverHeightPxForLoad(): Float =
+    (heightPx - heightPx * 0.18f).coerceAtLeast(1f)
+
+/**
+ * 章首封面卡绘制：底板圆角矩形 + 封面图（等比裁剪）+ 书名 + 作者。
+ * 画在 page chrome 层，不参与正文裁剪；几何完全来自 decoration，翻页换页即消失。
+ */
+private fun drawChapterHeader(
+    canvas: android.graphics.Canvas,
+    header: ReaderChapterHeader,
+    bitmap: Bitmap?,
+) {
+    val save = canvas.save()
+    try {
+        // 封面占位底板（浅灰），加载失败也不至于是一块空洞。
+        val bandHeight = header.heightPx * 0.18f
+        val coverBottom = header.topPx + header.heightPx - bandHeight
+        val coverDst = android.graphics.RectF(
+            header.leftPx, header.topPx,
+            header.leftPx + header.widthPx, coverBottom,
+        )
+        val placeholder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF9E9E9E.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(coverDst, header.widthPx * 0.03f, header.widthPx * 0.03f, placeholder)
+        if (bitmap != null && !bitmap.isRecycled) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bitmap, null, coverDst, paint)
+        }
+
+        // 书名 + 作者：用背景色描边，深浅背景下都清晰。
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = header.textColorArgb
+            textAlign = Paint.Align.CENTER
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = 2.5f
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = header.strokeColorArgb
+            textAlign = Paint.Align.CENTER
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
+            isFakeBoldText = true
+        }
+        val centerX = header.leftPx + header.widthPx / 2f
+        val titleSize = (header.widthPx * 0.072f).coerceAtLeast(11f)
+        textPaint.textSize = titleSize
+        strokePaint.textSize = titleSize
+        val title = ellipsize(header.title, textPaint, header.widthPx - 12f)
+        val titleY = coverBottom + titleSize * 1.15f
+        canvas.drawText(title, centerX, titleY, strokePaint)
+        canvas.drawText(title, centerX, titleY, textPaint)
+        if (header.author.isNotBlank()) {
+            val authorSize = (header.widthPx * 0.052f).coerceAtLeast(10f)
+            textPaint.textSize = authorSize
+            strokePaint.textSize = authorSize
+            val author = ellipsize(header.author, textPaint, header.widthPx - 12f)
+            val authorY = header.topPx + header.heightPx - 3f
+            canvas.drawText(author, centerX, authorY, strokePaint)
+            canvas.drawText(author, centerX, authorY, textPaint)
+        }
+    } finally {
+        canvas.restoreToCount(save)
+    }
+}
+
+private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
+    if (text.isEmpty() || paint.measureText(text) <= maxWidth) return text
+    var end = text.length
+    while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxWidth) end--
+    return text.substring(0, end) + "…"
 }
 
 internal fun <T> resolveReaderTipResource(
@@ -3348,6 +3464,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageDecoration(
     page: ReaderPage,
     tipPaints: Map<ReaderTipRow, Paint>,
     badgeImage: Pair<io.legado.app.feature.reader.core.model.ReaderBookmarkBadge, Bitmap?>?,
+    chapterCoverBitmap: Bitmap? = null,
 ) {
     page.decoration.header?.takeIf { it.visible }?.let { row ->
         val paint = resolveReaderTipResource(row, tipPaints, ::createTipPaint)
@@ -3392,6 +3509,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageDecoration(
                 badgeImage?.takeIf { it.first == badge }?.second,
             )
         }
+    }
+    page.decoration.chapterHeader?.let { header ->
+        drawChapterHeader(canvas, header, chapterCoverBitmap)
     }
 }
 
