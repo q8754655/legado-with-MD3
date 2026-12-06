@@ -100,6 +100,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -233,13 +234,8 @@ fun MainScreen(
     val coroutineScope = rememberCoroutineScope()
     val bookRepository: BookRepository = org.koin.compose.koinInject()
     val bookGroupRepo: io.legado.app.data.repository.BookGroupRepository = org.koin.compose.koinInject()
-    val groupPickerGroups by androidx.compose.runtime.produceState(
-        initialValue = emptyList<io.legado.app.data.entities.BookGroup>()
-    ) {
-        var groups: List<io.legado.app.data.entities.BookGroup> = emptyList()
-        bookGroupRepo.flowShow().collect { groups = it }
-        groups
-    }
+    val groupPickerGroups by bookGroupRepo.flowShow()
+        .collectAsState(initial = emptyList())
     var actionSheetBook by remember { mutableStateOf<io.legado.app.data.entities.Book?>(null) }
 
     LaunchedEffect(effects, context) {
