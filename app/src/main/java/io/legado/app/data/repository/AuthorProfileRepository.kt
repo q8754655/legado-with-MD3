@@ -14,6 +14,7 @@ import org.jsoup.Jsoup
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import java.net.Proxy
 import android.util.Log
 import java.net.URL
 import java.net.URLEncoder
@@ -22,6 +23,7 @@ import java.util.Locale
 
 private val GSON = Gson()
 private val profileHttpClient = OkHttpClient.Builder()
+    .proxy(Proxy.NO_PROXY)
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.SECONDS)
     .build()
