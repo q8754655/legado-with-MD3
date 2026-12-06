@@ -2912,7 +2912,7 @@ private fun ReaderPageCanvas(
     val badgeImage by produceState(cachedBadgeImage, badge) {
         value = badge?.let { it to withContext(Dispatchers.IO) { ReaderBookmarkBadgeRenderer.load(it) } }
     }
-    // 章首封面：包装成临时 Image 元素，复用 controller 的加载器（本地文件/网络/content 都能解）。
+    // 章首封面：包装成临时 Image 元素，复用 controller 的加载器。
     val chapterHeader = page.decoration.chapterHeader.takeIf { drawDecoration }
     val chapterCoverBitmap by produceState<android.graphics.Bitmap?>(
         null, chapterHeader?.coverSource, chapterHeader?.widthPx, chapterHeader?.heightPx,
@@ -2920,7 +2920,7 @@ private fun ReaderPageCanvas(
         val header = chapterHeader ?: return@produceState
         if (header.coverSource.isBlank()) return@produceState
         val coverElement = ReaderElement.Image(
-            bounds = ReaderRect(0f, 0f, header.widthPx, header.coverHeightPxForLoad()),
+            bounds = ReaderRect(0f, 0f, header.widthPx, header.heightPx),
             source = header.coverSource,
             action = null,
             useMeasuredBounds = true,
@@ -3354,7 +3354,7 @@ private fun ReaderPageDecorationOverlay(
         val header = chapterHeader ?: return@produceState
         if (header.coverSource.isBlank()) return@produceState
         val coverElement = ReaderElement.Image(
-            bounds = ReaderRect(0f, 0f, header.widthPx, header.coverHeightPxForLoad()),
+            bounds = ReaderRect(0f, 0f, header.widthPx, header.heightPx),
             source = header.coverSource,
             action = null,
             useMeasuredBounds = true,
@@ -3378,13 +3378,9 @@ private fun createTipPaint(row: ReaderTipRow) = Paint(Paint.ANTI_ALIAS_FLAG or P
     typeface = ReaderAndroidPaintFactory.loadTypeface(row.fontPath, 400, false, row.fontFamily)
 }
 
-/** 封面卡加载时的解码高度：去掉书名条，只按封面区比例请求，避免解码过大图。 */
-internal fun ReaderChapterHeader.coverHeightPxForLoad(): Float =
-    (heightPx - heightPx * 0.18f).coerceAtLeast(1f)
-
 /**
- * 章首封面卡绘制：底板圆角矩形 + 封面图（等比裁剪）+ 书名 + 作者。
- * 画在 page chrome 层，不参与正文裁剪；几何完全来自 decoration，翻页换页即消失。
+ * 章首页右上封面：圆角矩形内绘制封面图（centerCrop），加载失败保留浅灰占位。
+ * 画在 page chrome 层，几何完全来自 decoration；正文已由分页侧下移，不与此重叠。
  */
 private fun drawChapterHeader(
     canvas: android.graphics.Canvas,
@@ -3393,64 +3389,40 @@ private fun drawChapterHeader(
 ) {
     val save = canvas.save()
     try {
-        // 封面占位底板（浅灰），加载失败也不至于是一块空洞。
-        val bandHeight = header.heightPx * 0.18f
-        val coverBottom = header.topPx + header.heightPx - bandHeight
-        val coverDst = android.graphics.RectF(
+        val dst = android.graphics.RectF(
             header.leftPx, header.topPx,
-            header.leftPx + header.widthPx, coverBottom,
+            header.leftPx + header.widthPx, header.topPx + header.heightPx,
         )
+        val radius = header.widthPx * 0.045f
+        val clipPath = android.graphics.Path().apply {
+            addRoundRect(dst, radius, radius, android.graphics.Path.Direction.CW)
+        }
+        canvas.clipPath(clipPath)
         val placeholder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF9E9E9E.toInt()
+            color = 0xFFBDBDBD.toInt()
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(coverDst, header.widthPx * 0.03f, header.widthPx * 0.03f, placeholder)
+        canvas.drawRect(dst, placeholder)
         if (bitmap != null && !bitmap.isRecycled) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(bitmap, null, coverDst, paint)
-        }
-
-        // 书名 + 作者：用背景色描边，深浅背景下都清晰。
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = header.textColorArgb
-            textAlign = Paint.Align.CENTER
-            style = Paint.Style.FILL_AND_STROKE
-            strokeWidth = 2.5f
-        }
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = header.strokeColorArgb
-            textAlign = Paint.Align.CENTER
-            style = Paint.Style.STROKE
-            strokeWidth = 3.5f
-            isFakeBoldText = true
-        }
-        val centerX = header.leftPx + header.widthPx / 2f
-        val titleSize = (header.widthPx * 0.072f).coerceAtLeast(11f)
-        textPaint.textSize = titleSize
-        strokePaint.textSize = titleSize
-        val title = ellipsize(header.title, textPaint, header.widthPx - 12f)
-        val titleY = coverBottom + titleSize * 1.15f
-        canvas.drawText(title, centerX, titleY, strokePaint)
-        canvas.drawText(title, centerX, titleY, textPaint)
-        if (header.author.isNotBlank()) {
-            val authorSize = (header.widthPx * 0.052f).coerceAtLeast(10f)
-            textPaint.textSize = authorSize
-            strokePaint.textSize = authorSize
-            val author = ellipsize(header.author, textPaint, header.widthPx - 12f)
-            val authorY = header.topPx + header.heightPx - 3f
-            canvas.drawText(author, centerX, authorY, strokePaint)
-            canvas.drawText(author, centerX, authorY, textPaint)
+            val bw = bitmap.width.toFloat()
+            val bh = bitmap.height.toFloat()
+            if (bw > 0f && bh > 0f) {
+                val scale = maxOf(header.widthPx / bw, header.heightPx / bh)
+                val dw = bw * scale
+                val dh = bh * scale
+                val src = android.graphics.RectF(
+                    (dw - header.widthPx) / 2f / scale,
+                    (dh - header.heightPx) / 2f / scale,
+                    (dw - header.widthPx) / 2f / scale + header.widthPx / scale,
+                    (dh - header.heightPx) / 2f / scale + header.heightPx / scale,
+                )
+                canvas.drawBitmap(bitmap, src, dst, paint)
+            }
         }
     } finally {
         canvas.restoreToCount(save)
     }
-}
-
-private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
-    if (text.isEmpty() || paint.measureText(text) <= maxWidth) return text
-    var end = text.length
-    while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxWidth) end--
-    return text.substring(0, end) + "…"
 }
 
 internal fun <T> resolveReaderTipResource(
