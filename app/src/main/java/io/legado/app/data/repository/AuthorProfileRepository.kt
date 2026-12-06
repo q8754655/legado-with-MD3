@@ -44,7 +44,7 @@ object AuthorProfileRepository {
     private const val FAIL_BACKOFF_MS = 24L * 60L * 60L * 1000L
     private const val WEB_TIMEOUT_MS = 20000L
 
-    suspend fun load(context: Context, author: String, books: List<Book>): AuthorProfile =
+    private suspend fun loadRaw(context: Context, author: String, books: List<Book>): AuthorProfile =
         withContext(IO) {
             if (author.isBlank()) return@withContext AuthorProfile()
 
@@ -84,6 +84,40 @@ object AuthorProfileRepository {
                 cached ?: localProfile(author, books)
             }
         }
+
+    suspend fun load(context: Context, author: String, books: List<Book>): AuthorProfile =
+        withContext(IO) {
+            val p = loadRaw(context, author, books)
+            val url = p.avatar
+            if (url.isBlank() || !url.startsWith("http")) return@withContext p
+            val local = downloadAvatarFile(context, url, p.author.ifBlank { author })
+            if (local == null) {
+                Log.d("AuthorProfile", "avatar download failed, keep placeholder")
+                p.copy(avatar = "")
+            } else {
+                Log.d("AuthorProfile", "avatar saved=" + local.absolutePath)
+                p.copy(avatar = local.absolutePath)
+            }
+        }
+
+    private fun downloadAvatarFile(context: Context, url: String, author: String): java.io.File? {
+        return runCatching {
+            val dir = java.io.File(context.applicationContext.filesDir, "author_avatars")
+            if (!dir.exists()) dir.mkdirs()
+            val file = java.io.File(dir, cacheKey(author) + ".jpg")
+            if (file.exists() && file.length() > 0) return@runCatching file
+            val req = Request.Builder().url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            profileHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val bytes = resp.body?.bytes() ?: return@runCatching null
+                if (bytes.isEmpty()) return@runCatching null
+                file.writeBytes(bytes)
+                file
+            }
+        }.onFailure { Log.d("AuthorProfile", "avatar dl err=" + it.message) }.getOrNull()
+    }
 
     private suspend fun fetchFresh(author: String, books: List<Book>): AuthorProfile {
         var avatar = ""
