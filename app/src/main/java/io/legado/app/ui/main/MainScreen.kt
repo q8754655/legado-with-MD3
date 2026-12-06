@@ -232,6 +232,9 @@ fun MainScreen(
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val bookRepository: BookRepository = org.koin.compose.koinInject()
+    val bookGroupRepo: io.legado.app.data.repository.BookGroupRepository = org.koin.compose.koinInject()
+    val groupPickerGroups by bookGroupRepo.flowShow()
+        .collectAsStateWithLifecycle()
     var actionSheetBook by remember { mutableStateOf<io.legado.app.data.entities.Book?>(null) }
 
     LaunchedEffect(effects, context) {
@@ -1129,15 +1132,12 @@ fun MainScreen(
             onOpenInfo = { b ->
                 onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
             },
-            onMoveToGroup = { b ->
-                onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
+            groups = groupPickerGroups,
+            onPickGroup = { b, groupId ->
+                coroutineScope.launch {
+                    bookRepository.update(b.copy(group = groupId))
+                }
             },
-            onDownload = { b ->
-                onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
-            },
-            onUpdateReminder = { b -> coroutineScope.launch { bookRepository.toggleUpdateReminder(b.bookUrl) } },
-            onAutoSubscribeNext = { },
-            onBatchSubscribe = { },
             onShare = { b -> context.sendToClip(b.name + " " + b.author) },
         )
     }
