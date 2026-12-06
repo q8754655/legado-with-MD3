@@ -22,8 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -144,11 +146,13 @@ private fun AuthorHeader(
             .padding(bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        var showAvatarDialog by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .clickable(enabled = avatar.isNotBlank()) { showAvatarDialog = true },
             contentAlignment = Alignment.Center,
         ) {
             if (avatar.isNotBlank()) {
@@ -197,6 +201,25 @@ private fun AuthorHeader(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
+        }
+        if (showAvatarDialog && avatar.isNotBlank()) {
+            Dialog(onDismissRequest = { showAvatarDialog = false }) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                ) {
+                    AsyncImage(
+                        model = if (avatar.startsWith("/")) java.io.File(avatar) else avatar,
+                        contentDescription = author,
+                        modifier = Modifier
+                            .size(260.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                            .clickable { showAvatarDialog = false },
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+            }
         }
     }
 }
