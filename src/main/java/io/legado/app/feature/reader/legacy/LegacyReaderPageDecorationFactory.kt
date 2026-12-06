@@ -130,8 +130,9 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
             topPx = topPx,
             widthPx = panelWidth,
             heightPx = panelHeight,
-            textColorArgb = resolveReaderTipColor(ReadBookConfig.resolvedTipHeaderColor, ReadBookConfig.textColor),
-            strokeColorArgb = ReadBookConfig.previewBackgroundColor(ReadStyleResolver.isNightTheme()),
+            # 固定白字 + 深色描边，任何深浅背景都清晰（不依赖主题取色，避免浅绿/浅色背景看不清）。
+            textColorArgb = 0xFFFFFFFF.toInt(),
+            strokeColorArgb = 0xFF202020.toInt(),
         )
     }
 
