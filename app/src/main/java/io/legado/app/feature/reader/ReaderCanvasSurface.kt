@@ -3411,12 +3411,11 @@ private fun drawChapterHeader(
                 val scale = maxOf(header.widthPx / bw, header.heightPx / bh)
                 val dw = bw * scale
                 val dh = bh * scale
-                val src = android.graphics.RectF(
-                    (dw - header.widthPx) / 2f / scale,
-                    (dh - header.heightPx) / 2f / scale,
-                    (dw - header.widthPx) / 2f / scale + header.widthPx / scale,
-                    (dh - header.heightPx) / 2f / scale + header.heightPx / scale,
-                )
+                val sl = ((dw - header.widthPx) / 2f / scale).toInt().coerceIn(0, bitmap.width - 1)
+                val st = ((dh - header.heightPx) / 2f / scale).toInt().coerceIn(0, bitmap.height - 1)
+                val sr = (sl + header.widthPx / scale).toInt().coerceIn(sl + 1, bitmap.width)
+                val sb = (st + header.heightPx / scale).toInt().coerceIn(st + 1, bitmap.height)
+                val src = android.graphics.Rect(sl, st, sr, sb)
                 canvas.drawBitmap(bitmap, src, dst, paint)
             }
         }
