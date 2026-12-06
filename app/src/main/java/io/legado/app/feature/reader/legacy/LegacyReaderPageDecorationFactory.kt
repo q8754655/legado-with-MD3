@@ -22,7 +22,6 @@ import io.legado.app.feature.reader.core.model.ReaderTipVisual
 import io.legado.app.feature.reader.core.model.resolveReaderTipColor
 import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.help.config.ReadBookConfig
-import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.utils.dpToPx
 import io.legado.app.utils.spToPx
@@ -104,35 +103,26 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
     private const val DIVIDER_THICKNESS_DP = 0.5f
 
     /**
-     * 章首页封面卡数据。默认开启；只认章内第 0 页，且优先展示用户自定义封面。
-     * 尺寸按视口宽度自适应：封面卡约占正文宽 46%，高度按 3:4 封面上限取，避免遮挡过多正文。
+     * 章首页右上封面数据：仅章内第 0 页、书有封面时生成。
+     * 封面右对齐内容区右沿；分页侧按 [ReaderChapterHeader.topInsetPx] 为本章第一页预留顶部空间，
+     * 因此正文（含章节标题）自然从封面下方开始，不会被封面遮挡。
      */
     private fun chapterHeaderIfFirstPage(page: ReaderPage): ReaderChapterHeader? {
         if (page.id.pageIndex != 0) return null
-        val book = ReadBook.book ?: return null
-        val cover = book.getDisplayCover().orEmpty()
+        val cover = ReadBook.book?.getDisplayCover().orEmpty()
         if (cover.isBlank()) return null
         val density = appCtx.resources.displayMetrics.density
         val contentWidth = (page.contentRightPx - page.contentLeftPx).coerceAtLeast(1f)
-        val panelWidth = (contentWidth * 0.46f).coerceIn(120f * density, 220f * density)
-        val coverHeight = panelWidth * 4f / 3f
-        val titleBand = 44f * density
-        val panelHeight = coverHeight + titleBand
-        val centerX = (page.contentLeftPx + page.contentRightPx) / 2f
-        val leftPx = centerX - panelWidth / 2f
-        // 顶部从内容区上沿留一留白，避开页眉。
-        val topPx = page.contentTopPx + 10f * density
+        val coverW = ReaderChapterHeader.coverWidthPx(contentWidth)
+        val coverH = ReaderChapterHeader.coverHeightPx(contentWidth)
+        val leftPx = page.contentRightPx - coverW
+        val topPx = page.contentTopPx + ReaderChapterHeader.TOP_OFFSET_DP * density
         return ReaderChapterHeader(
             coverSource = cover,
-            title = book.name.orEmpty(),
-            author = book.author.orEmpty(),
             leftPx = leftPx,
             topPx = topPx,
-            widthPx = panelWidth,
-            heightPx = panelHeight,
-            // 固定白字 + 深色描边，任何深浅背景都清晰（不依赖主题取色）。
-            textColorArgb = 0xFFFFFFFF.toInt(),
-            strokeColorArgb = 0xFF202020.toInt(),
+            widthPx = coverW,
+            heightPx = coverH,
         )
     }
 
@@ -148,7 +138,7 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
         contentPaddingBottomPx: Int = 0,
     ): ReaderPageDecoration {
         val settings = readSettings.currentSettings
-        // 章首页封面卡：仅第 0 页、且书有封面时显示。翻页后 decoration 不带此字段即消失。
+        // 章首页右上封面：仅第 0 页、且书有封面时显示。
         val chapterHeader = chapterHeaderIfFirstPage(page)
         val wholeBook = ReadBook.getWholeBookPageState(page.id.chapterIndex, page.id.pageIndex)
         val context = ReaderTipValueContext(
