@@ -1262,7 +1262,6 @@ private fun BookInfoHeader(
     // 未验证时就地脱敏：保留同一套布局与共享元素，只把封面模糊、文字换成占位条
     locked: Boolean = false,
 ) {
-    val clickContext = LocalContext.current
     val coverDescription = stringResource(R.string.a11y_book_cover_actions, book.name)
     val hiddenDescription = stringResource(R.string.private_hidden_label)
     val coverPath = if (usesDefaultCover) null else book.coverPath
@@ -1435,10 +1434,7 @@ private fun BookInfoHeader(
                                         modifier = Modifier
                                             .heightIn(min = 40.dp)
                                             .combinedClickable(
-                                                onClick = {
-                                                    android.widget.Toast.makeText(clickContext, "AUTHOR_CLICK:" + author, android.widget.Toast.LENGTH_SHORT).show()
-                                                    onOpenAuthor(author)
-                                                },
+                                                onClick = { onOpenAuthor(author) },
                                                 onLongClick = { onOpenAuthor(author) }
                                             ),
                                         contentAlignment = Alignment.CenterStart,
@@ -1457,10 +1453,7 @@ private fun BookInfoHeader(
                                     .fillMaxWidth()
                                     .heightIn(min = 40.dp)
                                     .combinedClickable(
-                                        onClick = {
-                                            android.widget.Toast.makeText(clickContext, "AUTHOR_CLICK:" + book.realAuthor, android.widget.Toast.LENGTH_SHORT).show()
-                                            onOpenAuthor(book.realAuthor)
-                                        },
+                                        onClick = { onOpenAuthor(book.realAuthor) },
                                         onLongClick = { onOpenAuthor(book.realAuthor) }
                                     ),
                                 contentAlignment = Alignment.CenterStart,
