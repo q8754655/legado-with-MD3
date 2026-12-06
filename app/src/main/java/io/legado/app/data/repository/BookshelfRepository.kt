@@ -434,12 +434,12 @@ class BookshelfRepository(
     ): List<BookShelfItem> {
         val effectiveSort = LocalBookshelfSort.resolveEffectiveSort(group?.bookSort, sort)
         if (!LocalBookshelfSort.isMetric(effectiveSort)) {
-            return sortByStandard(list, effectiveSort, sortOrder)
+            return pinnedFirst(sortByStandard(list, effectiveSort, sortOrder))
         }
         val baseSort = LocalBookshelfSort.resolveBaseSort(sort)
         val baseSorted = sortByStandard(list, baseSort, sortOrder)
         val localBooks = baseSorted.filter { it.isLocal }
-        if (localBooks.isEmpty()) return baseSorted
+        if (localBooks.isEmpty()) return pinnedFirst(baseSorted)
 
         val isDescending = sortOrder == 1
         val measured = ArrayList<Pair<BookShelfItem, Long>>(localBooks.size)
@@ -469,7 +469,13 @@ class BookshelfRepository(
                 result[index] = sortedLocal[localIndex++]
             }
         }
-        return result
+        return pinnedFirst(result)
+    }
+
+    /** 置顶优先：置顶书恒在最前，组内顺序沿用传入的已排序列表（稳定排序）。 */
+    private fun pinnedFirst(list: List<BookShelfItem>): List<BookShelfItem> {
+        if (list.none { it.isPinned }) return list
+        return list.sortedWith(compareByDescending<BookShelfItem> { it.isPinned })
     }
 
     private fun sortByStandard(
