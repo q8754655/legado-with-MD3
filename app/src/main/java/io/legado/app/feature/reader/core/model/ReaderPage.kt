@@ -457,6 +457,6 @@ data class ReaderPageDecoration(
     val header: ReaderTipRow? = null,
     val footer: ReaderTipRow? = null,
     val bookmarkBadge: ReaderBookmarkBadge? = null,
-    /** 章首页封面卡；仅每章第 0 页非空，翻页后随 decoration 切走。 */
+    /** 章首页右上封面；仅每章第 0 页非空，翻页后随 decoration 切走。 */
     val chapterHeader: ReaderChapterHeader? = null,
 )
