@@ -39,7 +39,7 @@ data class AuthorProfile(
 
 object AuthorProfileRepository {
 
-    private const val PREFS_NAME = "author_profile_cache_v1"
+    private const val PREFS_NAME = "author_profile_cache_v2"
     private const val CACHE_MS = 7L * 24L * 60L * 60L * 1000L
     private const val FAIL_BACKOFF_MS = 24L * 60L * 60L * 1000L
     private const val WEB_TIMEOUT_MS = 20000L
@@ -147,6 +147,13 @@ object AuthorProfileRepository {
                 source = "baike"
             }
             if (avatar.isBlank()) avatar = cleanAvatar(b.avatar)
+        }
+
+        // 3.5 快懂百科完整概述补全 (百度百科 abstract 只有 200 字截断)
+        val kdBio = fetchKuaiDong(author)
+        if (kdBio.length > bio.length) {
+            bio = kdBio
+            source = "baike"
         }
 
         // 4. Bing 搜索兜底
@@ -421,6 +428,54 @@ object AuthorProfileRepository {
         )
     }
 
+
+    // 快懂百科(baike.com)完整概述: 百度百科 API 的 abstract 固定 200 字截断,
+    // 快懂百科词条页 div.baike-render-paragraph 是完整的履历式概述(实测天蚕土豆 3 段 ~960 字)。
+    // 只取概述段落, 不掺章节正文/导航/作品列表/参考资料。
+    private suspend fun fetchKuaiDong(author: String): String {
+        if (author.isBlank()) return ""
+        val url = "https://www.baike.com/wiki/" + URLEncoder.encode(author, "UTF-8")
+        val html = runCatching {
+            val req = Request.Builder().url(url)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .build()
+            profileHttpClient.newCall(req).execute().use { resp ->
+                Log.d("AuthorProfile", "kuaidong status=" + resp.code)
+                if (!resp.isSuccessful) return@runCatching null
+                resp.body?.string()
+            }
+        }.onFailure { Log.d("AuthorProfile", "kuaidong err=" + it.message) }
+            .getOrNull() ?: return ""
+
+        return runCatching {
+            val doc = Jsoup.parse(html)
+            val sb = StringBuilder()
+            val paras = doc.select("div.baike-render-paragraph")
+            for (el in paras) {
+                val t = el.text()
+                    .replace(Regex("[\\[\\]\\d]"), "")
+                    .replace(0.toChar().toString(), "")
+                    .replace(Regex("[\\u00a0\\s]+"), " ")
+                    .trim()
+                // 防护: 不把内嵌 JSON / 章节正文 / 参考资料带进简介
+                if (t.contains("nodeId") || t.contains("attrs") || t.contains("\\\"type\\\"")
+                    || t.startsWith("参考资料") || t.length > 1500) break
+                if (t.length >= 8) {
+                    if (sb.isNotEmpty()) sb.append(" ")
+                    sb.append(t)
+                }
+            }
+            if (sb.isEmpty()) {
+                doc.selectFirst("meta[name=description]")?.attr("content")?.let { sb.append(it) }
+            }
+            val raw = sb.toString()
+            Log.d("AuthorProfile", "kuaidong len=" + raw.length)
+            // 快懂百科概述是权威正文, 不套 cleanBaikeBio 的导航黑名单(避免"搜索"等描述词误杀)
+            cleanText(raw, 1600)
+        }.onFailure { Log.d("AuthorProfile", "kuaidong parse err=" + it.message) }.getOrDefault("")
+    }
+
     private suspend fun fetchBing(author: String): String? {
         val query = URLEncoder.encode("$author 作家 简介", "UTF-8")
         val html = webBody("https://www.bing.com/search?q=$query", null) ?: return null
@@ -512,7 +567,7 @@ object AuthorProfileRepository {
 
     // 百度百科专用清洗: 百科简介含"起点中文网/阅文集团/都市题材"等真实描述词,
     // 不能套 cleanBio 的导航黑名单, 否则权威简介被误杀成空 -> 兜底到书籍简介。
-    private fun cleanBaikeBio(value: String?, max: Int = 300): String {
+    private fun cleanBaikeBio(value: String?, max: Int = 1600): String {
         val text = cleanText(value, max)
             .replace(Regex("\\[\\d+\\]"), "")       // 去 [1][2] 引用角标
             .replace(Regex("[\\u00a0\\s]+"), " ")
