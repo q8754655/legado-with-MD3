@@ -196,28 +196,42 @@ private fun AuthorHeader(
             Text(
                 text = if (bioExpanded) "▲ 收起" else "▼ 更多",
                 modifier = Modifier
-                    .padding(top = 2.dp)
+                    .align(Alignment.End)
+                    .padding(top = 2.dp, end = 16.dp)
                     .clickable { bioExpanded = !bioExpanded },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
         if (showAvatarDialog && avatar.isNotBlank()) {
-            Dialog(onDismissRequest = { showAvatarDialog = false }) {
-                Surface(
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 6.dp,
+            Dialog(
+                onDismissRequest = { showAvatarDialog = false },
+                properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false,
+                ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { showAvatarDialog = false },
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    AsyncImage(
-                        model = if (avatar.startsWith("/")) java.io.File(avatar) else avatar,
-                        contentDescription = author,
-                        modifier = Modifier
-                            .size(260.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                            .clickable { showAvatarDialog = false },
-                        contentScale = ContentScale.Crop,
-                    )
+                    Surface(
+                        modifier = Modifier.padding(top = 64.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 6.dp,
+                    ) {
+                        AsyncImage(
+                            model = if (avatar.startsWith("/")) java.io.File(avatar) else avatar,
+                            contentDescription = author,
+                            modifier = Modifier
+                                .size(260.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clickable { showAvatarDialog = false },
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
                 }
             }
         }
