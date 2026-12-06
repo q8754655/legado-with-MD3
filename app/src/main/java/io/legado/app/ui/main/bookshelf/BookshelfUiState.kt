@@ -77,6 +77,8 @@ sealed interface BookshelfIntent {
 
     /** 编辑态批量从书架删除；[deleteOriginal] 只对本地书籍的源文件生效 */
     data class DeleteBooks(val bookUrls: Set<String>, val deleteOriginal: Boolean) : BookshelfIntent
+    /** 置顶/取消置顶（书架长按面板） */
+    data class TogglePin(val bookUrl: String) : BookshelfIntent
     data class RefreshBooks(val books: List<BookUiItem>) : BookshelfIntent
     data class StartDragging(val books: List<BookUiItem>) : BookshelfIntent
     data class MoveDragging(val from: Int, val to: Int, val books: List<BookUiItem>) : BookshelfIntent
