@@ -3387,7 +3387,7 @@ private fun createTipPaint(row: ReaderTipRow) = Paint(Paint.ANTI_ALIAS_FLAG or P
 
 /**
  * 章首页右上封面：圆角矩形内绘制封面图（centerCrop），加载失败保留浅灰占位。
- * 画在 page chrome 层，几何完全来自 decoration；正文已由分页侧下移，不与此重叠。
+ * 画在 page chrome 层（正文之后、最上层），几何完全来自 decoration；首页整屏覆盖正文。
  */
 /**
  * 章首封面加载：本地绝对路径（getDisplayCover 返回的 /storage/... 封面文件）
@@ -3429,16 +3429,18 @@ private fun drawChapterHeader(
             header.leftPx, header.topPx,
             header.leftPx + header.widthPx, header.topPx + header.heightPx,
         )
-        val radius = header.widthPx * 0.045f
-        val clipPath = android.graphics.Path().apply {
-            addRoundRect(dst, radius, radius, android.graphics.Path.Direction.CW)
+        if (!header.fullScreen) {
+            val radius = header.widthPx * 0.045f
+            val clipPath = android.graphics.Path().apply {
+                addRoundRect(dst, radius, radius, android.graphics.Path.Direction.CW)
+            }
+            canvas.clipPath(clipPath)
+            val placeholder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFBDBDBD.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawRect(dst, placeholder)
         }
-        canvas.clipPath(clipPath)
-        val placeholder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFBDBDBD.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawRect(dst, placeholder)
         if (bitmap != null && !bitmap.isRecycled) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val bw = bitmap.width.toFloat()
