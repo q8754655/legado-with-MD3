@@ -117,8 +117,8 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 coverSource = cover,
                 leftPx = 0f,
                 topPx = 0f,
-                widthPx = page.widthPx,
-                heightPx = page.heightPx,
+                widthPx = page.widthPx.toFloat(),
+                heightPx = page.heightPx.toFloat(),
                 fullScreen = true,
             )
         }
