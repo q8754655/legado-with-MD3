@@ -1,6 +1,7 @@
 package io.legado.app.feature.reader
 
 import android.graphics.Bitmap
+import io.legado.app.feature.reader.legacy.ReaderCoverTitleColor
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Paint
@@ -3429,7 +3430,14 @@ private fun drawChapterHeader(
             header.leftPx, header.topPx,
             header.leftPx + header.widthPx, header.topPx + header.heightPx,
         )
-        if (!header.fullScreen) {
+        if (header.fullScreen) {
+            // 全书首页：完整显示整张封面（contain 居中不裁切），主色铺底消除黑边。
+            val bg = ReaderCoverTitleColor.resolve(header.coverSource) ?: 0xFF1A1A1A.toInt()
+            canvas.drawRect(dst, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = bg
+                style = Paint.Style.FILL
+            })
+        } else {
             val radius = header.widthPx * 0.045f
             val clipPath = android.graphics.Path().apply {
                 addRoundRect(dst, radius, radius, android.graphics.Path.Direction.CW)
@@ -3446,15 +3454,30 @@ private fun drawChapterHeader(
             val bw = bitmap.width.toFloat()
             val bh = bitmap.height.toFloat()
             if (bw > 0f && bh > 0f) {
-                val scale = maxOf(header.widthPx / bw, header.heightPx / bh)
-                val dw = bw * scale
-                val dh = bh * scale
-                val sl = ((dw - header.widthPx) / 2f / scale).toInt().coerceIn(0, bitmap.width - 1)
-                val st = ((dh - header.heightPx) / 2f / scale).toInt().coerceIn(0, bitmap.height - 1)
-                val sr = (sl + header.widthPx / scale).toInt().coerceIn(sl + 1, bitmap.width)
-                val sb = (st + header.heightPx / scale).toInt().coerceIn(st + 1, bitmap.height)
-                val src = android.graphics.Rect(sl, st, sr, sb)
-                canvas.drawBitmap(bitmap, src, dst, paint)
+                if (header.fullScreen) {
+                    // contain：按较短边适配，完整封面居中展示，绝不放大裁切。
+                    val scale = minOf(header.widthPx / bw, header.heightPx / bh)
+                    val dw = bw * scale
+                    val dh = bh * scale
+                    val dx = header.leftPx + (header.widthPx - dw) / 2f
+                    val dy = header.topPx + (header.heightPx - dh) / 2f
+                    canvas.drawBitmap(
+                        bitmap, null,
+                        android.graphics.RectF(dx, dy, dx + dw, dy + dh),
+                        paint
+                    )
+                } else {
+                    // 章首小卡：保持掌阅右上角 small cover 的 centerCrop 行为不变。
+                    val scale = maxOf(header.widthPx / bw, header.heightPx / bh)
+                    val dw = bw * scale
+                    val dh = bh * scale
+                    val sl = ((dw - header.widthPx) / 2f / scale).toInt().coerceIn(0, bitmap.width - 1)
+                    val st = ((dh - header.heightPx) / 2f / scale).toInt().coerceIn(0, bitmap.height - 1)
+                    val sr = (sl + header.widthPx / scale).toInt().coerceIn(sl + 1, bitmap.width)
+                    val sb = (st + header.heightPx / scale).toInt().coerceIn(st + 1, bitmap.height)
+                    val src = android.graphics.Rect(sl, st, sr, sb)
+                    canvas.drawBitmap(bitmap, src, dst, paint)
+                }
             }
         }
     } finally {
