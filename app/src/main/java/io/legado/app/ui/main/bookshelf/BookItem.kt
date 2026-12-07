@@ -380,26 +380,24 @@ fun BookGroupCover(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            // 2x2 拼图卡片：白色圆角底 + 内边距，对照目标效果
             Box(
-                modifier = Modifier.run {
-                    if (settings.bookshelfCoverShadow) {
-                        background(LegadoTheme.colorScheme.surface)
-                    } else {
-                        this
-                    }
-                }
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LegadoTheme.colorScheme.surface)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 1.dp),
+                        .padding(6.dp),
                 ) {
                     Row(modifier = Modifier.weight(1f)) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(0)?.book?.let {
                                 CoilBookCover(
@@ -416,7 +414,8 @@ fun BookGroupCover(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(1)?.book?.let {
                                 CoilBookCover(
@@ -435,7 +434,8 @@ fun BookGroupCover(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(2)?.book?.let {
                                 CoilBookCover(
@@ -452,7 +452,8 @@ fun BookGroupCover(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(3)?.book?.let {
                                 CoilBookCover(
@@ -510,7 +511,7 @@ fun BookGroupItemGrid(
                 coverPath = group.cover,
                 leftBottomText = countText,
                 modifier = it,
-                cornerRadius = if (immersive) 0.dp else 4.dp,
+                cornerRadius = if (immersive) 0.dp else 10.dp,
             )
         },
         title = group.displayName,
