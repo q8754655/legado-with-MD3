@@ -103,7 +103,7 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
     private const val DIVIDER_THICKNESS_DP = 0.5f
 
     /**
-     * 章首页右上封面数据：仅章内第 0 页、书有封面时生成。
+     * 章首封面数据：仅章内第 0 页、书有封面时生成；全书首页整屏，其余章右上角小卡。
      * 封面右对齐内容区右沿；分页侧按 [ReaderChapterHeader.topInsetPx] 为本章第一页预留顶部空间，
      * 因此正文（含章节标题）自然从封面下方开始，不会被封面遮挡。
      */
@@ -111,6 +111,18 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
         if (page.id.pageIndex != 0) return null
         val cover = ReadBook.book?.getDisplayCover().orEmpty()
         if (cover.isBlank()) return null
+        // 全书首页：整屏铺满封面（无右上角小卡、无圆角），视觉上只有一个封面。
+        if (page.id.chapterIndex == 0) {
+            return ReaderChapterHeader(
+                coverSource = cover,
+                leftPx = 0f,
+                topPx = 0f,
+                widthPx = page.widthPx,
+                heightPx = page.heightPx,
+                fullScreen = true,
+            )
+        }
+        // 其余章首：保留掌阅右上角小卡。
         val density = appCtx.resources.displayMetrics.density
         val contentWidth = (page.contentRightPx - page.contentLeftPx).coerceAtLeast(1f)
         val coverW = ReaderChapterHeader.coverWidthPx(contentWidth)
