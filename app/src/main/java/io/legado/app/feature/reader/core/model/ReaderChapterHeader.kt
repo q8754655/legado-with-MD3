@@ -3,7 +3,7 @@ package io.legado.app.feature.reader.core.model
 import androidx.compose.runtime.Stable
 
 /**
- * 章首页封面（掌阅风格）：右上角封面图，正文从封面下方开始。
+ * 章首封面：全书首页整屏铺满，其余章首为右上角小卡（掌阅风格）。
  * 挂在 [ReaderPageDecoration.chapterHeader] 上，翻页换 decoration 即自动消失。
  * 几何由 companion 集中计算，分页侧用它预留第一页顶部空间，绘制侧用它定位封面。
  */
@@ -14,6 +14,8 @@ data class ReaderChapterHeader(
     val topPx: Float,
     val widthPx: Float,
     val heightPx: Float,
+    /** 全书首页：封面铺满整屏（无圆角、盖住正文/页眉页脚）；章首小卡为 false。 */
+    val fullScreen: Boolean = false,
 ) {
     companion object {
         /** 封面宽度占正文区宽度的比例。 */
