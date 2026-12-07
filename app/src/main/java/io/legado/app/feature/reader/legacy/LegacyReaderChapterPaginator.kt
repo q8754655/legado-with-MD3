@@ -270,7 +270,10 @@ object LegacyReaderChapterPaginator {
                 paginationStyle.paddingLeftPx - contentPaddingLeftPx -
                 paginationStyle.paddingRightPx - contentPaddingRightPx)
             .coerceAtLeast(1).toFloat()
-        val chapterCoverInset = if (ReadBook.book?.getDisplayCover().orEmpty().isNotBlank()) {
+        // 全书首页封面整屏覆盖正文，无需让位；其余章首右上角小卡仍需正文下移让位。
+        val chapterCoverInset = if (chapter.index == 0) {
+            0f
+        } else if (ReadBook.book?.getDisplayCover().orEmpty().isNotBlank()) {
             ReaderChapterHeader.topInsetPx(chapterCoverContentWidth, 1f.dpToPx())
         } else 0f
         val paginationConfig = ReaderPaginationConfig(
