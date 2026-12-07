@@ -106,6 +106,31 @@ fun collectLegacyReaderPaginationBatch(
     )
 }
 
+/**
+ * 去掉第一章正文开头书源自带的封面图（cover.jpeg 等）：首页已有全屏封面，
+ * 第二页再显示缩略封面属重复。只过滤首个 Paragraph 中紧挨段首的 cover 图片；
+ * 其余图片与文字原样保留。semanticContent 不变，进度/朗读锚点不受影响。
+ */
+private fun dropLeadingCoverImage(source: ReaderChapterSource): ReaderChapterSource {
+    var removed = false
+    val blocks = source.blocks.map { block ->
+        if (!removed && block is ReaderChapterSourceBlock.Paragraph) {
+            val items = block.items
+            val firstImageIndex = items.indexOfFirst { it is ReaderChapterInlineSource.Image }
+            if (firstImageIndex == 0) {
+                val img = items[0] as ReaderChapterInlineSource.Image
+                val name = img.source.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                if (name.startsWith("cover")) {
+                    removed = true
+                    val rest = items.drop(1)
+                    if (rest.isEmpty()) null else block.copy(items = rest)
+                } else block
+            } else block
+        } else block
+    }.filterNotNull()
+    return if (removed) source.copy(blocks = blocks) else source
+}
+
 fun LegacyReaderPaginationBatch.failureReasonFor(chapterIndex: Int): String? =
     unsupportedChapters[chapterIndex]
 
@@ -169,8 +194,12 @@ object LegacyReaderChapterPaginator {
             titleMode != 2 || chapter.isVolume || content.textList.isEmpty(),
             paginationStyle.titleSegmentation,
         )
+        // 全书首页已是整屏封面；第一章正文开头书源自带的 <img src="cover.jpeg"> 会造成
+        // 第二页又出现一张缩小封面，重复且难看。这里只在排版输入里去掉首个封面图 block，
+        // 不动 semanticContent / characterCount，朗读与进度映射保持不变。
+        val effectiveSource = if (chapter.index == 0) dropLeadingCoverImage(layoutSource) else layoutSource
         val styleRanges = LegacyReaderStyleRangeMapper.map(
-            source = layoutSource,
+            source = effectiveSource,
             rules = highlightRules,
             processes = content.effectiveContentProcesses,
             // 角色自己设的气泡：同一句上它赢过高亮规则的气泡那两栏，其余字段仍归规则
@@ -330,7 +359,7 @@ object LegacyReaderChapterPaginator {
         val measureStartNs = if (tracing) System.nanoTime() else 0L
         val measured = ReaderPerfTrace.section("pagination.measure") {
             measurer.measure(
-            layoutSource,
+            effectiveSource,
             ReaderChapterMeasureStyle(
                 bodyStyle = bodyStyle,
                 titleStyle = titleStyle,
