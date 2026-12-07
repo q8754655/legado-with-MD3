@@ -485,7 +485,9 @@ class BookshelfViewModel(
         val allBookCount = data.allBookCount
         val markers = data.markers
 
-        if (bookGroupStyle !in 2..3) {
+        // Tab 样式(bookGroupStyle=0)的题材文件夹层也用 2x2 封面拼图，需加载预览书；
+        // 只有单组列表(style=1)用不到分组封面，跳过以省开销。
+        if (bookGroupStyle == 1) {
             flowOf(GroupPreviewState(persistentMapOf(), persistentMapOf(), allBookCount))
         } else if (groups.isEmpty()) {
             flowOf(GroupPreviewState(persistentMapOf(), persistentMapOf(), allBookCount))
