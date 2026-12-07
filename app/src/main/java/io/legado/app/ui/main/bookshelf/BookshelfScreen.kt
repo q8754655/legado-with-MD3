@@ -421,6 +421,8 @@ fun BookshelfScreen(
         uiState.groups, folderChannel
     ) {
         uiState.groups.mapIndexedNotNull { idx, g ->
+            // 「全部」是系统内置汇总分组，不作为频道/文件夹卡片露出
+            if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
             val isChannel = !g.groupName.contains('·')
             val inChannelLayer = folderChannel == null && isChannel
             val inCatLayer = folderChannel != null &&
@@ -444,7 +446,9 @@ fun BookshelfScreen(
         tabShowCategories = tabCatLayerByChannel[channel] ?: true
     }
     val channelTabs = remember(uiState.groups) {
-        uiState.groups.map { it.groupName.substringBefore('·', it.groupName) }
+        uiState.groups
+            .filter { it.groupId != BookGroup.IdAll }
+            .map { it.groupName.substringBefore('·', it.groupName) }
             .distinct()
     }
     LaunchedEffect(channelTabs) {
@@ -457,6 +461,7 @@ fun BookshelfScreen(
     val tabCategoryGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> =
         remember(uiState.groups, tabChannel) {
             uiState.groups.mapIndexedNotNull { idx, g ->
+                if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
                 val ch = g.groupName.substringBefore('·', g.groupName)
                 if (ch == tabChannel) idx to g else null
             }
@@ -753,7 +758,7 @@ fun BookshelfScreen(
                 horizontalPadding = 12.dp,
                 trailingAction = if (uiState.settings.shouldShowExpandButton) {
                     {
-                        val pagerGroups = uiState.groups
+                        val pagerGroups = uiState.groups.filter { it.groupId != BookGroup.IdAll }
                         Box {
                             AppTabRowIconButton(
                                 checked = showGroupMenu,
