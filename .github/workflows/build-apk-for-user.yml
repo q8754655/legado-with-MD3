@@ -1,8 +1,6 @@
 name: Build APK for User
 
 on:
-  repository_dispatch:
-    types: [build-apk]
   workflow_dispatch:
     inputs:
       branch:
@@ -25,13 +23,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      PRODUCT: ${{ github.event.inputs.product || github.event.client_payload.product || 'appCore' }}
-      PRODUCT_TAG: "${{ (github.event.inputs.product || github.event.client_payload.product) == 'appComic' && 'comic' || 'core' }}"
+      PRODUCT: ${{ github.event.inputs.product }}
+      PRODUCT_TAG: "${{ github.event.inputs.product == 'appComic' && 'comic' || 'core' }}"
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.inputs.branch || github.event.client_payload.branch || 'custom/bookgroup-1205' }}
+          ref: ${{ github.event.inputs.branch }}
           fetch-depth: 0
           submodules: true
 
