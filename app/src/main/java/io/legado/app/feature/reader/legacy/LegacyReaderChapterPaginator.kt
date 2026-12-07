@@ -117,12 +117,16 @@ private fun dropLeadingCoverImage(source: ReaderChapterSource): ReaderChapterSou
         if (!removed && block is ReaderChapterSourceBlock.Paragraph) {
             val items = block.items
             val firstImageIndex = items.indexOfFirst { it is ReaderChapterInlineSource.Image }
-            if (firstImageIndex == 0) {
-                val img = items[0] as ReaderChapterInlineSource.Image
+            // 段首常有全角空格 Text（"　　<img src=cover.jpeg>"），允许前置空白文本
+            if (firstImageIndex >= 0) {
+                val leadingBlank = items.take(firstImageIndex).all {
+                    it is ReaderChapterInlineSource.Text && it.value.isBlank()
+                }
+                val img = items[firstImageIndex] as ReaderChapterInlineSource.Image
                 val name = img.source.substringAfterLast('/').substringAfterLast('\\').lowercase()
-                if (name.startsWith("cover")) {
+                if (leadingBlank && name.startsWith("cover")) {
                     removed = true
-                    val rest = items.drop(1)
+                    val rest = items.filterIndexed { idx, _ -> idx != firstImageIndex }
                     if (rest.isEmpty()) null else block.copy(items = rest)
                 } else block
             } else block
