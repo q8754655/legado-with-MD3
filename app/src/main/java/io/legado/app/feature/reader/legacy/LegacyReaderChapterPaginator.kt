@@ -280,6 +280,9 @@ object LegacyReaderChapterPaginator {
             chapterIndex = chapter.index,
             chapterTitle = displayTitle,
             firstPageTopInsetPx = chapterCoverInset,
+            // 全书首页纯封面：正文从第二页开始，第一页只有封面 decoration。
+            coverOnlyFirstPage = chapter.index == 0 && ReadBook.book?.getDisplayCover().orEmpty().isNotBlank(),
+
             columnCount = paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
             viewportWidthPx = viewportWidthPx,
             viewportHeightPx = viewportHeightPx,
