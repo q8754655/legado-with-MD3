@@ -460,10 +460,19 @@ fun BookshelfScreen(
     }
     val tabCategoryGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> =
         remember(uiState.groups, tabChannel) {
-            uiState.groups.mapIndexedNotNull { idx, g ->
+            val inChannel = uiState.groups.mapIndexedNotNull { idx, g ->
                 if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
                 val ch = g.groupName.substringBefore('·', g.groupName)
                 if (ch == tabChannel) idx to g else null
+            }
+            // 若该频道下已有真实题材分组（「频道·题材」），隐藏频道根分组本身，
+            // 否则会在番茄频道里再出现一个同名「番茄」文件夹；
+            // 没有任何题材分组时保留根分组，保证该频道仍有入口。
+            val hasRealCategories = inChannel.any { it.second.groupName.contains('·') }
+            if (hasRealCategories) {
+                inChannel.filter { it.second.groupName.contains('·') }
+            } else {
+                inChannel
             }
         }
     // 文件夹卡片层拖动排序的本地镜像；order 槽位在拖动前固定，拖完按槽位写回数据库
