@@ -485,7 +485,9 @@ class BookshelfViewModel(
         val allBookCount = data.allBookCount
         val markers = data.markers
 
-        if (bookGroupStyle !in 2..3) {
+        // Tab 样式(bookGroupStyle=0)的题材文件夹层也用 2x2 封面拼图，需加载预览书；
+        // 只有单组列表(style=1)用不到分组封面，跳过以省开销。
+        if (bookGroupStyle == 1) {
             flowOf(GroupPreviewState(persistentMapOf(), persistentMapOf(), allBookCount))
         } else if (groups.isEmpty()) {
             flowOf(GroupPreviewState(persistentMapOf(), persistentMapOf(), allBookCount))
@@ -844,9 +846,11 @@ class BookshelfViewModel(
             BookshelfIntent.InvertVisibleSelection -> invertVisibleSelection()
             is BookshelfIntent.ToggleBookSelection -> toggleBookSelection(intent.bookUrl)
             is BookshelfIntent.SetInFolderRoot -> setInFolderRoot(intent.value)
+            is BookshelfIntent.ReorderGroups -> reorderGroups(intent.groupOrders)
             is BookshelfIntent.MoveBooksToGroup -> moveBooksToGroup(intent.bookUrls, intent.groupId)
             is BookshelfIntent.DownloadBooks -> downloadBooks(intent.bookUrls, intent.allChapters)
             is BookshelfIntent.DeleteBooks -> deleteBooks(intent.bookUrls, intent.deleteOriginal)
+            is BookshelfIntent.TogglePin -> togglePin(intent.bookUrl)
             is BookshelfIntent.RefreshBooks -> refreshBooks(intent.books)
             is BookshelfIntent.StartDragging -> startDraggingBooks(intent.books)
             is BookshelfIntent.MoveDragging -> moveDraggingBook(intent.from, intent.to, intent.books)
@@ -1067,6 +1071,22 @@ class BookshelfViewModel(
         }
     }
 
+    /**
+     * 文件夹卡片层拖动排序：只更新本次可见分组的 order，保留隐藏分组的相对位置。
+     */
+    private fun reorderGroups(groupOrders: List<Pair<Long, Int>>) {
+        viewModelScope.launch {
+            val newOrders = groupOrders.toMap()
+            if (newOrders.isEmpty()) return@launch
+            val updates = allGroupsFlow.value
+                .filter { it.groupId in newOrders }
+                .map { it.copy(order = newOrders.getValue(it.groupId)) }
+            if (updates.isNotEmpty()) {
+                bookGroupRepository.update(*updates.toTypedArray())
+            }
+        }
+    }
+
     fun changeGroup(groupId: Long) {
         if (groupIdFlow.value != groupId) {
             // "每次验证"频率下离开分组即撤销授权，下次进来要重新验证
@@ -1211,6 +1231,14 @@ class BookshelfViewModel(
             }
         }.onError {
             showMessage("批量缓存失败\n${it.localizedMessage}")
+        }
+    }
+
+    /** 置顶/取消置顶：只改 isPinned 一个字段，排序由 DAO 的 ORDER BY 负责 */
+    fun togglePin(bookUrl: String) {
+        viewModelScope.launch {
+            val book = bookRepository.getBook(bookUrl) ?: return@launch
+            bookRepository.update(book.copy(isPinned = !book.isPinned))
         }
     }
 
