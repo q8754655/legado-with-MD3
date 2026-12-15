@@ -1632,15 +1632,12 @@ class BookInfoViewModel(
     }
 
     private fun onAuthorClick(longClick: Boolean, author: String? = null) {
-        val book = currentBook ?: return
-        emitEffect(
-            BookInfoEffect.RunSourceCallback(
-                event = if (longClick) SourceCallBack.LONG_CLICK_AUTHOR else SourceCallBack.CLICK_AUTHOR,
-                source = bookSource,
-                book = book.uiCopy(),
-                action = BookInfoCallbackAction.Search(author ?: book.author),
-            )
-        )
+        // 作者页是本地书架视图，直接发跳转效果最稳；不再依赖 currentBook 是否就绪，
+        // 竖屏/切换后点击时 book 可能尚未加载，UI 侧已把作者名透传进来。
+        val name = author?.takeIf { it.isNotBlank() }
+            ?: currentBook?.author?.takeIf { it.isNotBlank() }
+        if (name.isNullOrBlank()) return
+        emitEffect(BookInfoEffect.OpenAuthor(name))
     }
 
     private fun onBookNameClick(longClick: Boolean) {
