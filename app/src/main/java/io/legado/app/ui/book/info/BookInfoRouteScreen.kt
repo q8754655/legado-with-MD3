@@ -63,6 +63,7 @@ fun BookInfoRouteScreen(
     onBack: () -> Boolean = { true },
     onFinish: (resultCode: Int?, afterTransition: Boolean) -> Boolean = { _, _ -> true },
     onOpenSearch: (String) -> Unit,
+    onOpenAuthor: (String) -> Unit = {},
     onOpenBookSourceEdit: (String) -> Unit,
     onOpenSourceLogin: (String) -> Unit,
     onOpenToc: (String) -> Unit,
@@ -194,6 +195,9 @@ fun BookInfoRouteScreen(
                 is BookInfoEffect.RunSourceCallback -> {
                     runSourceCallback(activity, effect, viewModel, onOpenSearch)
                 }
+                is BookInfoEffect.OpenAuthor -> {
+                    onOpenAuthor(effect.author)
+                }
 
                 is BookInfoEffect.RunIntroJs -> {
                     runIntroJs(activity, effect)
@@ -278,6 +282,7 @@ fun BookInfoRouteScreen(
                 onNavigateToExploreShow(title, origin, url, true)
             }
         },
+        onOpenAuthor = onOpenAuthor,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         sharedCoverKey = sharedCoverKey,
@@ -295,6 +300,7 @@ private fun runSourceCallback(
     effect: BookInfoEffect.RunSourceCallback,
     viewModel: BookInfoViewModel,
     onOpenSearch: (String) -> Unit,
+    onOpenAuthor: (String) -> Unit = {},
 ) {
     SourceCallBack.callBackBtn(
         activity,
