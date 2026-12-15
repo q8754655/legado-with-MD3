@@ -71,6 +71,7 @@ import io.legado.app.ui.book.explore.ExploreShowRouteScreen
 import io.legado.app.ui.book.explore.ExploreShowViewModel
 import io.legado.app.ui.book.import.local.ImportBookRouteScreen
 import io.legado.app.ui.book.import.remote.RemoteBookRouteScreen
+import io.legado.app.ui.book.author.AuthorBooksRouteScreen
 import io.legado.app.ui.book.info.BookInfoRouteScreen
 import io.legado.app.ui.book.info.BookInfoViewModel
 import io.legado.app.ui.book.info.edit.BookInfoEditScreen
@@ -1505,6 +1506,24 @@ fun MainActivity.mainEntryProvider(
         )
     }
 
+    entry<MainRouteAuthorBooks> { route ->
+        AuthorBooksRouteScreen(
+            author = route.author,
+            onBack = { onNavigateBack() },
+            onOpenBook = { book ->
+                onNavigateToRoute(
+                    MainRouteBookInfo(
+                        name = book.name,
+                        author = book.author,
+                        bookUrl = book.bookUrl,
+                        origin = book.origin,
+                        coverPath = book.customCoverUrl ?: book.coverUrl,
+                    )
+                )
+            },
+        )
+    }
+
     entry<MainRouteBookInfo>(
         metadata = bookInfoEntryMetadata(configuration.appShell.predictiveBackEnabled)
     ) { route ->
@@ -1559,6 +1578,9 @@ fun MainActivity.mainEntryProvider(
             },
             onOpenSearch = { keyword ->
                 onNavigateToRoute(MainRouteSearch(key = keyword))
+            },
+            onOpenAuthor = { authorName ->
+                onNavigateToRoute(MainRouteAuthorBooks(authorName))
             },
             onOpenBookSourceEdit = { sourceUrl ->
                 onNavigateToRoute(MainRouteBookSourceEdit(sourceUrl))
