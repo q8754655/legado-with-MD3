@@ -100,6 +100,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -110,7 +111,10 @@ import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSize
 import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSlot
 import io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus
 import io.legado.app.ui.book.readaloud.morph.ReadAloudMorphState
+import io.legado.app.data.repository.BookRepository
+import io.legado.app.ui.main.bookshelf.BookActionSheet
 import io.legado.app.ui.main.bookshelf.BookShelfItem
+import io.legado.app.ui.main.bookshelf.toLightBook
 import io.legado.app.ui.main.bookshelf.BookshelfRouteScreen
 import io.legado.app.ui.main.bookshelf.BookshelfViewModel
 import io.legado.app.ui.main.home.HomeRouteScreen
@@ -228,6 +232,11 @@ fun MainScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val bookRepository: BookRepository = org.koin.compose.koinInject()
+    val bookGroupRepo: io.legado.app.data.repository.BookGroupRepository = org.koin.compose.koinInject()
+    val groupPickerGroups by bookGroupRepo.flowShow()
+        .collectAsState(initial = emptyList())
+    var actionSheetBook by remember { mutableStateOf<io.legado.app.data.entities.Book?>(null) }
 
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
@@ -839,14 +848,7 @@ fun MainScreen(
                                     onOpenBookshelfBook(book, sharedCoverKey)
                                 },
                                 onBookLongClick = { book, sharedCoverKey ->
-                                    onNavigateToBookInfo(
-                                        book.name,
-                                        book.author,
-                                        book.bookUrl,
-                                        book.origin,
-                                        book.getDisplayCover(),
-                                        sharedCoverKey
-                                    )
+                                    actionSheetBook = book.toLightBook()
                                 },
                                 onNavigateToSearch = { query -> onNavigateToSearch(query) },
                                 onNavigateToRemoteImport = onNavigateToRemoteImport,
@@ -1109,6 +1111,36 @@ fun MainScreen(
                 }
             }
         }
+
+        // 书架长按操作面板
+        BookActionSheet(
+            book = actionSheetBook,
+            onDismiss = { actionSheetBook = null },
+            onTogglePin = { b -> coroutineScope.launch { bookRepository.togglePin(b.bookUrl) } },
+            onReadAloud = { b -> coroutineScope.launch {
+                io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus.request(
+                    io.legado.app.domain.model.PlaybackCapsuleState(
+                        source = io.legado.app.domain.model.PlaybackCapsuleSource.ReadAloud,
+                        bookUrl = b.bookUrl, bookName = b.name, author = b.author,
+                        coverPath = b.getDisplayCover(),
+                    )
+                )
+            } },
+            onRemoveFromShelf = { b -> coroutineScope.launch { bookRepository.deleteBook(b) } },
+            onOpenInfo = { b ->
+                onNavigateToBookInfo(b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null)
+            },
+            groups = groupPickerGroups,
+            onPickGroup = { b, groupId ->
+                coroutineScope.launch {
+                    // 必须取库里完整 Book 再改 group，不能用轻量副本全字段 update
+                    bookRepository.getBook(b.bookUrl)?.let { full ->
+                        bookRepository.update(full.copy(group = groupId))
+                    }
+                }
+            },
+            onShare = { b -> context.sendToClip(b.name + " " + b.author) },
+        )
     }
 }
 
