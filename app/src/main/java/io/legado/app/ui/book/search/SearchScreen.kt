@@ -438,13 +438,65 @@ fun SearchScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
+                    // 搜索结果页也显示本地书架书：用户书都在本地，书源往往搜不到。
+                    val resultLockedUrls = rememberPrivateLockedBookUrls(
+                        state.bookshelfHints.map { it.bookUrl }
+                    )
+                    val resultLocalBooks = state.bookshelfHints.filterNot {
+                        it.bookUrl in resultLockedUrls
+                    }
                     Box(modifier = Modifier.fillMaxSize()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Spacer(modifier = Modifier.height(8.dp))
 
                             if (state.results.isEmpty()) {
+                                if (resultLocalBooks.isNotEmpty()) {
+                                    LazyColumn(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        contentPadding = adaptiveContentPaddingOnlyVertical(
+                                            top = 0.dp,
+                                            bottom = 8.dp
+                                        ),
+                                    ) {
+                                        item(key = "local_books_header") {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                AppIcon(
+                                                    Icons.Default.Book,
+                                                    contentDescription = null
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                AppText(
+                                                    text = stringResource(R.string.bookshelf),
+                                                    style = LegadoTheme.typography.titleSmall,
+                                                )
+                                            }
+                                        }
+                                        items(
+                                            resultLocalBooks,
+                                            key = { "local_" + it.bookUrl }
+                                        ) { book ->
+                                            SelectionItemCard(
+                                                modifier = Modifier.animateItem(),
+                                                title = book.name,
+                                                subtitle = book.author,
+                                                onToggleSelection = {
+                                                    onIntent(
+                                                        SearchIntent.OpenBookshelfBook(book)
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                                 Box(
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = if (resultLocalBooks.isNotEmpty()) {
+                                        Modifier.fillMaxWidth()
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     SearchResultFooter(
@@ -488,6 +540,36 @@ fun SearchScreen(
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
+                                        if (resultLocalBooks.isNotEmpty()) {
+                                            item(key = "local_books_header") {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    AppIcon(
+                                                        Icons.Default.Book,
+                                                        contentDescription = null
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    AppText(
+                                                        text = stringResource(R.string.bookshelf),
+                                                        style = LegadoTheme.typography.titleSmall,
+                                                    )
+                                                }
+                                            }
+                                            items(
+                                                resultLocalBooks,
+                                                key = { "local_" + it.bookUrl }
+                                            ) { book ->
+                                                SelectionItemCard(
+                                                    modifier = Modifier.animateItem(),
+                                                    title = book.name,
+                                                    subtitle = book.author,
+                                                    onToggleSelection = {
+                                                        onIntent(
+                                                            SearchIntent.OpenBookshelfBook(book)
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
                                         sourceGroupedResults.forEachIndexed { groupIndex, group ->
                                             item(key = "header_${group.origin}") {
                                                 SearchSourceSection(
@@ -544,6 +626,36 @@ fun SearchScreen(
                                         ),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        if (resultLocalBooks.isNotEmpty()) {
+                                            item(key = "local_books_header") {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    AppIcon(
+                                                        Icons.Default.Book,
+                                                        contentDescription = null
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    AppText(
+                                                        text = stringResource(R.string.bookshelf),
+                                                        style = LegadoTheme.typography.titleSmall,
+                                                    )
+                                                }
+                                            }
+                                            items(
+                                                resultLocalBooks,
+                                                key = { "local_" + it.bookUrl }
+                                            ) { book ->
+                                                SelectionItemCard(
+                                                    modifier = Modifier.animateItem(),
+                                                    title = book.name,
+                                                    subtitle = book.author,
+                                                    onToggleSelection = {
+                                                        onIntent(
+                                                            SearchIntent.OpenBookshelfBook(book)
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
                                         itemsIndexed(
                                             items = state.results,
                                             key = { _, item -> "${item.book.origin}:${item.book.bookUrl}" }
