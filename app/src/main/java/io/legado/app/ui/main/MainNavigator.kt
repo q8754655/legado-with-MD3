@@ -127,6 +127,7 @@ object MainNavigator {
 
             is MainRouteToc,
             is MainRouteBookInfoEdit,
+            is MainRouteAuthorBooks,
             is MainRouteReplaceRules,
             is MainRouteReplaceEdit -> backStack.add(route)
             is MainRouteSourceLogin -> {
