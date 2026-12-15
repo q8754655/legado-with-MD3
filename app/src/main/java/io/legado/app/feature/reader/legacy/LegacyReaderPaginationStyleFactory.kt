@@ -18,6 +18,7 @@ import io.legado.app.utils.dpToPx
 import io.legado.app.utils.isPad
 import io.legado.app.utils.spToPx
 import io.legado.app.utils.textHeight
+import io.legado.app.feature.reader.legacy.ReaderCoverTitleColor
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import splitties.init.appCtx
@@ -48,8 +49,13 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
             },
             linearText = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && settings.optimizeRender,
         )
+        val configuredTitleColor = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 }
+        // 掌阅规范：未手动配置标题色时，取当前书封面主色（有封面才取）。
+        val coverTitleColor = if (configuredTitleColor == null) {
+            ReaderCoverTitleColor.resolve(ReadBook.book?.getDisplayCover().orEmpty())
+        } else null
         val titleStyle = bodyStyle.copy(
-            colorArgb = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 } ?: bodyStyle.colorArgb,
+            colorArgb = configuredTitleColor ?: coverTitleColor ?: bodyStyle.colorArgb,
             fontSizePx = ReadBookConfig.resolvedTitleSize.toFloat().spToPx(),
             fontPath = ReadBookConfig.titleFont.takeIf(String::isNotBlank) ?: bodyStyle.fontPath,
             fontWeight = resolveWeight(ReadBookConfig.titleBold),
