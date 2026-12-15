@@ -200,6 +200,7 @@ fun BookInfoScreen(
     onIntent: (BookInfoIntent) -> Unit,
     onBack: () -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit = { _, _ -> },
+    onOpenAuthor: (String) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
@@ -268,6 +269,7 @@ fun BookInfoScreen(
             usesDefaultCover = usesDefaultCover,
             isEInkTheme = isEInkTheme,
             onOpenExplore = onOpenExplore,
+            onOpenAuthor = onOpenAuthor,
             onNetworkCoverLoadError = { failedCoverPath ->
                 if (failedCoverPath == state.book?.coverPath) {
                     usesDefaultCover = true
@@ -315,6 +317,7 @@ private fun BookInfoScreenContent(
     isEInkTheme: Boolean,
     onNetworkCoverLoadError: (String?) -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit,
+    onOpenAuthor: (String) -> Unit = {},
 ) {
     val isMiuix = LegadoTheme.composeEngine == ComposeEngine.Miuix
     val intro = state.book?.intro
@@ -478,6 +481,7 @@ private fun BookInfoScreenContent(
                                         onCoverClick = { onIntent(BookInfoIntent.CoverClick) },
                                         onCoverLongClick = { onIntent(BookInfoIntent.CoverLongClick) },
                                         onAuthorClick = { longClick, author -> onIntent(BookInfoIntent.AuthorClick(longClick, author)) },
+                                        onOpenAuthor = onOpenAuthor,
                                         onBookNameClick = { onIntent(BookInfoIntent.BookNameClick(it)) },
                                         onOriginClick = { onIntent(BookInfoIntent.OriginClick) },
                                         onNetworkCoverLoadError = {
@@ -1308,6 +1312,7 @@ private fun BookInfoHeader(
     onCoverClick: () -> Unit,
     onCoverLongClick: () -> Unit,
     onAuthorClick: (Boolean, String?) -> Unit,
+    onOpenAuthor: (String) -> Unit = {},
     onBookNameClick: (Boolean) -> Unit,
     onOriginClick: () -> Unit,
     onNetworkCoverLoadError: () -> Unit,
@@ -1487,27 +1492,40 @@ private fun BookInfoHeader(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 authorLabels.forEach { author ->
-                                    AnimatedTextLine(
-                                        text = author,
-                                        style = LegadoTheme.typography.bodyLarge,
-                                        color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.combinedClickable(
-                                            onClick = { onAuthorClick(false, author) },
-                                            onLongClick = { onAuthorClick(true, author) }
+                                    Box(
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .combinedClickable(
+                                                onClick = { onOpenAuthor(author) },
+                                                onLongClick = { onOpenAuthor(author) }
+                                            ),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        AnimatedTextLine(
+                                            text = author,
+                                            style = LegadoTheme.typography.bodyLarge,
+                                            color = LegadoTheme.colorScheme.onSurfaceVariant,
                                         )
-                                    )
+                                    }
                                 }
                             }
                         } else {
-                            AnimatedTextLine(
-                                text = stringResource(R.string.author_show, book.realAuthor),
-                                style = LegadoTheme.typography.bodyLarge,
-                                color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = { onAuthorClick(false, null) },
-                                    onLongClick = { onAuthorClick(true, null) }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 40.dp)
+                                    .combinedClickable(
+                                        onClick = { onOpenAuthor(book.realAuthor) },
+                                        onLongClick = { onOpenAuthor(book.realAuthor) }
+                                    ),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                AnimatedTextLine(
+                                    text = stringResource(R.string.author_show, book.realAuthor),
+                                    style = LegadoTheme.typography.bodyLarge,
+                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
                                 )
-                            )
+                            }
                         }
                         AnimatedTextLine(
                             text = stringResource(R.string.origin_show, book.originName),
