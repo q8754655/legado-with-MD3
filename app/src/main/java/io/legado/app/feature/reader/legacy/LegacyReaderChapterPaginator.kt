@@ -29,6 +29,8 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.book.BookContent
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.model.ReadBook
+import io.legado.app.feature.reader.core.model.ReaderChapterHeader
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ImageProvider
 import io.legado.app.utils.dpToPx
@@ -104,6 +106,35 @@ fun collectLegacyReaderPaginationBatch(
     )
 }
 
+/**
+ * 去掉第一章正文开头书源自带的封面图（cover.jpeg 等）：首页已有全屏封面，
+ * 第二页再显示缩略封面属重复。只过滤首个 Paragraph 中紧挨段首的 cover 图片；
+ * 其余图片与文字原样保留。semanticContent 不变，进度/朗读锚点不受影响。
+ */
+private fun dropLeadingCoverImage(source: ReaderChapterSource): ReaderChapterSource {
+    var removed = false
+    val blocks = source.blocks.map { block ->
+        if (!removed && block is ReaderChapterSourceBlock.Paragraph) {
+            val items = block.items
+            val firstImageIndex = items.indexOfFirst { it is ReaderChapterInlineSource.Image }
+            // 段首常有全角空格 Text（"　　<img src=cover.jpeg>"），允许前置空白文本
+            if (firstImageIndex >= 0) {
+                val leadingBlank = items.take(firstImageIndex).all {
+                    it is ReaderChapterInlineSource.Text && it.value.isBlank()
+                }
+                val img = items[firstImageIndex] as ReaderChapterInlineSource.Image
+                val name = img.source.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                if (leadingBlank && name.startsWith("cover")) {
+                    removed = true
+                    val rest = items.filterIndexed { idx, _ -> idx != firstImageIndex }
+                    if (rest.isEmpty()) null else block.copy(items = rest)
+                } else block
+            } else block
+        } else block
+    }.filterNotNull()
+    return if (removed) source.copy(blocks = blocks) else source
+}
+
 fun LegacyReaderPaginationBatch.failureReasonFor(chapterIndex: Int): String? =
     unsupportedChapters[chapterIndex]
 
@@ -167,8 +198,12 @@ object LegacyReaderChapterPaginator {
             titleMode != 2 || chapter.isVolume || content.textList.isEmpty(),
             paginationStyle.titleSegmentation,
         )
+        // 全书首页已是整屏封面；第一章正文开头书源自带的 <img src="cover.jpeg"> 会造成
+        // 第二页又出现一张缩小封面，重复且难看。这里只在排版输入里去掉首个封面图 block，
+        // 不动 semanticContent / characterCount，朗读与进度映射保持不变。
+        val effectiveSource = if (chapter.index == 0) dropLeadingCoverImage(layoutSource) else layoutSource
         val styleRanges = LegacyReaderStyleRangeMapper.map(
-            source = layoutSource,
+            source = effectiveSource,
             rules = highlightRules,
             processes = content.effectiveContentProcesses,
             // 角色自己设的气泡：同一句上它赢过高亮规则的气泡那两栏，其余字段仍归规则
@@ -263,9 +298,24 @@ object LegacyReaderChapterPaginator {
         )
         // 分页会话先于测量建立：块一到就推进排版游标，页成型即经 [onPage] 流出
         // （旧 View `TextChapterLayout` 也是边排版边 `channel.trySend`）。
+        // 章首封面：有封面时第一页正文整体下移，给右上角封面让位（掌阅布局）。
+        val chapterCoverContentWidth = (viewportWidthPx -
+                paginationStyle.paddingLeftPx - contentPaddingLeftPx -
+                paginationStyle.paddingRightPx - contentPaddingRightPx)
+            .coerceAtLeast(1).toFloat()
+        // 全书首页封面整屏覆盖正文，无需让位；其余章首右上角小卡仍需正文下移让位。
+        val chapterCoverInset = if (chapter.index == 0) {
+            0f
+        } else if (ReadBook.book?.getDisplayCover().orEmpty().isNotBlank()) {
+            ReaderChapterHeader.topInsetPx(chapterCoverContentWidth, 1f.dpToPx())
+        } else 0f
         val paginationConfig = ReaderPaginationConfig(
             chapterIndex = chapter.index,
             chapterTitle = displayTitle,
+            firstPageTopInsetPx = chapterCoverInset,
+            // 全书首页纯封面：正文从第二页开始，第一页只有封面 decoration。
+            coverOnlyFirstPage = chapter.index == 0 && ReadBook.book?.getDisplayCover().orEmpty().isNotBlank(),
+
             columnCount = paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
             viewportWidthPx = viewportWidthPx,
             viewportHeightPx = viewportHeightPx,
@@ -313,7 +363,7 @@ object LegacyReaderChapterPaginator {
         val measureStartNs = if (tracing) System.nanoTime() else 0L
         val measured = ReaderPerfTrace.section("pagination.measure") {
             measurer.measure(
-            layoutSource,
+            effectiveSource,
             ReaderChapterMeasureStyle(
                 bodyStyle = bodyStyle,
                 titleStyle = titleStyle,
