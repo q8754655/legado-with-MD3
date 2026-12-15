@@ -19,6 +19,7 @@ import com.jeremyliao.liveeventbus.logger.DefaultLogger
 import com.script.rhino.ReadOnlyJavaObject
 import com.script.rhino.RhinoScriptEngine
 import com.script.rhino.RhinoWrapFactory
+import io.legado.app.help.autoimport.AutoImport
 import io.legado.app.constant.AppConst.channelIdBookSourceCheck
 import io.legado.app.constant.AppConst.channelIdDownload
 import io.legado.app.constant.AppConst.channelIdReadAloud
@@ -211,6 +212,7 @@ class App : Application(), SingletonImageLoader.Factory {
         Coroutine.async {
             LogUtils.init(this@App)
             LogUtils.d("App", "onCreate")
+            launch { AutoImport.startLoop() }
             LogUtils.logDeviceInfo()
             //预下载Cronet so
             Cronet.preDownload()
