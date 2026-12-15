@@ -96,7 +96,7 @@ fun rememberImageSeedColor(
     return seedColor
 }
 
-internal fun Bitmap.extractSeedColor(
+fun Bitmap.extractSeedColor(
     maxColors: Int = IMAGE_MAX_QUANTIZE_COLORS,
     fallbackColorArgb: Int = IMAGE_FALLBACK_SEED_COLOR,
 ): Int {
