@@ -31,6 +31,8 @@ data class BookShelfItem(
     val group: Long,
     val order: Int,
     val canUpdate: Boolean = true,
+    /** 置顶标记（从 books.isPinned 投影，供封面角标使用） */
+    val isPinned: Boolean = false,
     val intro: String? = null,
     val kind: String? = null,
     val customTag: String? = null,
@@ -138,6 +140,7 @@ fun BookShelfItem.toLightBook() = Book(
     group = group,
     order = order,
     canUpdate = canUpdate,
+    isPinned = isPinned,
     wordCount = wordCount,
     kind = kind,
     customTag = customTag,
