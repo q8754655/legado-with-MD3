@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.legado.app.ui.main.explore.ExploreRouteScreen
+import io.legado.app.ui.widget.components.AppPullToRefresh
 import kotlinx.coroutines.flow.collectLatest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -324,8 +325,13 @@ fun RankingScreen(
             }
         }
 
-        // 内容
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        // 内容（支持下拉刷新）
+        AppPullToRefresh(
+            isRefreshing = state.refreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        ) {
+        Box(Modifier.fillMaxSize()) {
             when (val content = state.content) {
                 null, is RankingUiState.Loading -> Column(
                     Modifier.fillMaxSize().padding(top = 60.dp),
@@ -372,12 +378,14 @@ fun RankingScreen(
                     content = content,
                     platform = state.platform,
                     isMillionChart = state.chart == "million",
+                    shelfKeys = state.shelfKeys,
                     onOpenItem = onOpenItem,
                     onLongPress = { actionItem = it },
                     onOpenAuthorBoard = { authorBoard = it },
                     onOpenAnnual = { annualOpen = true },
                 )
             }
+        }
         }
     }
 
@@ -591,6 +599,7 @@ private fun RankingList(
     content: RankingUiState.Content,
     platform: RankingPlatform,
     isMillionChart: Boolean,
+    shelfKeys: Set<String>,
     onOpenItem: (RankBookItem) -> Unit,
     onLongPress: (RankBookItem) -> Unit,
     onOpenAuthorBoard: (RankingAuthorBoard) -> Unit,
@@ -651,6 +660,7 @@ private fun RankingList(
                         TopOneCard(
                             item = first,
                             isMillion = isMillionChart,
+                            onShelf = rankShelfKey(first.name) in shelfKeys,
                             onClick = { onOpenItem(first) },
                             onLongClick = { onLongPress(first) },
                         )
@@ -663,6 +673,7 @@ private fun RankingList(
                                     TopSmallCard(
                                         rank = rank,
                                         item = it,
+                                        onShelf = rankShelfKey(it.name) in shelfKeys,
                                         modifier = Modifier.weight(1f),
                                         onClick = { onOpenItem(it) },
                                         onLongClick = { onLongPress(it) },
@@ -680,6 +691,7 @@ private fun RankingList(
                     rank = rank,
                     item = item,
                     isMillion = isMillionChart,
+                    onShelf = rankShelfKey(item.name) in shelfKeys,
                     onClick = { onOpenItem(item) },
                     onLongClick = { onLongPress(item) },
                 )
@@ -725,6 +737,23 @@ private fun RankingList(
 }
 
 @Composable
+private fun ShelfBadge(onDark: Boolean) {
+    val bg = if (onDark) Color.White.copy(alpha = 0.24f) else Color(0xFFE8F3EC)
+    val fg = if (onDark) Color.White else Color(0xFF1E7B45)
+    Text(
+        "已在书架",
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = fg,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(bg)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    )
+}
+
+@Composable
 private fun Banner(text: String, color: Color, textColor: Color) {
     Surface(color = color, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
         Text(text, color = textColor, fontSize = 11.5.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -736,6 +765,7 @@ private fun Banner(text: String, color: Color, textColor: Color) {
 private fun TopOneCard(
     item: RankBookItem,
     isMillion: Boolean,
+    onShelf: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -757,6 +787,10 @@ private fun TopOneCard(
                 Surface(color = Color(0xFFFFE4B8), shape = RoundedCornerShape(6.dp)) {
                     Text("破百万在读", color = Color(0xFF9A4A00), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
+            }
+            if (onShelf) {
+                Spacer(Modifier.width(6.dp))
+                ShelfBadge(onDark = true)
             }
             Spacer(Modifier.weight(1f))
             if (item.extra.isNotBlank()) {
@@ -796,6 +830,7 @@ private fun TopOneCard(
 private fun TopSmallCard(
     rank: Int,
     item: RankBookItem,
+    onShelf: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -814,6 +849,10 @@ private fun TopSmallCard(
                     color = item.platform.accentColor(),
                 )
                 Spacer(Modifier.weight(1f))
+                if (onShelf) {
+                    ShelfBadge(onDark = false)
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (item.metricText.isNotBlank()) {
                     Text(item.metricText, fontSize = 10.sp, color = item.platform.accentColor(), maxLines = 1)
                 }
@@ -841,6 +880,7 @@ private fun RankRow(
     rank: Int,
     item: RankBookItem,
     isMillion: Boolean,
+    onShelf: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -870,6 +910,10 @@ private fun RankRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (onShelf) {
+                        Spacer(Modifier.width(4.dp))
+                        ShelfBadge(onDark = false)
+                    }
                     if (isMillion) {
                         Spacer(Modifier.width(4.dp))
                         Text(

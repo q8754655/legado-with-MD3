@@ -1,5 +1,9 @@
 package io.legado.app.ui.main.rankings
 
+/** 书名归一化：去空白和标点，用于「是否已在书架」匹配。 */
+fun rankShelfKey(name: String): String = name.trim().lowercase()
+    .replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}]"), "")
+
 /** 榜单平台。配色沿用设计稿：起点红金、番茄橙、刺猬猫紫粉、飞卢黑金。 */
 enum class RankingPlatform(
     val label: String,

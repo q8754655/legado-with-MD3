@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.viewModelScope
 import io.legado.app.base.BaseViewModel
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.BookSourceRepository
+import io.legado.app.domain.usecase.AddToBookshelfResult
 import io.legado.app.domain.usecase.AddToBookshelfUseCase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,6 +26,8 @@ data class RankingState(
     val sourceRanks: List<RankSourceRank> = emptyList(),
     val resolving: Boolean = false,
     val resolvingText: String = "",
+    val refreshing: Boolean = false,
+    val shelfKeys: Set<String> = emptySet(),
 )
 
 sealed interface RankingEffect {
@@ -47,6 +51,7 @@ class RankingViewModel(
     private val repository: RankingRepository,
     private val bookSourceRepository: BookSourceRepository,
     private val addToBookshelfUseCase: AddToBookshelfUseCase,
+    private val bookRepository: BookRepository,
 ) : BaseViewModel(application) {
 
     private val _state = MutableStateFlow(RankingState())
@@ -61,6 +66,13 @@ class RankingViewModel(
         load()
         viewModelScope.launch {
             _state.update { it.copy(sourceRanks = runCatching { repository.userExploreSources() }.getOrDefault(emptyList())) }
+        }
+        viewModelScope.launch {
+            runCatching {
+                bookRepository.getAllBooks().collect { books ->
+                    _state.update { it.copy(shelfKeys = books.map { b -> rankShelfKey(b.name) }.toSet()) }
+                }
+            }
         }
     }
 
@@ -96,11 +108,21 @@ class RankingViewModel(
         }
     }
 
-    fun refresh() = load(force = true)
+    fun refresh() {
+        _state.update { it.copy(refreshing = true) }
+        load(force = true)
+    }
 
     fun refreshSourceRanks() {
         viewModelScope.launch {
             _state.update { it.copy(sourceRanks = runCatching { repository.userExploreSources() }.getOrDefault(emptyList())) }
+        }
+        viewModelScope.launch {
+            runCatching {
+                bookRepository.getAllBooks().collect { books ->
+                    _state.update { it.copy(shelfKeys = books.map { b -> rankShelfKey(b.name) }.toSet()) }
+                }
+            }
         }
     }
 
@@ -120,8 +142,10 @@ class RankingViewModel(
     fun load(force: Boolean = false) {
         val s = _state.value
         loadJob?.cancel()
-        _state.update {
-            it.copy(content = RankingUiState.Loading(s.platform, s.chart))
+        if (!force || _state.value.content !is RankingUiState.Content) {
+            _state.update {
+                it.copy(content = RankingUiState.Loading(s.platform, s.chart), refreshing = if (force) it.refreshing else false)
+            }
         }
         loadJob = viewModelScope.launch {
             val result = runCatching {
@@ -131,6 +155,7 @@ class RankingViewModel(
                 _state.update { cur ->
                     if (cur.platform != s.platform || cur.chart != s.chart) return@update cur
                     cur.copy(
+                        refreshing = false,
                         content = RankingUiState.Content(
                             platform = s.platform,
                             chart = s.chart,
@@ -146,6 +171,7 @@ class RankingViewModel(
                 _state.update { cur ->
                     if (cur.platform != s.platform || cur.chart != s.chart) return@update cur
                     cur.copy(
+                        refreshing = false,
                         content = RankingUiState.Error(
                             platform = s.platform,
                             chart = s.chart,
@@ -187,12 +213,16 @@ class RankingViewModel(
     fun addToShelf(item: RankBookItem) {
         resolve(item) { sb ->
             viewModelScope.launch {
-                val ok = runCatching { addToBookshelfUseCase.execute(sb) }.isSuccess
-                _effects.tryEmit(
-                    RankingEffect.Message(
-                        if (ok) "已加入书架：《${sb.name}》" else "加入书架失败，请稍后重试"
-                    )
-                )
+                val result = runCatching { addToBookshelfUseCase.execute(sb) }.getOrNull()
+                val msg = when (result) {
+                    AddToBookshelfResult.Added -> "已加入书架：《${sb.name}》"
+                    is AddToBookshelfResult.Conflict -> {
+                        val exist = result.conflict.candidates.firstOrNull()?.name
+                        if (exist != null) "书架里已有《$exist》，无需重复加入" else "书架里已有同一本书，无需重复加入"
+                    }
+                    null -> "加入书架失败，请稍后重试"
+                }
+                _effects.tryEmit(RankingEffect.Message(msg))
             }
         }
     }
@@ -200,8 +230,19 @@ class RankingViewModel(
     fun readNow(item: RankBookItem) {
         resolve(item) { sb ->
             viewModelScope.launch {
-                runCatching { addToBookshelfUseCase.execute(sb) }
-                _effects.tryEmit(RankingEffect.OpenReader(sb.bookUrl))
+                val result = runCatching { addToBookshelfUseCase.execute(sb) }.getOrNull()
+                when (result) {
+                    AddToBookshelfResult.Added -> _effects.tryEmit(RankingEffect.OpenReader(sb.bookUrl))
+                    is AddToBookshelfResult.Conflict -> {
+                        val exist = result.conflict.candidates.firstOrNull()?.bookUrl
+                        if (exist != null) {
+                            _effects.tryEmit(RankingEffect.OpenReader(exist))
+                        } else {
+                            _effects.tryEmit(RankingEffect.Message("书架里已有同一本书，请从书架打开"))
+                        }
+                    }
+                    null -> _effects.tryEmit(RankingEffect.Message("打开失败，请稍后重试"))
+                }
             }
         }
     }

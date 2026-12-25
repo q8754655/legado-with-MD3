@@ -618,7 +618,7 @@ class RankingRepository(
         if (name.isBlank()) return null
         val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
         if (parts.isEmpty()) return null
-        val key = if (author.isBlank()) name else "$name $author"
+        val key = name
         // 跳过搜索规则会弹出内置浏览器做人工验证的源（如部分起点源会弹 cookie 验证），
         // 否则自动选源会打断用户；按书源权重从高到低取前 12 个候选。
         val candidates = parts.mapNotNull { part ->
@@ -640,12 +640,19 @@ class RankingRepository(
                     if (books.isNullOrEmpty()) return@async null
                     val best = books.maxByOrNull { scoreMatch(it.name, it.author, name, author, source.weight) }
                     if (best == null) return@async null
-                    Triple(best, scoreMatch(best.name, best.author, name, author, source.weight), cost)
+                    val bestScore = scoreMatch(best.name, best.author, name, author, source.weight)
+                    // 书名必须真正命中（完全一致或互相包含），否则宁可返回 null 也不加错书
+                    if (bestScore <= 0) return@async null
+                    Triple(best, bestScore, cost)
                 }
             }.awaitAll().filterNotNull()
         }
         return results.maxWithOrNull(compareBy<Triple<SearchBook, Int, Long>> { it.second }.thenBy { -it.third })?.first
     }
+
+    private fun normalizeTitle(raw: String): String = raw
+        .lowercase()
+        .replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}·・，。！？、；：“”‘’（）()【】\\[\\]《》〈〉—\\-…~]"), "")
 
     private fun scoreMatch(
         gotName: String,
@@ -654,20 +661,25 @@ class RankingRepository(
         wantAuthor: String,
         weight: Int,
     ): Int {
-        val n = wantName.trim()
-        val g = gotName.trim()
-        var score = 0
-        if (g == n) score += 100
-        else if (g.contains(n) || n.contains(g)) score += 55
-        else {
-            val common = n.filter { g.contains(it) }.length
-            score += (common * 30 / n.length.coerceAtLeast(1))
+        val n = normalizeTitle(wantName)
+        val g = normalizeTitle(gotName)
+        if (n.isEmpty() || g.isEmpty()) return 0
+        val titleScore = when {
+            g == n -> 100
+            g.contains(n) || n.contains(g) -> 70
+            else -> return 0
         }
+        var score = titleScore
         if (wantAuthor.isNotBlank()) {
-            if (gotAuthor.trim() == wantAuthor.trim()) score += 45
-            else if (gotAuthor.contains(wantAuthor) || wantAuthor.contains(gotAuthor)) score += 20
+            val wa = wantAuthor.trim()
+            val ga = gotAuthor.trim()
+            when {
+                ga == wa -> score += 45
+                ga.isNotEmpty() && (ga.contains(wa) || wa.contains(ga)) -> score += 25
+                ga.isNotEmpty() -> score -= 15
+            }
         }
-        score += weight.coerceIn(-50, 50)
+        score += (weight / 10).coerceIn(-3, 8)
         return score
     }
 
