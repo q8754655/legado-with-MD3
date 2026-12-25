@@ -201,7 +201,7 @@ object AuthorProfileRepository {
         }
 
         // 3.5 快懂百科完整概述补全 (百度百科 abstract 只有 200 字截断；词条内容需通过作家校验)
-        val kdBio = kuaiDongDeferred.await()
+        val kdBio = kuaiDongDeferred.await().orEmpty()
         if (kdBio.length > bio.length) {
             bio = kdBio
             source = "baike"
