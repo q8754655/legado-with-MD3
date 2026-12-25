@@ -55,7 +55,7 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
         // 需要结合当前阅读背景做明暗适配：亮底压暗，深色底（夜间等）提亮，否则夜间标题看不清。
         val coverTitleColor = if (configuredTitleColor == null) {
             val bgArgb = runCatching {
-                android.graphics.Color.parseColor(ReadBookConfig.curBgStr())
+                android.graphics.Color.parseColor(ReadBookConfig.config.curBgStr())
             }.getOrNull()
                 ?: if (ReadStyleResolver.isNightTheme()) android.graphics.Color.BLACK else null
             ReaderCoverTitleColor.resolve(ReadBook.book?.getDisplayCover().orEmpty(), bgArgb)
