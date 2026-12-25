@@ -416,7 +416,10 @@ fun RankingScreen(
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickAction("加入书架", Modifier.weight(1f)) {
+                    QuickAction(
+                        if (rankShelfKey(item.name) in state.shelfKeys) "已在书架 ✓" else "加入书架",
+                        Modifier.weight(1f),
+                    ) {
                         actionItem = null
                         onAddToShelf(item)
                     }
@@ -424,7 +427,7 @@ fun RankingScreen(
                         actionItem = null
                         onReadNow(item)
                     }
-                    QuickAction("复制书名", Modifier.weight(1f)) {
+                    QuickAction("复制名+作者", Modifier.weight(1f)) {
                         val cm = context.getSystemService(android.content.ClipboardManager::class.java)
                         cm?.setPrimaryClip(android.content.ClipData.newPlainText("book", "${item.name} ${item.author}".trim()))
                         actionItem = null
