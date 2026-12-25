@@ -1,5 +1,6 @@
 package io.legado.app.ui.main.rankings
 
+import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
@@ -472,7 +473,8 @@ class RankingRepository(
         val sources = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
         val keywords = qidianKeywords(chart)
         for (part in sources) {
-            val raw = part.exploreUrl?.trim().orEmpty()
+            val partSource = runCatching { part.getBookSource() }.getOrNull() ?: continue
+            val raw = partSource.exploreUrl?.trim().orEmpty()
             if (!raw.startsWith("[")) continue
             val entries = runCatching {
                 JsonParser.parseString(raw).asJsonArray.mapNotNull { el ->
@@ -485,7 +487,7 @@ class RankingRepository(
             val match = entries.firstOrNull { (title, url) ->
                 keywords.any { title.contains(it) } && (url.contains("qidian") || url.startsWith("/"))
             } ?: continue
-            val source = runCatching { part.getBookSource() }.getOrNull() ?: continue
+            val source = partSource
             val books = runCatching {
                 withTimeoutOrNull(9000L) {
                     WebBook.exploreBookAwait(source, match.second, 1)

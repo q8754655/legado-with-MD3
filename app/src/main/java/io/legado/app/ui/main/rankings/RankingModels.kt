@@ -12,7 +12,7 @@ enum class RankingPlatform(
     FEILU("飞卢", 0xFF1D2433, 0xFFFFF6DF),
 }
 
-data class RankingChart(
+data class RankChartSpec(
     val key: String,
     val title: String,
     val desc: String = "",

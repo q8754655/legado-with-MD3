@@ -161,7 +161,7 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val cover = book.getDisplayCover()
+            val cover = book.getDisplayCover().orEmpty()
             Box(
                 Modifier.size(50.dp, 68.dp).clip(RoundedCornerShape(9.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF6B4EFF), Color(0xFFB49BFF)))),
@@ -221,8 +221,8 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (book.durChapterTitle.isNotBlank()) {
-                        "第 ${book.durChapterIndex + 1} 章 · ${(percent * 100).toInt()}% · ${book.durChapterTitle}"
+                    text = if (!book.durChapterTitle.isNullOrBlank()) {
+                        "第 ${book.durChapterIndex + 1} 章 · ${(percent * 100).toInt()}% · ${book.durChapterTitle.orEmpty()}"
                     } else {
                         "尚未开始阅读"
                     },
