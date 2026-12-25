@@ -361,62 +361,6 @@ private fun BookInfoScreenContent(
             )
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        floatingActionButton = {
-            // 未验证时不提供"直接开始阅读"的入口，避免绕过验证
-            if (!state.privateLocked) {
-                val fabShape = FloatingActionButtonDefaults.extendedFabShape
-                val fabBorderColor = LegadoTheme.colorScheme.onSurface
-                val fabContainerColor = if (isEInkTheme) {
-                    LegadoTheme.colorScheme.surface
-                } else {
-                    LegadoTheme.colorScheme.primaryContainer
-                }
-                val fabContentColor = if (isEInkTheme) {
-                    LegadoTheme.colorScheme.onSurface
-                } else {
-                    LegadoTheme.colorScheme.onPrimaryContainer
-                }
-                ExtendedFloatingActionButton(
-                    onClick = { onIntent(BookInfoIntent.ReadClick) },
-                    modifier = Modifier
-                        .then(
-                            if (isEInkTheme) {
-                                // FAB 内部 Surface 会在 user modifier 之后绘制容器色，
-                                // 外层 Modifier.border 的描边内侧会被盖住只剩半宽；
-                                // 这里在内容绘制之后补描边，保证 1.5dp 黑框完整可见。
-                                Modifier.drawWithContent {
-                                    drawContent()
-                                    drawOutline(
-                                        outline = fabShape.createOutline(size, layoutDirection, this),
-                                        color = fabBorderColor,
-                                        style = Stroke(width = 1.5.dp.toPx()),
-                                    )
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .semantics {
-                            contentDescription = readingLabel
-                        },
-                    shape = fabShape,
-                    containerColor = fabContainerColor,
-                    contentColor = fabContentColor,
-                    elevation = if (isEInkTheme) {
-                        FloatingActionButtonDefaults.elevation(
-                            defaultElevation = 0.dp,
-                            pressedElevation = 0.dp,
-                            focusedElevation = 0.dp,
-                            hoveredElevation = 0.dp,
-                        )
-                    } else {
-                        FloatingActionButtonDefaults.elevation()
-                    },
-                    icon = { AppIcon(Icons.Default.Book, null, tint = fabContentColor) },
-                    text = { AppText(stringResource(R.string.reading), color = fabContentColor) },
-                )
-            }
-        },
         alwaysDrawBehindBars = true,
         // 避免把 WebView 简介录入模糊或玻璃的正文采样图层（#2610）。
         disableContentSampling = hasWebIntro,
@@ -471,16 +415,13 @@ private fun BookInfoScreenContent(
                                     bottom = paddingValues.calculateBottomPadding() + 88.dp,
                                 ),
                             ) {
-                                item {
-                                    BookInfoHeader(
+                                item(key = "book_info_hero") {
+                                    BookInfoHeroHeader(
                                         book = book,
-                                        highlightedTags = state.highlightedTags,
                                         kindLabels = state.kindLabels,
-                                        groupNames = state.groupNames,
                                         onKindClick = onOpenExplore,
                                         onCoverClick = { onIntent(BookInfoIntent.CoverClick) },
                                         onCoverLongClick = { onIntent(BookInfoIntent.CoverLongClick) },
-                                        onAuthorClick = { longClick, author -> onIntent(BookInfoIntent.AuthorClick(longClick, author)) },
                                         onOpenAuthor = onOpenAuthor,
                                         onBookNameClick = { onIntent(BookInfoIntent.BookNameClick(it)) },
                                         onOriginClick = { onIntent(BookInfoIntent.OriginClick) },
@@ -488,35 +429,46 @@ private fun BookInfoScreenContent(
                                             onNetworkCoverLoadError(book.coverPath)
                                         },
                                         usesDefaultCover = usesDefaultCover,
-                                        applySeedOverlay = resolvedBackdropStyle.applySeedOverlay,
                                         sharedTransitionScope = sharedTransitionScope,
                                         animatedVisibilityScope = animatedVisibilityScope,
                                         sharedCoverKey = sharedCoverKey.takeIf { !state.privateLocked },
                                     )
                                 }
-                                item {
+                                item(key = "book_info_body") {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(
                                                 color = LegadoTheme.colorScheme.surface
                                             )
-                                            .padding(bottom = 24.dp)
+                                            .padding(bottom = 24.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        BookInfoActions(
-                                            inBookshelf = state.inBookshelf,
-                                            hasShelfDuplicates = state.shelfDuplicates.isNotEmpty(),
-                                            onShelfClick = { onIntent(BookInfoIntent.ShelfClick) },
-                                            onTocClick = { onIntent(BookInfoIntent.TocClick) },
-                                            onGroupClick = { onIntent(BookInfoIntent.GroupClick) },
-                                            onSourceClick = { onIntent(BookInfoIntent.ChangeSourceClick) },
-                                            onReadRecordClick = { onIntent(BookInfoIntent.ReadRecordClick) },
+                                        BookInfoActionsV2(
+                                            state = state,
+                                            onIntent = onIntent,
                                         )
-                                        if (
-                                            state.characters.isNotEmpty() ||
-                                            state.knowledgeEntries.isNotEmpty() ||
-                                            state.recentEvents.isNotEmpty()
-                                        ) {
+                                        BookInfoSummaryV2(
+                                            book = book,
+                                            state = state,
+                                            onIntent = onIntent,
+                                            onJumpToAnotherApp = jumpToAnotherApp,
+                                            onIntroButtonClick = { name, click ->
+                                                onIntent(
+                                                    BookInfoIntent.IntroButtonClick(
+                                                        name,
+                                                        click
+                                                    )
+                                                )
+                                            },
+                                            onIntroImageClick = { click ->
+                                                onIntent(BookInfoIntent.IntroImageClick(click))
+                                            },
+                                            onIntroImageLongClick = { source ->
+                                                onIntent(BookInfoIntent.IntroImageLongClick(source))
+                                            },
+                                        )
+                                        if (state.characters.isNotEmpty()) {
                                             BookInfoCharacters(
                                                 characters = state.characters,
                                                 onCharacterClick = {
@@ -536,25 +488,16 @@ private fun BookInfoScreenContent(
                                                 },
                                             )
                                         }
-                                        BookInfoSummary(
-                                            book = book,
-                                            tocLoadFailed = state.tocLoadFailed,
-                                            onRemarkClick = { onIntent(BookInfoIntent.RemarkClick) },
-                                            bookSource = state.bookSource,
-                                            onJumpToAnotherApp = jumpToAnotherApp,
-                                            onIntroButtonClick = { name, click ->
-                                                onIntent(
-                                                    BookInfoIntent.IntroButtonClick(
-                                                        name,
-                                                        click
-                                                    )
-                                                )
+                                        BookInfoEventsTimeline(
+                                            events = state.recentEvents,
+                                            onViewAllClick = {
+                                                onIntent(BookInfoIntent.EventListClick)
                                             },
-                                            onIntroImageClick = { click ->
-                                                onIntent(BookInfoIntent.IntroImageClick(click))
-                                            },
-                                            onIntroImageLongClick = { source ->
-                                                onIntent(BookInfoIntent.IntroImageLongClick(source))
+                                        )
+                                        BookInfoKnowledgeCard(
+                                            entries = state.knowledgeEntries,
+                                            onViewAllClick = {
+                                                onIntent(BookInfoIntent.KnowledgeListClick)
                                             },
                                         )
                                         state.relatedBooks.forEach { module ->
@@ -836,6 +779,8 @@ private fun BookInfoTransparentTopAppBar(
         containerColor = resolvedColor,
         scrolledContainerColor = resolvedColor,
     )
+    val showCollapsedTitle = scrollBehavior.collapsedFraction > 0.45f && !state.privateLocked
+    val bookTitle = state.book?.name.orEmpty()
 
     if (isMiuix) {
         val miuixBehavior = (scrollBehavior as? MiuixGlassScrollBehavior)?.miuixBehavior
@@ -864,7 +809,34 @@ private fun BookInfoTransparentTopAppBar(
         if (isMochi) ProvideMochiScrollBlurProgress { scrollBehavior.collapsedFraction }
         MediumFlexibleTopAppBar(
             modifier = hazeState?.let { Modifier.responsiveHazeEffectFixedStyle(it) } ?: Modifier,
-            title = { AppText(text = "", maxLines = 1) },
+            title = {
+                if (showCollapsedTitle) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppText(
+                            text = bookTitle,
+                            modifier = Modifier.weight(1f),
+                            style = LegadoTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        if (state.inBookshelf) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            AppText(
+                                text = "已在书架 ✓",
+                                style = LegadoTheme.typography.labelMedium,
+                                color = LegadoTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                } else {
+                    AppText(text = "", maxLines = 1)
+                }
+            },
             navigationIcon = {
                 // This M3 slot contributes 4dp itself. Complete Mochi's 16dp edge margin.
                 TopBarNavigationButton(
@@ -1832,7 +1804,7 @@ private fun BookInfoSummary(
  * - 其余纯文本
  */
 @Composable
-private fun BookInfoIntro(
+internal fun BookInfoIntro(
     intro: String?,
     baseUrl: String?,
     bookSource: BookSource?,
@@ -1895,7 +1867,7 @@ private fun BookInfoIntro(
     }
 }
 
-private sealed interface BookInfoIntroContent {
+internal sealed interface BookInfoIntroContent {
     data class Web(val html: String) : BookInfoIntroContent
     data class Html(val html: String) : BookInfoIntroContent
     data class Markdown(val markdown: String) : BookInfoIntroContent
@@ -1907,7 +1879,7 @@ private sealed interface BookInfoIntroContent {
  * 前缀 `<useweb>`/`<usehtml>`/`<md>`（忽略大小写）后直到最后一个 `<` 之间的内容为待渲染文本；
  * 前缀残缺时按纯文本回退。
  */
-private fun parseBookInfoIntro(intro: String?): BookInfoIntroContent? {
+internal fun parseBookInfoIntro(intro: String?): BookInfoIntroContent? {
     if (intro.isNullOrBlank()) return null
     return when {
         intro.startsWith("<useweb>", ignoreCase = true) -> {
