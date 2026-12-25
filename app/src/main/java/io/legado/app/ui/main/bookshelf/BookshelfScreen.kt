@@ -444,7 +444,7 @@ fun BookshelfScreen(
     // 频道条最左固定「全部」入口：看到全部分组的书（含未归类到任何频道的书），
     // 避免刚加入书架、还没归入「起点/番茄/非起点」频道的书在书架里「消失」。
     val allChannelLabel = uiState.groups.firstOrNull { it.groupId == BookGroup.IdAll }?.groupName
-        ?.substringBefore('·', it.groupName) ?: "全部"
+        ?.substringBefore('·') ?: "全部"
     fun restoreCatLayer(channel: String?) {
         if (channel == null) { tabShowCategories = true; return }
         // 「全部」页直接展示书列表，不进入频道题材文件夹层
