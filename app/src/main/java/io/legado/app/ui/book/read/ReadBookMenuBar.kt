@@ -83,6 +83,7 @@ import io.legado.app.domain.model.settings.ReadAloudTimerMode
 import io.legado.app.ui.book.read.sheet.AutoReadContent
 import io.legado.app.ui.book.read.sheet.ReadAloudContent
 import io.legado.app.ui.book.read.sheet.ReadStyleContent
+import io.legado.app.ui.book.read.sheet.ChapterThemeContent
 import io.legado.app.ui.book.read.sheet.ThemeListContent
 import io.legado.app.ui.book.read.sheet.TypographyPage
 import io.legado.app.ui.book.read.sheet.TypographySection
@@ -700,6 +701,9 @@ private fun ReadBookMenuSurface(
                             onBack = { onIntent(ReadBookIntent.ReadMenuBack) },
                         ) {
                             ReadStyleContent(
+                                onOpenChapterTheme = {
+                                    onIntent(ReadBookIntent.OpenReadMenuRoute(ReadBookMenuRoute.ChapterTheme))
+                                },
                                 onOpenInformationConfig = {
                                     onIntent(ReadBookIntent.OpenReadMenuRoute(ReadBookMenuRoute.InformationConfig))
                                 },
@@ -810,6 +814,21 @@ private fun ReadBookMenuSurface(
                                 onOpenUnderlineConfig = {},
                                 onOpenHighlightRule = {},
                                 section = TypographySection.Padding,
+                            )
+                        }
+                    }
+
+                    ReadBookMenuRoute.ChapterTheme -> {
+                        ReadBookMenuRoutePage(
+                            title = "阅读主题",
+                            maxHeight = maxHeight,
+                            scrollContent = true,
+                            bottomPadding = if (extendSurfaceToNavigationBar) navBarHeight else 0.dp,
+                            onBack = { onIntent(ReadBookIntent.ReadMenuBack) },
+                        ) {
+                            ChapterThemeContent(
+                                onIntent = onIntent,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
                     }

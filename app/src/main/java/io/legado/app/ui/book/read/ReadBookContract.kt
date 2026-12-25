@@ -69,6 +69,8 @@ sealed interface ReadBookMenuRoute {
     data object InformationConfig : ReadBookMenuRoute
     data object PaddingConfig : ReadBookMenuRoute
     data object ThemeList : ReadBookMenuRoute
+    /** 阅读主题：章首封面 / 章节页眉样式 */
+    data object ChapterTheme : ReadBookMenuRoute
 }
 
 @Stable
@@ -560,6 +562,7 @@ internal val ReadBookButtonIds = listOf(
     "setting",
     "addBookmark",
     "theme",
+    "chapter_theme",
     "prev_chapter",
     "next_chapter",
     "replace",
@@ -580,7 +583,7 @@ internal val MoreActionIds = listOf(
     "text_processing", "reverse_content", "re_segment",
     "del_ruby", "del_h", "toc_rule", "charset", "image_style", "page_anim",
     "simulated_reading", "get_progress", "cover_progress", "highlight_rule", "read_style",
-    "bubble_style", "bottom_button_config", "log",
+    "bubble_style", "bottom_button_config", "log", "chapter_theme",
 )
 
 @Immutable
@@ -663,6 +666,8 @@ sealed interface ReadBookIntent {
 
     // Content operations
     data object RefreshCurrentChapter : ReadBookIntent
+    /** 阅读主题（章首封面样式）变更后重新排版当前章 */
+    data object RefreshChapterTheme : ReadBookIntent
     data object RefreshAllChapters : ReadBookIntent
     data object RefreshContentAfter : ReadBookIntent
     data class ChangeReplaceRule(val enabled: Boolean) : ReadBookIntent

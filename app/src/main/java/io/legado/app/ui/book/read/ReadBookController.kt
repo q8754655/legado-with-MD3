@@ -1409,6 +1409,8 @@ class ReadBookController(
             append(',').append(resolvedPaginationStyle.paddingRightPx).append(',').append(resolvedPaginationStyle.paddingBottomPx)
             append('|').append(LegacyReaderPageDecorationFactory.headerExtentPx())
             append(',').append(LegacyReaderPageDecorationFactory.footerExtentPx())
+            // 章首封面主题（阅读主题）改变后需重新排版以套用新的页眉预留 / 绘制
+            append('|').append(io.legado.app.feature.reader.theme.ReaderChapterTheme.signature(ReadBook.book?.bookUrl))
             append('|').append(resolvedPaginationStyle.lineSpacingExtra)
             append('|').append(resolvedPaginationStyle.titleLineSpacingExtra)
             append('|').append(resolvedPaginationStyle.titleLineSpacingSub)

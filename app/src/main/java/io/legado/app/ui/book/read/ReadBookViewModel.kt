@@ -911,6 +911,7 @@ class ReadBookViewModel(
             is ReadBookIntent.ToggleAutoPage -> _effects.tryEmit(ReadBookEffect.ToggleAutoPage)
             is ReadBookIntent.StopAutoPage -> _effects.tryEmit(ReadBookEffect.StopAutoPage)
             is ReadBookIntent.RefreshCurrentChapter -> refreshCurrentChapter()
+            ReadBookIntent.RefreshChapterTheme -> ReadBook.relayoutContent()
             is ReadBookIntent.RefreshAllChapters -> refreshAllChapters()
             is ReadBookIntent.RefreshContentAfter -> refreshContentAfter()
             is ReadBookIntent.ChangeReplaceRule ->

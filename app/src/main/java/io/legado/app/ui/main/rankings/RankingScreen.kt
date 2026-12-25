@@ -1,0 +1,1344 @@
+package io.legado.app.ui.main.rankings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import io.legado.app.ui.main.explore.ExploreRouteScreen
+import kotlinx.coroutines.flow.collectLatest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import org.koin.androidx.compose.koinViewModel
+
+private fun RankingPlatform.accentColor() = Color(accent.toInt())
+private fun RankingPlatform.softColor() = Color(accentSoft.toInt())
+
+private fun formatClock(ts: Long): String {
+    if (ts <= 0L) return "--:--"
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+}
+
+@Composable
+fun RankingRouteScreen(
+    onOpenBookInfo: (name: String, author: String, bookUrl: String, origin: String?, coverPath: String?) -> Unit,
+    onOpenReadBook: (bookUrl: String) -> Unit,
+    onOpenExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit,
+    onOpenLogin: (sourceUrl: String) -> Unit,
+    onOpenEdit: (sourceUrl: String) -> Unit,
+    onOpenSearch: (scope: String) -> Unit,
+    onOpenSourceManage: () -> Unit = {},
+    viewModel: RankingViewModel = koinViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var pendingExploreShow by remember { mutableStateOf<Triple<String?, String, String?>?>(null) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collectLatest { effect ->
+            when (effect) {
+                is RankingEffect.OpenBookInfo -> onOpenBookInfo(
+                    effect.name, effect.author, effect.bookUrl, effect.origin, effect.cover
+                )
+                is RankingEffect.OpenReader -> onOpenReadBook(effect.bookUrl)
+                is RankingEffect.Message -> {
+                    android.widget.Toast.makeText(context, effect.text, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                is RankingEffect.OpenExploreShow -> pendingExploreShow =
+                    Triple(effect.title, effect.sourceUrl, effect.exploreUrl)
+            }
+        }
+    }
+
+    // 原本的「发现源」页面完整保留，从榜单右上角进入。
+    var showLegacyExplore by remember { mutableStateOf(false) }
+    if (showLegacyExplore) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            ExploreRouteScreen(
+                onOpenExploreShow = onOpenExploreShow,
+                onOpenLogin = onOpenLogin,
+                onOpenEdit = onOpenEdit,
+                onOpenSearch = onOpenSearch,
+            )
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(10.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 4.dp,
+            ) {
+                IconButton(onClick = { showLegacyExplore = false }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回榜单")
+                }
+            }
+        }
+        return
+    }
+
+    pendingExploreShow?.let { (title, sourceUrl, exploreUrl) ->
+        LaunchedEffect(title, sourceUrl, exploreUrl) {
+            pendingExploreShow = null
+            onOpenExploreShow(title, sourceUrl, exploreUrl)
+        }
+    }
+
+    RankingScreen(
+        state = state,
+        charts = viewModel.charts(),
+        onSelectPlatform = viewModel::selectPlatform,
+        onSelectChart = viewModel::selectChart,
+        onSelectCategory = viewModel::selectCategory,
+        onSetGender = viewModel::setGender,
+        onRefresh = viewModel::refresh,
+        onRefreshSourceRanks = viewModel::refreshSourceRanks,
+        onOpenItem = viewModel::openItem,
+        onAddToShelf = viewModel::addToShelf,
+        onReadNow = viewModel::readNow,
+        onOpenWork = viewModel::openWork,
+        onOpenSourceManage = onOpenSourceManage,
+        onOpenLegacyExplore = { showLegacyExplore = true },
+        onOpenSourceRank = { rank ->
+            pendingExploreShow = Triple(rank.exploreTitle, rank.sourceUrl, rank.exploreUrl)
+        },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun RankingScreen(
+    state: RankingState,
+    charts: List<RankChartSpec>,
+    onSelectPlatform: (RankingPlatform) -> Unit,
+    onSelectChart: (String) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onSetGender: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onRefreshSourceRanks: () -> Unit,
+    onOpenItem: (RankBookItem) -> Unit,
+    onAddToShelf: (RankBookItem) -> Unit,
+    onReadNow: (RankBookItem) -> Unit,
+    onOpenWork: (String, String) -> Unit,
+    onOpenSourceManage: () -> Unit,
+    onOpenLegacyExplore: () -> Unit,
+    onOpenSourceRank: (RankSourceRank) -> Unit,
+) {
+    val context = LocalContext.current
+    var actionItem by remember { mutableStateOf<RankBookItem?>(null) }
+    var showChartsSheet by remember { mutableStateOf(false) }
+    var authorBoard by remember { mutableStateOf<RankingAuthorBoard?>(null) }
+    var annualOpen by remember { mutableStateOf(false) }
+    var profileAuthor by remember { mutableStateOf<RankingAuthor?>(null) }
+
+    // 二级页：作者主页 > 年度专题/作者榜 > 榜单首页
+    profileAuthor?.let { author ->
+        BackHandler { profileAuthor = null }
+        AuthorProfilePage(
+            author = author,
+            onBack = { profileAuthor = null },
+            onOpenWork = onOpenWork,
+        )
+        return
+    }
+    if (annualOpen) {
+        BackHandler { annualOpen = false }
+        AnnualPage(
+            onBack = { annualOpen = false },
+            onAuthorClick = { annualOpen = false; profileAuthor = it },
+        )
+        return
+    }
+    authorBoard?.let { board ->
+        BackHandler { authorBoard = null }
+        AuthorBoardPage(
+            board = board,
+            onBack = { authorBoard = null },
+            onAuthorClick = { profileAuthor = it },
+        )
+        return
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        // 顶部标题栏
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("榜单", fontSize = 23.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onBackground)
+                val stamp = (state.content as? RankingUiState.Content)?.updatedAt
+                Text(
+                    text = if (stamp != null) "官方榜日 · 更新于 ${formatClock(stamp)}" else "四家平台官方榜单",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = state.platform.accentColor())
+            }
+            IconButton(onClick = onOpenLegacyExplore) {
+                Icon(Icons.Default.Search, contentDescription = "发现源", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        // 平台胶囊
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RankingPlatform.entries.forEach { p ->
+                val selected = p == state.platform
+                Surface(
+                    onClick = { onSelectPlatform(p) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) p.accentColor() else MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = p.label,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            }
+        }
+
+        // 榜型一行
+        LazyRow(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(charts, key = { it.key }) { c ->
+                val selected = c.key == state.chart
+                Surface(
+                    onClick = { onSelectChart(c.key) },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (selected) state.platform.softColor() else Color.Transparent,
+                    border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, state.platform.accentColor().copy(alpha = 0.45f)) else null,
+                ) {
+                    Text(
+                        c.title,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) state.platform.accentColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                Surface(
+                    onClick = { showChartsSheet = true },
+                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Text(
+                        "全部 ›",
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // 男频/女频 + 分类
+        val showGender = state.platform == RankingPlatform.QIDIAN || state.platform == RankingPlatform.FANQIE
+        if (showGender || state.categories.isNotEmpty()) {
+            LazyRow(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showGender) {
+                    items(listOf("male" to "男频", "female" to "女频")) { (key, label) ->
+                        val selected = state.gender == key
+                        SmallChip(label, selected, state.platform) { onSetGender(key) }
+                    }
+                }
+                items(state.categories, key = { it.key }) { cat ->
+                    val selected = state.category == cat.key
+                    SmallChip(cat.title, selected, state.platform) { onSelectCategory(cat.key) }
+                }
+            }
+        }
+
+        // 内容
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when (val content = state.content) {
+                null, is RankingUiState.Loading -> Column(
+                    Modifier.fillMaxSize().padding(top = 60.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(
+                        color = state.platform.accentColor(),
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("正在获取官方榜单…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                is RankingUiState.Error -> Column(
+                    Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 80.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("榜单暂时没拉到", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        content.message,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Surface(
+                        onClick = onRefresh,
+                        shape = RoundedCornerShape(999.dp),
+                        color = state.platform.accentColor(),
+                    ) {
+                        Text(
+                            "重试",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                is RankingUiState.Content -> RankingList(
+                    content = content,
+                    platform = state.platform,
+                    isMillionChart = state.chart == "million",
+                    onOpenItem = onOpenItem,
+                    onLongPress = { actionItem = it },
+                    onOpenAuthorBoard = { authorBoard = it },
+                    onOpenAnnual = { annualOpen = true },
+                )
+            }
+        }
+    }
+
+    // 长按快捷条
+    actionItem?.let { item ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { actionItem = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RankCover(item, width = 48, height = 64)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOf(item.author, item.category).filter { it.isNotBlank() }.joinToString(" · "),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        if (item.metricText.isNotBlank()) {
+                            Text(item.metricText, fontSize = 11.sp, color = item.platform.accentColor())
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickAction("加入书架", Modifier.weight(1f)) {
+                        actionItem = null
+                        onAddToShelf(item)
+                    }
+                    QuickAction("直接阅读", Modifier.weight(1f), primary = true) {
+                        actionItem = null
+                        onReadNow(item)
+                    }
+                    QuickAction("复制书名", Modifier.weight(1f)) {
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("book", "${item.name} ${item.author}".trim()))
+                        actionItem = null
+                    }
+                    QuickAction("详情", Modifier.weight(1f)) {
+                        actionItem = null
+                        onOpenItem(item)
+                    }
+                }
+            }
+        }
+    }
+
+    // 全部榜单弹层
+    if (showChartsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showChartsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text("${state.platform.label} · 全部榜单", fontWeight = FontWeight.Black, fontSize = 17.sp)
+                Spacer(Modifier.height(4.dp))
+                Text("官方公开页面 · 每 10 分钟自动刷新", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                charts.chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { c ->
+                            Surface(
+                                onClick = { onSelectChart(c.key); showChartsSheet = false },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (c.key == state.chart) state.platform.softColor() else MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        c.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (c.key == state.chart) state.platform.accentColor() else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (c.desc.isNotBlank()) {
+                                        Text(c.desc, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("我的书源榜", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("启用 ${state.sourceRanks.size} 条发现规则", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(6.dp))
+                if (state.sourceRanks.isEmpty()) {
+                    Text(
+                        "未检测到带「发现」规则的书源。导入书源后，这里会列出可用的书源榜。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(onClick = onOpenSourceManage, shape = RoundedCornerShape(999.dp), color = state.platform.accentColor()) {
+                        Text("去书源管理", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    }
+                } else {
+                    state.sourceRanks.take(30).forEach { rank ->
+                        Surface(
+                            onClick = { showChartsSheet = false; onOpenSourceRank(rank) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(rank.exploreTitle, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(rank.sourceName, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                                Text("源", fontSize = 10.sp, color = state.platform.accentColor(), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallChip(label: String, selected: Boolean, platform: RankingPlatform, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) platform.softColor() else MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) platform.accentColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun QuickAction(
+    text: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(11.dp),
+        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(vertical = 10.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun RankCover(item: RankBookItem, width: Int, height: Int) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier
+            .size(width.dp, height.dp)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        item.platform.accentColor().copy(alpha = 0.85f),
+                        item.platform.accentColor().copy(alpha = 0.45f),
+                    )
+                )
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            item.name.take(1),
+            color = Color.White.copy(alpha = 0.92f),
+            fontWeight = FontWeight.Black,
+            fontSize = (height * 0.42f).sp,
+        )
+        if (item.cover.isNotBlank()) {
+            AsyncImage(
+                model = item.cover,
+                contentDescription = item.name,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RankingList(
+    content: RankingUiState.Content,
+    platform: RankingPlatform,
+    isMillionChart: Boolean,
+    onOpenItem: (RankBookItem) -> Unit,
+    onLongPress: (RankBookItem) -> Unit,
+    onOpenAuthorBoard: (RankingAuthorBoard) -> Unit,
+    onOpenAnnual: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val items = content.items
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 14.dp, end = 14.dp, top = 8.dp, bottom = 28.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (content.fromSourceFallback) {
+            item(key = "src_banner") {
+                Banner(
+                    text = "官方榜暂时抓取失败，当前显示的是书源发现榜（来自书源 · 非官方数据）",
+                    color = Color(0xFFFFF4E5),
+                    textColor = Color(0xFF9A5B00),
+                )
+            }
+        }
+        if (content.stale) {
+            item(key = "stale_banner") {
+                Banner(
+                    text = "网络异常，当前为 ${formatClock(content.updatedAt)} 缓存，数据可能不是最新 · 下拉或点刷新重试",
+                    color = Color(0xFFFDECEC),
+                    textColor = Color(0xFF9B1C1C),
+                )
+            }
+        }
+        if (items.isEmpty()) {
+            item(key = "empty") {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 70.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("这个榜单暂时没有数据", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (isMillionChart) "当前榜单里没有在读 ≥100 万的作品，换个分类看看"
+                        else "官方页面可能调整了，换一个榜型或稍后重试",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            // 前三名：NO.1 大卡 + 2/3 并排
+            item(key = "top3") {
+                val first = items.getOrNull(0)
+                val second = items.getOrNull(1)
+                val third = items.getOrNull(2)
+                Column {
+                    if (first != null) {
+                        TopOneCard(
+                            item = first,
+                            isMillion = isMillionChart,
+                            onClick = { onOpenItem(first) },
+                            onLongClick = { onLongPress(first) },
+                        )
+                    }
+                    if (second != null || third != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(2 to second, 3 to third).forEach { (rank, it) ->
+                                if (it != null) {
+                                    TopSmallCard(
+                                        rank = rank,
+                                        item = it,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onOpenItem(it) },
+                                        onLongClick = { onLongPress(it) },
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            items(items.drop(3).mapIndexed { i, it -> (i + 4) to it }, key = { it.second.id + "_" + it.first }) { (rank, item) ->
+                RankRow(
+                    rank = rank,
+                    item = item,
+                    isMillion = isMillionChart,
+                    onClick = { onOpenItem(item) },
+                    onLongClick = { onLongPress(item) },
+                )
+            }
+        }
+
+        // 起点专属：作者榜入口
+        if (platform == RankingPlatform.QIDIAN) {
+            item(key = "author_entry") {
+                Column(Modifier.padding(top = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.width(3.dp).height(14.dp).clip(RoundedCornerShape(2.dp))
+                                .background(platform.accentColor())
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("作者榜", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                        Spacer(Modifier.width(6.dp))
+                        Text("阅文官方年度/长期荣誉", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AuthorEntryCard("白金作者榜", "TOP 作家\n全部作品", Color(0xFFB42318), Modifier.weight(1f)) {
+                            onOpenAuthorBoard(RankingAuthors.allBoards()[0])
+                        }
+                        AuthorEntryCard("大神作者榜", "签约大神\n作品档案", Color(0xFF8C2D19), Modifier.weight(1f)) {
+                            onOpenAuthorBoard(RankingAuthors.allBoards()[1])
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AuthorEntryCard("十二天王", "2026 最新一届\n年度专题", Color(0xFFA213C7), Modifier.weight(1f)) {
+                            onOpenAnnual()
+                        }
+                        AuthorEntryCard("历届总览", "2026 · 2025 · 2024\n年鉴回顾", Color(0xFF39415A), Modifier.weight(1f)) {
+                            onOpenAnnual()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Banner(text: String, color: Color, textColor: Color) {
+    Surface(color = color, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(text, color = textColor, fontSize = 11.5.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopOneCard(
+    item: RankBookItem,
+    isMillion: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val accent = item.platform.accentColor()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.92f), accent.copy(alpha = 0.62f))))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = Color.White.copy(alpha = 0.22f), shape = RoundedCornerShape(6.dp)) {
+                Text("NO.1", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            if (isMillion) {
+                Surface(color = Color(0xFFFFE4B8), shape = RoundedCornerShape(6.dp)) {
+                    Text("破百万在读", color = Color(0xFF9A4A00), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (item.extra.isNotBlank()) {
+                Text(item.extra, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RankCover(item, width = 74, height = 100)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.name, color = Color.White, fontWeight = FontWeight.Black, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Text(item.author, color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp, maxLines = 1)
+                if (item.category.isNotBlank()) {
+                    Text(item.category, color = Color.White.copy(alpha = 0.72f), fontSize = 10.5.sp, maxLines = 1)
+                }
+                if (item.intro.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(item.intro, color = Color.White.copy(alpha = 0.8f), fontSize = 10.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (item.metricText.isNotBlank()) {
+                Text(item.metricText, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            Text("查看详情 ›", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopSmallCard(
+    rank: Int,
+    item: RankBookItem,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "NO.$rank",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = item.platform.accentColor(),
+                )
+                Spacer(Modifier.weight(1f))
+                if (item.metricText.isNotBlank()) {
+                    Text(item.metricText, fontSize = 10.sp, color = item.platform.accentColor(), maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                RankCover(item, width = 44, height = 60)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text(item.author, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.category.isNotBlank()) {
+                        Text(item.category, fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RankRow(
+    rank: Int,
+    item: RankBookItem,
+    isMillion: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(13.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                rank.toString(),
+                modifier = Modifier.width(24.dp),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            RankCover(item, width = 42, height = 58)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.name,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isMillion) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "破百万",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFD94A00),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color(0xFFFFF1E8))
+                                .border(1.dp, Color(0xFFFFD0AE), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                Text(
+                    listOf(item.author, item.category).filter { it.isNotBlank() }.joinToString(" · "),
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.intro.isNotBlank()) {
+                    Text(
+                        item.intro,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (item.metricText.isNotBlank() || item.extra.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    if (item.metricText.isNotBlank()) {
+                        Text(item.metricText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = item.platform.accentColor(), maxLines = 1)
+                    }
+                    if (item.extra.isNotBlank() && item.extra != item.metricText) {
+                        Text(item.extra, fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthorEntryCard(
+    title: String,
+    subtitle: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = color.copy(alpha = 0.10f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.28f)),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(title, fontWeight = FontWeight.Black, fontSize = 14.sp, color = color)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 14.sp)
+        }
+    }
+}
+
+// ---------------- 作者榜 / 年度专题 / 作者主页 ----------------
+
+@Composable
+private fun AuthorBoardPage(
+    board: RankingAuthorBoard,
+    onBack: () -> Unit,
+    onAuthorClick: (RankingAuthor) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+    ) {
+        OverlayTopBar(title = board.title, subtitle = board.subtitle, onBack = onBack)
+        LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(board.authors, key = { it.name }) { author ->
+                AuthorCard(author = author, onClick = { onAuthorClick(author) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnnualPage(
+    onBack: () -> Unit,
+    onAuthorClick: (RankingAuthor) -> Unit,
+) {
+    val editions = remember { RankingAuthors.annualEditions() }
+    var year by remember { mutableStateOf(editions.first().year) }
+    val edition = editions.firstOrNull { it.year == year } ?: editions.first()
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+    ) {
+        OverlayTopBar(
+            title = "十二天王",
+            subtitle = "阅文集团年度网络文学榜样作家 · 2016 年创立",
+            onBack = onBack,
+        )
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            // 年份胶囊
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                editions.forEach { e ->
+                    val selected = e.year == year
+                    Surface(
+                        onClick = { year = e.year },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) Color(0xFFB42318) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Text(
+                            "${e.year} 届",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            // 年度主视觉卡
+            Column(
+                Modifier
+                    .padding(horizontal = 14.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF8E1B12), Color(0xFFC24A1E), Color(0xFFE8A33A))
+                        )
+                    )
+                    .padding(16.dp)
+            ) {
+                Text("${edition.year} 网络文学榜样作家", color = Color(0xFFFFE9C7), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("十二天王", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "年度 12 位最具成长潜力的网络文学作家，被誉为“白金大神预备队”。不排名次，按公布名单收录。",
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("已收录 ${editions.size} 届 · 本届 ${edition.authors.size} 人", color = Color(0xFFFFE9C7), fontSize = 10.5.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            // 12 人 2 列卡片
+            edition.authors.chunked(2).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { author ->
+                        AnnualAuthorCard(author, Modifier.weight(1f)) { onAuthorClick(author) }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnnualAuthorCard(
+    author: RankingAuthor,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF8E1B12), Color(0xFFE8A33A)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(author.name.take(1), color = Color.White, fontWeight = FontWeight.Black, fontSize = 19.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(author.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (author.title.isNotBlank()) {
+                        Text(
+                            author.title,
+                            fontSize = 9.5.sp,
+                            color = Color(0xFFD97706),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (author.works.isNotEmpty()) "代表作《${author.works.first()}》" else "代表作暂未收录",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                author.reason,
+                fontSize = 9.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 13.5.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthorProfilePage(
+    author: RankingAuthor,
+    onBack: () -> Unit,
+    onOpenWork: (String, String) -> Unit,
+) {
+    val edition = remember(author.year) {
+        author.year?.let { y -> RankingAuthors.annualEditions().firstOrNull { it.year == y } }
+    }
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+    ) {
+        OverlayTopBar(title = "作者主页", subtitle = author.badge, onBack = onBack)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
+            // 头图
+            Column(
+                Modifier
+                    .padding(horizontal = 14.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF2B1B16), Color(0xFF7A2E1B), Color(0xFFC2954A))
+                        )
+                    )
+                    .padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(62.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(author.name.take(1), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(author.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                        Spacer(Modifier.height(2.dp))
+                        Text(author.title.ifBlank { author.badge }, color = Color(0xFFFFE9C7), fontSize = 11.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Surface(color = Color.White.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                author.badge,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                if (author.bio.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(author.bio, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, lineHeight = 18.sp)
+                }
+            }
+
+            // 数据条
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatCell("作品", "${author.works.size} 部", Modifier.weight(1f))
+                StatCell("荣誉", author.badge, Modifier.weight(1f))
+                if (author.year != null) StatCell("入选年份", "${author.year}", Modifier.weight(1f))
+            }
+
+            if (author.year != null && author.reason.isNotBlank()) {
+                Column(
+                    Modifier.padding(horizontal = 14.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFFDF3E6))
+                        .padding(12.dp)
+                ) {
+                    Text("${author.year} 届十二天王 · 入榜理由", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A4A00))
+                    Spacer(Modifier.height(4.dp))
+                    Text(author.reason, fontSize = 11.5.sp, color = Color(0xFF6B4A1F), lineHeight = 17.sp)
+                }
+            }
+
+            if (author.works.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "全部作品 / 代表作",
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Spacer(Modifier.height(6.dp))
+                author.works.chunked(2).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row.forEach { work ->
+                            Surface(
+                                onClick = { onOpenWork(work, author.name) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.width(30.dp).height(42.dp).clip(RoundedCornerShape(5.dp))
+                                            .background(Brush.verticalGradient(listOf(Color(0xFF8E1B12), Color(0xFFD9A24A)))),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(work.take(1), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(work, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(author.name, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                Text(
+                    "点击作品会在已启用书源中自动选最优源并进入书籍详情。",
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (edition != null && edition.authors.size > 1) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "${edition.year} 届同榜作家",
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(6.dp))
+                LazyRow(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(edition.authors.filter { it.name != author.name }, key = { it.name }) { other ->
+                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Text(other.name, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value, fontSize = 12.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun AuthorCard(
+    author: RankingAuthor,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(15.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(46.dp).clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(Color(0xFF8E1B12), Color(0xFFD9A24A)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(author.name.take(1), color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(author.name, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            author.badge,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFB42318),
+                            modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFFFF1EF)).padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                    if (author.title.isNotBlank()) {
+                        Text(author.title, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text("全部作品 ›", fontSize = 10.5.sp, color = Color(0xFFB42318), fontWeight = FontWeight.Bold)
+            }
+            if (author.bio.isNotBlank()) {
+                Spacer(Modifier.height(7.dp))
+                Text(author.bio, fontSize = 11.5.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            if (author.works.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    author.works.take(3).forEach { w ->
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Text(w, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), maxLines = 1)
+                        }
+                    }
+                    if (author.works.size > 3) {
+                        Text("共 ${author.works.size} 部", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayTopBar(title: String, subtitle: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MaterialTheme.colorScheme.onSurface)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Black)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}

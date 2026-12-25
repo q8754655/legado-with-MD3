@@ -107,6 +107,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.legado.app.R
 import io.legado.app.feature.explore.ExploreMainRoute
+import io.legado.app.ui.main.rankings.RankingRouteScreen
 import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleEndPadding
 import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSize
 import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSlot
@@ -203,6 +204,7 @@ fun MainScreen(
     onNavigateToCache: (Long) -> Unit,
     onNavigateToBookCacheManage: () -> Unit,
     onOpenBookshelfBook: (BookShelfItem, String?) -> Unit,
+    onOpenReadBook: (String) -> Unit = {},
     onNavigateToBackupSettings: () -> Unit,
     onNavigateToBookInfo: (name: String, author: String, bookUrl: String, origin: String?, coverPath: String?, sharedCoverKey: String?) -> Unit,
     onNavigateToExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit,
@@ -875,27 +877,22 @@ fun MainScreen(
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
 
-                                MainDestination.Explore -> ExploreMainRoute(
-                                onOpenExploreShow = onNavigateToExploreShow,
-                                    onBookClick = { book, sharedCoverKey ->
-                                        onNavigateToBookInfo(
-                                            book.name,
-                                            book.author,
-                                            book.bookUrl,
-                                            book.origin,
-                                            book.coverUrl,
-                                            sharedCoverKey,
+                                MainDestination.Explore -> RankingRouteScreen(
+                                    onOpenBookInfo = { name, author, bookUrl, origin, coverPath ->
+                                        onNavigateToBookInfo(name, author, bookUrl, origin, coverPath, null)
+                                    },
+                                    onOpenReadBook = onOpenReadBook,
+                                    onOpenExploreShow = onNavigateToExploreShow,
+                                    onOpenLogin = { sourceUrl ->
+                                        onNavigateToSourceLogin(
+                                            io.legado.app.ui.login.SourceLoginType.BookSource,
+                                            sourceUrl,
                                         )
                                     },
-                                onOpenLogin = { sourceUrl ->
-                                    onNavigateToSourceLogin(
-                                        io.legado.app.ui.login.SourceLoginType.BookSource,
-                                        sourceUrl,
-                                    )
-                                },
-                                onOpenEdit = onNavigateToBookSourceEdit,
-                                onOpenSearch = onNavigateToScopedSearch,
-                            )
+                                    onOpenEdit = onNavigateToBookSourceEdit,
+                                    onOpenSearch = onNavigateToScopedSearch,
+                                    onOpenSourceManage = onNavigateToBookSourceManage,
+                                )
                             MainDestination.Rss -> RssRouteScreen(
                                 onOpenSort = { sourceUrl, sortUrl, key ->
                                     onNavigateToRssSort(sourceUrl, sortUrl, key)

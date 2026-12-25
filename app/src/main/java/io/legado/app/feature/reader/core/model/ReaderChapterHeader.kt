@@ -21,6 +21,24 @@ data class ReaderChapterHeader(
      * 不要把封面解码拖到绘制帧里做）。0 表示用默认深灰。
      */
     val fullScreenBackdropColorArgb: Int = 0,
+    /** 主题样式（见 ReaderChapterTheme：0 掌阅封面 / 1 画报 / 2 书脊 / 3 暗纹 / 4 分隔页） */
+    val style: Int = 0,
+    /** 当前章序号（用于「第 N 章」标签） */
+    val chapterIndex: Int = 0,
+    /** 当前章标题 */
+    val chapterTitle: String = "",
+    /** 主题主色 */
+    val accentArgb: Int = 0xFFB42318.toInt(),
+    /** 正文文字色（暗纹 / 书脊 / 分隔页的标题取色） */
+    val titleColorArgb: Int = 0,
+    /** 是否绘制章节标题*/
+    val showTitle: Boolean = true,
+    /** 暗纹浓度 */
+    val coverAlpha: Float = 0.16f,
+    /** 封面圆角比例（相对宽度） */
+    val coverRadiusRatio: Float = 0.06f,
+    /** 标题字号缩放 */
+    val titleScale: Float = 1f,
 ) {
     companion object {
         /** 封面宽度占正文区宽度的比例。 */

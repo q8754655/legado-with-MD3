@@ -569,6 +569,9 @@ fun MainActivity.mainEntryProvider(
             onNavigateToBookCacheManage = {
                 onNavigateToRoute(MainRouteBookCacheManage)
             },
+            onOpenReadBook = { bookUrl ->
+                onNavigateToRoute(MainRouteReadBook(bookUrl = bookUrl))
+            },
             onOpenBookshelfBook = { book, sharedCoverKey ->
                 if (book.isVideo) {
                     onNavigateToRoute(

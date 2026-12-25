@@ -714,6 +714,7 @@
     <string name="sure_del_file">Are you sure to delete this file?</string>
     <string name="files_tree">Directory</string>
     <string name="intelligent_import">Intelligent import</string>
+    <string name="rankings">Rankings</string>
     <string name="discovery">Discovery</string>
     <string name="switch_display_style">Switch display styles</string>
     <string name="import_per">Import local books requires storage permission</string>

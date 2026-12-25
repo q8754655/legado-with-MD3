@@ -1,0 +1,623 @@
+package io.legado.app.ui.main.rankings
+
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import com.google.gson.reflect.TypeToken
+import io.legado.app.data.entities.BookSource
+import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.repository.BookSourceRepository
+import io.legado.app.model.webBook.WebBook
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import java.nio.charset.Charset
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import splitties.init.appCtx
+
+data class RankFetchResult(
+    val items: List<RankBookItem>,
+    val updatedAt: Long,
+    val fromSource: Boolean = false,
+    val stale: Boolean = false,
+)
+
+data class RankSourceRank(
+    val sourceUrl: String,
+    val sourceName: String,
+    val exploreTitle: String,
+    val exploreUrl: String,
+)
+
+/**
+ * 四家平台官方公开榜单抓取 + 10 分钟缓存 + 书源发现榜兜底。
+ * 只使用各站公开页面/公开接口，不伪造数据；拿不到就按失败返回。
+ */
+class RankingRepository(
+    private val bookSourceRepository: BookSourceRepository,
+) {
+    private val appContext = appCtx.applicationContext
+    private val prefs = appContext.getSharedPreferences("ranking_cache_v1", Context.MODE_PRIVATE)
+    private val gson = Gson()
+
+    private val cookieJar = object : CookieJar {
+        private val store = HashMap<String, MutableList<Cookie>>()
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            val list = store.getOrPut(url.host) { mutableListOf() }
+            cookies.forEach { c ->
+                list.removeAll { it.name == c.name }
+                list.add(c)
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            store[url.host].orEmpty().filter { it.expiresAt > System.currentTimeMillis() }
+    }
+
+    private val client = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .connectTimeout(9, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val csrfAt = AtomicLong(0L)
+
+    companion object {
+        const val CACHE_TTL_MS = 10L * 60L * 1000L
+        const val UA_DESKTOP =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        const val UA_MOBILE =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+
+    // ---------------- 榜型 / 分类定义 ----------------
+
+    fun charts(platform: RankingPlatform): List<RankChartSpec> = when (platform) {
+        RankingPlatform.QIDIAN -> listOf(
+            RankChartSpec("yuepiao", "月票榜", "按当月月票数排序"),
+            RankChartSpec("hotsales", "畅销榜", "按销售热度排序"),
+            RankChartSpec("readindex", "阅读榜", "按阅读指数排序"),
+            RankChartSpec("recom", "推荐榜", "按读者推荐排序"),
+            RankChartSpec("collect", "收藏榜", "按收藏量排序"),
+            RankChartSpec("newbook", "新书榜", "新书人气排序"),
+            RankChartSpec("update", "更新榜", "按更新活跃度排序"),
+            RankChartSpec("newfans", "书友榜", "按新增书友排序"),
+        )
+
+        RankingPlatform.FANQIE -> listOf(
+            RankChartSpec("peak", "巅峰榜", "番茄官方阅读榜 · 综合"),
+            RankChartSpec("reading", "阅读榜", "番茄官方阅读榜"),
+            RankChartSpec("newbook", "新书榜", "番茄官方新书榜"),
+            RankChartSpec("million", "百万在读榜", "自建精选 · 在读≥100 万"),
+        )
+
+        RankingPlatform.CIWEIMIAO -> listOf(
+            RankChartSpec("no-vip-click", "点击榜", "免费点击榜"),
+            RankChartSpec("yp", "月票榜", "当月月票"),
+            RankChartSpec("recommend", "推荐榜", "编辑与读者推荐"),
+            RankChartSpec("favor", "收藏榜", "收藏量"),
+            RankChartSpec("blade", "刀片榜", "刀片数"),
+            RankChartSpec("buy", "订阅榜", "订阅热度"),
+            RankChartSpec("get-update-most-week", "更新榜", "周更新活跃"),
+            RankChartSpec("yp_new", "新书榜", "新书月票"),
+        )
+
+        RankingPlatform.FEILU -> listOf(
+            RankChartSpec("1", "综合榜", "飞卢小说排行榜"),
+            RankChartSpec("2", "总排行", "热门小说总榜"),
+            RankChartSpec("3", "热点榜", "各类热点小说"),
+            RankChartSpec("4", "女生榜", "女生最爱看"),
+        )
+    }
+
+    private val fanqieFallbackCategories = listOf(
+        RankingCategory("261", "都市日常"),
+        RankingCategory("1141", "西方奇幻"),
+        RankingCategory("1140", "东方仙侠"),
+        RankingCategory("8", "科幻末世"),
+        RankingCategory("124", "都市修真"),
+        RankingCategory("1014", "都市高武"),
+        RankingCategory("273", "历史古代"),
+        RankingCategory("27", "战神赘婿"),
+        RankingCategory("257", "玄幻脑洞"),
+        RankingCategory("539", "悬疑脑洞"),
+    )
+
+    suspend fun categories(platform: RankingPlatform, gender: String): List<RankingCategory> =
+        withContext(Dispatchers.IO) {
+            when (platform) {
+                RankingPlatform.FANQIE -> loadFanqieCategories(gender)
+                else -> emptyList()
+            }
+        }
+
+    private suspend fun loadFanqieCategories(gender: String): List<RankingCategory> {
+        val cacheKey = "fanqie_cats_$gender"
+        prefs.getString(cacheKey, null)?.let { raw ->
+            val ts = prefs.getLong("${cacheKey}_at", 0L)
+            if (System.currentTimeMillis() - ts < 7L * 24 * 3600 * 1000) {
+                runCatching {
+                    return gson.fromJson(raw, Array<RankingCategory>::class.java).toList()
+                }
+            }
+        }
+        val fetched = runCatching {
+            val body = getText(
+                "https://fanqienovel.com/api/config/list?config_key=serial_rank_category_list_common",
+                UA_DESKTOP,
+                referer = "https://fanqienovel.com/",
+            )
+            val root = JsonParser.parseString(body).asJsonObject
+            val list = root["data"].asJsonObject["list"].asJsonArray
+            val group = if (gender == "female") "female" else "male"
+            list.mapNotNull { el ->
+                val o = el.asJsonObject
+                val groups = o["group"].asJsonArray.map { it.asString }
+                if (group in groups) {
+                    RankingCategory(o["id"].asString, o["name"].asString)
+                } else null
+            }
+        }.getOrNull()
+        if (!fetched.isNullOrEmpty()) {
+            prefs.edit()
+                .putString(cacheKey, gson.toJson(fetched))
+                .putLong("${cacheKey}_at", System.currentTimeMillis())
+                .apply()
+            return fetched
+        }
+        return fanqieFallbackCategories
+    }
+
+    // ---------------- 缓存 + 入口 ----------------
+
+    private fun cacheKey(platform: RankingPlatform, chart: String, category: String, gender: String) =
+        "c|${platform.name}|$chart|$category|$gender"
+
+    suspend fun fetch(
+        platform: RankingPlatform,
+        chart: String,
+        category: String,
+        gender: String,
+        force: Boolean = false,
+    ): RankFetchResult = withContext(Dispatchers.IO) {
+        val key = cacheKey(platform, chart, category, gender)
+        val cachedRaw = prefs.getString(key, null)
+        val cachedAt = prefs.getLong("${key}_at", 0L)
+        val cached = cachedRaw?.let {
+            runCatching { gson.fromJson(it, RankFetchResult::class.java) }.getOrNull()
+        }
+        val fresh = cached != null && System.currentTimeMillis() - cachedAt < CACHE_TTL_MS
+        if (fresh && !force) return@withContext cached!!.copy(updatedAt = cachedAt)
+
+        val remote = runCatching {
+            fetchRemote(platform, chart, category, gender)
+        }
+        val result = remote.getOrNull()?.takeIf { it.items.isNotEmpty() }
+        if (result != null) {
+            val saved = result.copy(updatedAt = System.currentTimeMillis())
+            prefs.edit()
+                .putString(key, gson.toJson(saved))
+                .putLong("${key}_at", saved.updatedAt)
+                .apply()
+            return@withContext saved
+        }
+        // 网络失败：先尝试书源发现榜兜底（仅起点）
+        if (platform == RankingPlatform.QIDIAN) {
+            val fallback = runCatching { fetchFromBookSource(chart) }.getOrNull()
+            if (!fallback.isNullOrEmpty()) {
+                return@withContext RankFetchResult(
+                    items = fallback,
+                    updatedAt = System.currentTimeMillis(),
+                    fromSource = true,
+                    stale = false,
+                )
+            }
+        }
+        if (cached != null) {
+            return@withContext cached.copy(updatedAt = cachedAt, stale = true)
+        }
+        val err = remote.exceptionOrNull()
+        throw IllegalStateException(err?.message ?: "榜单加载失败，请检查网络或稍后重试")
+    }
+
+    private suspend fun fetchRemote(
+        platform: RankingPlatform,
+        chart: String,
+        category: String,
+        gender: String,
+    ): RankFetchResult {
+        val items = when (platform) {
+            RankingPlatform.QIDIAN -> fetchQidian(chart, gender)
+            RankingPlatform.FANQIE -> fetchFanqie(chart, category, gender)
+            RankingPlatform.CIWEIMIAO -> fetchCiweimao(chart)
+            RankingPlatform.FEILU -> fetchFeilu(chart)
+        }
+        return RankFetchResult(items = items, updatedAt = System.currentTimeMillis())
+    }
+
+    // ---------------- HTTP helpers ----------------
+
+    private fun getText(
+        url: String,
+        ua: String,
+        referer: String? = null,
+        charset: Charset? = null,
+    ): String {
+        val builder = Request.Builder().url(url).header("User-Agent", ua)
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
+        if (!referer.isNullOrBlank()) builder.header("Referer", referer)
+        client.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val bytes = resp.body?.bytes() ?: ByteArray(0)
+            return String(bytes, charset ?: Charsets.UTF_8)
+        }
+    }
+
+    // ---------------- 起点 ----------------
+
+    private fun ensureQidianCsrf(): String {
+        val cached = cookieJar.loadForRequest("https://m.qidian.com/".toHttpUrlOrNull()!!)
+            .firstOrNull { it.name == "_csrfToken" }?.value
+        if (!cached.isNullOrBlank() && System.currentTimeMillis() - csrfAt.get() < 30 * 60 * 1000L) {
+            return cached
+        }
+        runCatching {
+            getText("https://m.qidian.com/rank/yuepiao/", UA_MOBILE, referer = "https://m.qidian.com/")
+        }
+        val token = cookieJar.loadForRequest("https://m.qidian.com/".toHttpUrlOrNull()!!)
+            .firstOrNull { it.name == "_csrfToken" }?.value.orEmpty()
+        if (token.isNotBlank()) csrfAt.set(System.currentTimeMillis())
+        return token
+    }
+
+    private fun fetchQidian(chart: String, gender: String): List<RankBookItem> {
+        val endpoint = "${chart}list"
+        val csrf = ensureQidianCsrf()
+        val g = if (gender == "female") "female" else "male"
+        val url = "https://m.qidian.com/majax/rank/$endpoint?gender=$g&catId=-1&pageNum=1&_csrfToken=$csrf"
+        val body = getText(url, UA_MOBILE, referer = "https://m.qidian.com/rank/")
+        val root = JsonParser.parseString(body).asJsonObject
+        val data = root["data"]?.asJsonObject ?: error("起点接口无数据")
+        val records = data["records"]?.asJsonArray ?: error("起点接口响应异常")
+        return records.mapNotNull { el ->
+            val o = el.asJsonObject
+            val bid = o.s("bid")
+            if (bid.isBlank()) return@mapNotNull null
+            val cnt = o.s("cnt")
+            val rankCnt = o.s("rankCnt")
+            RankBookItem(
+                id = "qidian:$bid",
+                platform = RankingPlatform.QIDIAN,
+                name = o.s("bName"),
+                author = o.s("bAuth"),
+                cover = "https://bookcover.yuewen.com/qdbimg/349573/$bid/180",
+                intro = o.s("desc"),
+                category = listOf(o.s("cat"), o.s("subCat")).filter { it.isNotBlank() }.joinToString("·"),
+                metricText = rankCnt,
+                metricValue = parseMetric(rankCnt),
+                extra = cnt,
+            )
+        }
+    }
+
+    private fun com.google.gson.JsonObject.s(name: String): String =
+        get(name)?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+
+    // ---------------- 番茄 ----------------
+
+    private fun fetchFanqie(chart: String, category: String, gender: String): List<RankBookItem> {
+        val g = if (gender == "female") "2" else "1"
+        val mold = if (chart == "newbook") "1" else "2"
+        val catId = category.ifBlank { "261" }
+        val raw = mutableListOf<RankBookItem>()
+        for (offset in listOf(0, 20, 40)) {
+            val url = "https://fanqienovel.com/api/rank/category/list?app_id=1967&rank_list_type=3" +
+                    "&offset=$offset&limit=20&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
+            val body = getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
+            val root = JsonParser.parseString(body).asJsonObject
+            if (root["code"]?.asInt != 0) break
+            val list = root["data"]?.asJsonObject?.get("book_list")?.asJsonArray ?: break
+            if (list.size() == 0) break
+            list.forEach { el ->
+                val o = el.asJsonObject
+                val id = o.s("bookId")
+                if (id.isBlank()) return@forEach
+                val readRaw = o.s("read_count").ifBlank { o.s("readCount") }
+                val read = parseCount(readRaw)
+                val words = o.s("wordNumber").toLongOrNull() ?: 0L
+                raw.add(
+                    RankBookItem(
+                        id = "fanqie:$id",
+                        platform = RankingPlatform.FANQIE,
+                        name = o.s("bookName"),
+                        author = o.s("author"),
+                        cover = o.s("thumbUri"),
+                        intro = o.s("abstract"),
+                        category = "",
+                        metricText = formatReadCount(read),
+                        metricValue = read,
+                        extra = if (words > 0) formatWordCount(words) else "",
+                    )
+                )
+            }
+            if (list.size() < 20) break
+        }
+        return when (chart) {
+            "million" -> raw.filter { it.metricValue >= 1_000_000L }
+                .sortedByDescending { it.metricValue }
+            "peak" -> raw.take(30)
+            else -> raw
+        }
+    }
+
+    // ---------------- 刺猬猫 ----------------
+
+    private fun fetchCiweimao(chart: String): List<RankBookItem> {
+        val url = "https://www.ciweimao.com/rank-index/$chart"
+        val html = getText(url, UA_DESKTOP, referer = "https://www.ciweimao.com/rank-index")
+        val doc = Jsoup.parse(html, url)
+        val map = LinkedHashMap<String, RankBookItem>()
+        doc.select("li").forEach { li ->
+            val a = li.selectFirst("a[href*=/book/]") ?: return@forEach
+            val href = a.absUrl("href").ifBlank { a.attr("href") }
+            val id = Regex("/book/(\\d+)").find(href)?.groupValues?.get(1) ?: return@forEach
+            if (map.containsKey(id)) return@forEach
+            // 跳过分类导航之类没有书名的条目
+            val title = li.selectFirst("h3 a")?.text()?.trim().takeUnless { it.isNullOrBlank() }
+                ?: a.attr("title").trim().takeUnless { it.isBlank() }
+                ?: return@forEach
+            if (title.length > 40) return@forEach
+            val author = li.selectFirst("a[href*=/reader/]")?.text()?.trim().orEmpty()
+            val cover = li.selectFirst("img")?.let { img ->
+                img.attr("data-original").ifBlank { img.attr("src") }
+            }.orEmpty()
+            val numText = li.selectFirst(".num")?.text()?.trim().orEmpty()
+            val metric = Regex("([\\d.]+\\s*[万亿]?)").find(numText)?.groupValues?.get(1)?.trim().orEmpty()
+            val category = li.selectFirst("b")?.text()?.trim()?.trim('[', ']').orEmpty()
+            map[id] = RankBookItem(
+                id = "ciweimao:$id",
+                platform = RankingPlatform.CIWEIMIAO,
+                name = title,
+                author = author,
+                cover = cover,
+                category = category,
+                metricText = metric,
+                metricValue = parseMetric(metric),
+                extra = if (numText.contains("点击")) "点击" else numText,
+            )
+        }
+        return map.values.toList().take(40)
+    }
+
+    // ---------------- 飞卢 ----------------
+
+    private fun fetchFeilu(chart: String): List<RankBookItem> {
+        val url = "https://b.faloo.com/rank/$chart.html"
+        val html = getText(url, UA_DESKTOP, referer = "https://b.faloo.com/", charset = Charset.forName("GBK"))
+        val doc = Jsoup.parse(html, url)
+        val map = LinkedHashMap<String, RankBookItem>()
+        doc.select("div.c_de_rk_c_data").forEach { div ->
+            val a = div.selectFirst("a.c_de_rk_c_d_title") ?: div.selectFirst("a[href*=.html]") ?: return@forEach
+            val href = a.absUrl("href").ifBlank { a.attr("href") }
+            val id = Regex("(\\d+)\\.html").find(href)?.groupValues?.get(1) ?: return@forEach
+            val title = a.attr("title").ifBlank { a.text() }.trim()
+            if (title.isBlank() || map.containsKey(id)) return@forEach
+            val img = div.selectFirst("img")
+            val cover = img?.attr("src").orEmpty().let {
+                if (it.startsWith("//")) "https:$it" else it
+            }
+            map[id] = RankBookItem(
+                id = "feilu:$id",
+                platform = RankingPlatform.FEILU,
+                name = title,
+                author = "",
+                cover = cover,
+                metricText = "",
+                extra = "飞卢热榜",
+            )
+        }
+        return map.values.toList()
+    }
+
+    // ---------------- 书源发现榜兜底 / 书源榜列表 ----------------
+
+    /** 用户已启用且带发现规则的书源，供「我的书源榜」固定与兜底。 */
+    suspend fun userExploreSources(): List<RankSourceRank> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<RankSourceRank>()
+        val sources = runCatching { bookSourceRepository.getAllEnabled() }.getOrDefault(emptyList())
+        sources.forEach { source ->
+            val raw = source.exploreUrl?.trim().orEmpty()
+            if (raw.startsWith("[")) {
+                runCatching {
+                    val arr = JsonParser.parseString(raw).asJsonArray
+                    arr.forEach { el ->
+                        val o = el.asJsonObject
+                        val title = o["title"]?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                        val url = o["url"]?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                        if (title.isNotBlank() && url.isNotBlank()) {
+                            result.add(RankSourceRank(source.bookSourceUrl, source.bookSourceName, title, url))
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    private fun qidianKeywords(chart: String): List<String> = when (chart) {
+        "yuepiao" -> listOf("月票")
+        "hotsales" -> listOf("畅销")
+        "readindex" -> listOf("阅读", "点击")
+        "recom" -> listOf("推荐")
+        "collect" -> listOf("收藏")
+        "newbook" -> listOf("新书")
+        "update" -> listOf("更新")
+        else -> listOf("月票", "畅销", "阅读")
+    }
+
+    private suspend fun fetchFromBookSource(chart: String): List<RankBookItem>? {
+        val sources = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
+        val keywords = qidianKeywords(chart)
+        for (part in sources) {
+            val raw = part.exploreUrl?.trim().orEmpty()
+            if (!raw.startsWith("[")) continue
+            val entries = runCatching {
+                JsonParser.parseString(raw).asJsonArray.mapNotNull { el ->
+                    val o = el.asJsonObject
+                    val title = o["title"]?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                    val url = o["url"]?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                    if (title.isNotBlank() && url.isNotBlank()) title to url else null
+                }
+            }.getOrNull() ?: continue
+            val match = entries.firstOrNull { (title, url) ->
+                keywords.any { title.contains(it) } && (url.contains("qidian") || url.startsWith("/"))
+            } ?: continue
+            val source = runCatching { part.getBookSource() }.getOrNull() ?: continue
+            val books = runCatching {
+                withTimeoutOrNull(9000L) {
+                    WebBook.exploreBookAwait(source, match.second, 1)
+                }
+            }.getOrNull() ?: continue
+            val items = books.take(40).mapIndexed { idx, sb ->
+                sb.toRankItem(RankingPlatform.QIDIAN, idx + 1)
+            }
+            if (items.isNotEmpty()) return items
+        }
+        return null
+    }
+
+    private fun SearchBook.toRankItem(platform: RankingPlatform, rank: Int): RankBookItem =
+        RankBookItem(
+            id = "src:${bookUrl}",
+            platform = platform,
+            name = name,
+            author = author,
+            cover = coverUrl.orEmpty(),
+            intro = intro.orEmpty(),
+            category = kind.orEmpty(),
+            metricText = "",
+            extra = if (rank > 0) "第 $rank 位" else "",
+            fromSource = true,
+            resolvedBookUrl = bookUrl,
+            resolvedOrigin = origin,
+            resolvedTocUrl = tocUrl,
+        )
+
+    // ---------------- 自动选源（最优一个源） ----------------
+
+    private val healthPrefs = appContext.getSharedPreferences("book_source_health_v1", Context.MODE_PRIVATE)
+
+    private fun recordHealth(sourceUrl: String, ok: Boolean, costMs: Long) {
+        runCatching {
+            val old = healthPrefs.getString(sourceUrl, null)?.let {
+                JsonParser.parseString(it).asJsonObject
+            }
+            val okCount = (old?.get("ok")?.asInt ?: 0) + if (ok) 1 else 0
+            val failCount = (old?.get("fail")?.asInt ?: 0) + if (ok) 0 else 1
+            val totalMs = (old?.get("totalMs")?.asLong ?: 0L) + costMs
+            val calls = (old?.get("calls")?.asInt ?: 0) + 1
+            val json = com.google.gson.JsonObject().apply {
+                addProperty("ok", okCount)
+                addProperty("fail", failCount)
+                addProperty("totalMs", totalMs)
+                addProperty("calls", calls)
+                addProperty("last", System.currentTimeMillis())
+            }
+            healthPrefs.edit().putString(sourceUrl, json.toString()).apply()
+        }
+    }
+
+    /** 并发在所有可用书源中查这本书，按匹配度/响应耗时/书源权重选最优。 */
+    suspend fun resolveBestSource(name: String, author: String): SearchBook? {
+        if (name.isBlank()) return null
+        val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
+        if (parts.isEmpty()) return null
+        val candidates = parts.take(12)
+        val key = if (author.isBlank()) name else "$name $author"
+        val results = supervisorScope {
+            candidates.map { part ->
+                async(Dispatchers.IO) {
+                    val source = runCatching { part.getBookSource() }.getOrNull() ?: return@async null
+                    val start = System.currentTimeMillis()
+                    val books = runCatching {
+                        withTimeoutOrNull(8000L) { WebBook.searchBookAwait(source, key) }
+                    }.getOrNull()
+                    val cost = System.currentTimeMillis() - start
+                    recordHealth(source.bookSourceUrl, !books.isNullOrEmpty(), cost)
+                    if (books.isNullOrEmpty()) return@async null
+                    val best = books.maxByOrNull { scoreMatch(it.name, it.author, name, author, source.weight) }
+                    if (best == null) return@async null
+                    Triple(best, scoreMatch(best.name, best.author, name, author, source.weight), cost)
+                }
+            }.awaitAll().filterNotNull()
+        }
+        return results.maxWithOrNull(compareBy<Triple<SearchBook, Int, Long>> { it.second }.thenBy { -it.third })?.first
+    }
+
+    private fun scoreMatch(
+        gotName: String,
+        gotAuthor: String,
+        wantName: String,
+        wantAuthor: String,
+        weight: Int,
+    ): Int {
+        val n = wantName.trim()
+        val g = gotName.trim()
+        var score = 0
+        if (g == n) score += 100
+        else if (g.contains(n) || n.contains(g)) score += 55
+        else {
+            val common = n.filter { g.contains(it) }.length
+            score += (common * 30 / n.length.coerceAtLeast(1))
+        }
+        if (wantAuthor.isNotBlank()) {
+            if (gotAuthor.trim() == wantAuthor.trim()) score += 45
+            else if (gotAuthor.contains(wantAuthor) || wantAuthor.contains(gotAuthor)) score += 20
+        }
+        score += weight.coerceIn(-50, 50)
+        return score
+    }
+
+    // ---------------- 杂项 ----------------
+
+    private fun parseCount(raw: String): Long {
+        val t = raw.trim().replace(",", "")
+        if (t.isEmpty()) return 0L
+        val num = Regex("([\\d.]+)").find(t)?.groupValues?.get(1)?.toDoubleOrNull() ?: return 0L
+        return when {
+            t.contains("亿") -> (num * 100_000_000L).toLong()
+            t.contains("万") -> (num * 10_000L).toLong()
+            else -> num.toLong()
+        }
+    }
+
+    private fun parseMetric(text: String): Long = parseCount(text)
+
+    private fun formatReadCount(count: Long): String = when {
+        count >= 100_000_000L -> "%.1f 亿在讀".format(count / 100_000_000.0)
+        count >= 10_000L -> "%.1f 万在讀".format(count / 10_000.0)
+        count > 0 -> "$count 在读"
+        else -> ""
+    }.replace("在讀", "在读")
+
+    private fun formatWordCount(words: Long): String = when {
+        words >= 10_000L -> "%.1f 万字".format(words / 10_000.0)
+        else -> "$words 字"
+    }
+
+    fun cachedAt(platform: RankingPlatform, chart: String, category: String, gender: String): Long =
+        prefs.getLong("${cacheKey(platform, chart, category, gender)}_at", 0L)
+}

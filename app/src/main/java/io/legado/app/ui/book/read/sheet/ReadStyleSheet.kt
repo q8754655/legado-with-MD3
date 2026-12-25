@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ReadStyleContent(
+    onOpenChapterTheme: () -> Unit = {},
     onOpenTypographyConfig: () -> Unit,
     onOpenInformationConfig: () -> Unit,
     onOpenPaddingConfig: () -> Unit,
@@ -94,6 +95,7 @@ fun ReadStyleContent(
             ) {
                 when (page) {
                     0 -> GlobalThemePage(
+                        onOpenChapterTheme = onOpenChapterTheme,
                         onToggleDayNight = onToggleDayNight,
                         eyeProtectionEnabled = eyeProtectionEnabled,
                         onOpenBgTextConfig = onOpenBgTextConfig,

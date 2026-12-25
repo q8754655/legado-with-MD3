@@ -1,0 +1,239 @@
+package io.legado.app.ui.main.rankings
+
+import android.app.Application
+import androidx.lifecycle.viewModelScope
+import io.legado.app.base.BaseViewModel
+import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.repository.BookSourceRepository
+import io.legado.app.domain.usecase.AddToBookshelfUseCase
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class RankingState(
+    val platform: RankingPlatform = RankingPlatform.QIDIAN,
+    val chart: String = "yuepiao",
+    val category: String = "",
+    val gender: String = "male",
+    val categories: List<RankingCategory> = emptyList(),
+    val content: RankingUiState? = null,
+    val sourceRanks: List<RankSourceRank> = emptyList(),
+    val resolving: Boolean = false,
+    val resolvingText: String = "",
+)
+
+sealed interface RankingEffect {
+    data class OpenBookInfo(
+        val name: String,
+        val author: String,
+        val bookUrl: String,
+        val origin: String?,
+        val cover: String?,
+    ) : RankingEffect
+
+    data class OpenReader(val bookUrl: String) : RankingEffect
+
+    data class Message(val text: String) : RankingEffect
+
+    data class OpenExploreShow(val title: String?, val sourceUrl: String, val exploreUrl: String?) : RankingEffect
+}
+
+class RankingViewModel(
+    application: Application,
+    private val repository: RankingRepository,
+    private val bookSourceRepository: BookSourceRepository,
+    private val addToBookshelfUseCase: AddToBookshelfUseCase,
+) : BaseViewModel(application) {
+
+    private val _state = MutableStateFlow(RankingState())
+    val state: StateFlow<RankingState> = _state
+
+    private val _effects = MutableSharedFlow<RankingEffect>(extraBufferCapacity = 8)
+    val effects = _effects.asSharedFlow()
+
+    private var loadJob: Job? = null
+
+    init {
+        load()
+        viewModelScope.launch {
+            _state.update { it.copy(sourceRanks = runCatching { repository.userExploreSources() }.getOrDefault(emptyList())) }
+        }
+    }
+
+    fun charts(): List<RankChartSpec> = repository.charts(_state.value.platform)
+
+    fun selectPlatform(platform: RankingPlatform) {
+        val firstChart = repository.charts(platform).first().key
+        _state.update {
+            it.copy(platform = platform, chart = firstChart, category = "", categories = emptyList())
+        }
+        loadCategoriesThenLoad()
+    }
+
+    fun selectChart(chart: String) {
+        if (_state.value.chart == chart) return
+        _state.update { it.copy(chart = chart) }
+        load()
+    }
+
+    fun selectCategory(category: String) {
+        _state.update { it.copy(category = category) }
+        load()
+    }
+
+    fun setGender(gender: String) {
+        if (_state.value.gender == gender) return
+        val platform = _state.value.platform
+        _state.update { it.copy(gender = gender, category = "", categories = emptyList()) }
+        if (platform == RankingPlatform.QIDIAN) {
+            load()
+        } else {
+            loadCategoriesThenLoad()
+        }
+    }
+
+    fun refresh() = load(force = true)
+
+    fun refreshSourceRanks() {
+        viewModelScope.launch {
+            _state.update { it.copy(sourceRanks = runCatching { repository.userExploreSources() }.getOrDefault(emptyList())) }
+        }
+    }
+
+    private fun loadCategoriesThenLoad() {
+        viewModelScope.launch {
+            val s = _state.value
+            val cats = runCatching { repository.categories(s.platform, s.gender) }.getOrDefault(emptyList())
+            _state.update {
+                if (it.platform == s.platform && it.gender == s.gender) {
+                    it.copy(categories = cats, category = cats.firstOrNull()?.key ?: "")
+                } else it
+            }
+            load()
+        }
+    }
+
+    fun load(force: Boolean = false) {
+        val s = _state.value
+        loadJob?.cancel()
+        _state.update {
+            it.copy(content = RankingUiState.Loading(s.platform, s.chart))
+        }
+        loadJob = viewModelScope.launch {
+            val result = runCatching {
+                repository.fetch(s.platform, s.chart, s.category, s.gender, force)
+            }
+            result.onSuccess { r ->
+                _state.update { cur ->
+                    if (cur.platform != s.platform || cur.chart != s.chart) return@update cur
+                    cur.copy(
+                        content = RankingUiState.Content(
+                            platform = s.platform,
+                            chart = s.chart,
+                            category = s.category,
+                            items = r.items,
+                            updatedAt = r.updatedAt,
+                            fromSourceFallback = r.fromSource,
+                            stale = r.stale,
+                        )
+                    )
+                }
+            }.onFailure { e ->
+                _state.update { cur ->
+                    if (cur.platform != s.platform || cur.chart != s.chart) return@update cur
+                    cur.copy(
+                        content = RankingUiState.Error(
+                            platform = s.platform,
+                            chart = s.chart,
+                            message = e.message ?: "加载失败",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /** 点击榜单条目：先自动选最优书源，再进入详情页；找不到源则给出明确提示。 */
+    fun openItem(item: RankBookItem) {
+        if (item.resolvedBookUrl != null && item.resolvedOrigin != null) {
+            _effects.tryEmit(
+                RankingEffect.OpenBookInfo(
+                    name = item.name,
+                    author = item.author,
+                    bookUrl = item.resolvedBookUrl,
+                    origin = item.resolvedOrigin,
+                    cover = item.cover,
+                )
+            )
+            return
+        }
+        resolve(item) { sb ->
+            _effects.tryEmit(
+                RankingEffect.OpenBookInfo(
+                    name = sb.name,
+                    author = sb.author,
+                    bookUrl = sb.bookUrl,
+                    origin = sb.origin,
+                    cover = sb.coverUrl ?: item.cover,
+                )
+            )
+        }
+    }
+
+    fun addToShelf(item: RankBookItem) {
+        resolve(item) { sb ->
+            viewModelScope.launch {
+                val ok = runCatching { addToBookshelfUseCase.execute(sb) }.isSuccess
+                _effects.tryEmit(
+                    RankingEffect.Message(
+                        if (ok) "已加入书架：《${sb.name}》" else "加入书架失败，请稍后重试"
+                    )
+                )
+            }
+        }
+    }
+
+    fun readNow(item: RankBookItem) {
+        resolve(item) { sb ->
+            viewModelScope.launch {
+                runCatching { addToBookshelfUseCase.execute(sb) }
+                _effects.tryEmit(RankingEffect.OpenReader(sb.bookUrl))
+            }
+        }
+    }
+
+    /** 作者作品点击：同样走自动选源进入详情页。 */
+    fun openWork(workName: String, author: String) {
+        val pseudo = RankBookItem(
+            id = "author:$workName",
+            platform = _state.value.platform,
+            name = workName,
+            author = author,
+        )
+        openItem(pseudo)
+    }
+
+    private fun resolve(item: RankBookItem, onResolved: (SearchBook) -> Unit) {
+        if (_state.value.resolving) return
+        _state.update { it.copy(resolving = true, resolvingText = "正在书源中定位《${item.name}》…") }
+        viewModelScope.launch {
+            val found = runCatching { repository.resolveBestSource(item.name, item.author) }.getOrNull()
+            _state.update { it.copy(resolving = false, resolvingText = "") }
+            if (found != null) {
+                onResolved(found)
+            } else {
+                val noSources = runCatching { bookSourceRepository.getAllEnabled().isEmpty() }.getOrDefault(false)
+                _effects.tryEmit(
+                    RankingEffect.Message(
+                        if (noSources) "还没有启用书源，请先在书源管理中导入书源"
+                        else "可用书源中没有找到《${item.name}》，请检查书源或稍后重试"
+                    )
+                )
+            }
+        }
+    }
+}

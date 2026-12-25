@@ -21,6 +21,7 @@ import io.legado.app.feature.reader.core.model.ReaderTipValueType
 import io.legado.app.feature.reader.core.model.ReaderTipVisual
 import io.legado.app.feature.reader.core.model.resolveReaderTipColor
 import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
+import io.legado.app.feature.reader.theme.ReaderChapterTheme
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.model.ReadBook
 import io.legado.app.utils.dpToPx
@@ -124,19 +125,48 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                     ?: 0xFF1A1A1A.toInt(),
             )
         }
-        // 其余章首：保留掌阅右上角小卡。
+        // 其余章首：保留掌阅右上角小卡；其他阅读主题改为整幅页眉带（几何仍落在同一预留区内）。
         val density = appCtx.resources.displayMetrics.density
         val contentWidth = (page.contentRightPx - page.contentLeftPx).coerceAtLeast(1f)
         val coverW = ReaderChapterHeader.coverWidthPx(contentWidth)
         val coverH = ReaderChapterHeader.coverHeightPx(contentWidth)
-        val leftPx = page.contentRightPx - coverW
         val topPx = page.contentTopPx + ReaderChapterHeader.TOP_OFFSET_DP * density
+        val theme = ReaderChapterTheme.current(ReadBook.book?.bookUrl)
+        val renderStyle = theme.renderStyle
+        if (renderStyle == ReaderChapterTheme.STYLE_DEFAULT) {
+            val leftPx = page.contentRightPx - coverW
+            return ReaderChapterHeader(
+                coverSource = cover,
+                leftPx = leftPx,
+                topPx = topPx,
+                widthPx = coverW,
+                heightPx = coverH,
+                style = renderStyle,
+                chapterIndex = page.id.chapterIndex,
+                chapterTitle = page.chapterTitle,
+                accentArgb = theme.accentArgb,
+                titleColorArgb = ReadBookConfig.config.textColor,
+                showTitle = theme.showTitle,
+                coverAlpha = theme.coverAlpha,
+                coverRadiusRatio = theme.coverRadius,
+                titleScale = theme.titleScale,
+            )
+        }
         return ReaderChapterHeader(
             coverSource = cover,
-            leftPx = leftPx,
+            leftPx = page.contentLeftPx,
             topPx = topPx,
-            widthPx = coverW,
+            widthPx = contentWidth,
             heightPx = coverH,
+            style = renderStyle,
+            chapterIndex = page.id.chapterIndex,
+            chapterTitle = page.chapterTitle,
+            accentArgb = theme.accentArgb,
+            titleColorArgb = ReadBookConfig.config.textColor,
+            showTitle = theme.showTitle,
+            coverAlpha = theme.coverAlpha,
+            coverRadiusRatio = theme.coverRadius,
+            titleScale = theme.titleScale,
         )
     }
 

@@ -88,6 +88,7 @@ fun GlobalThemePage(
     onOpenBgTextConfig: (Int) -> Unit,
     onOpenTypographyConfig: () -> Unit,
     onOpenPaddingConfig: () -> Unit,
+    onOpenChapterTheme: () -> Unit = {},
     onShareLayoutChange: (Boolean) -> Unit,
     onStyleSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -460,6 +461,52 @@ fun GlobalThemePage(
                         tint = LegadoTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        // 阅读主题：章首封面 / 章节页眉样式（掌阅封面 / 卷首画报 / 书脊页眉 / 封面暗纹 / 卷首分隔页 + 自定义）
+        NormalCard(
+            onClick = onOpenChapterTheme,
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
+            cornerRadius = 12.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(
+                    imageVector = Icons.Default.GridView,
+                    contentDescription = null,
+                    tint = LegadoTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp),
+                ) {
+                    AppText(
+                        text = "阅读主题",
+                        style = LegadoTheme.typography.titleSmall,
+                        color = LegadoTheme.colorScheme.onSurface,
+                    )
+                    AppText(
+                        text = "章首封面与章节页眉样式：掌阅封面 / 卷首画报 / 书脊页眉 / 封面暗纹 / 卷首分隔页 / 自定义",
+                        style = LegadoTheme.typography.bodySmall,
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                AppIcon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = LegadoTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

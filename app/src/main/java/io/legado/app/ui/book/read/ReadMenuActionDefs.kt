@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -209,6 +210,11 @@ internal fun readMenuButtonInfos(context: Context): List<ReadMenuButtonInfo> = l
         "theme",
         Icons.Default.Brightness6,
         context.getString(R.string.day_night_switch),
+    ),
+    ReadMenuButtonInfo(
+        "chapter_theme",
+        Icons.Default.Palette,
+        "阅读主题",
     ),
     ReadMenuButtonInfo(
         "eye_protection",
@@ -431,6 +437,9 @@ internal fun buildReadMenuActionDefs(
         },
         def("theme") {
             onIntent(ReadBookIntent.ToggleDayNight)
+        },
+        def("chapter_theme") {
+            onIntent(ReadBookIntent.OpenReadMenuRoute(ReadBookMenuRoute.ChapterTheme))
         },
         def(
             "eye_protection",
