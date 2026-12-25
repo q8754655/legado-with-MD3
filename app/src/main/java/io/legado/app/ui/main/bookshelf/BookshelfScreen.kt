@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
@@ -941,6 +942,32 @@ fun BookshelfScreen(
         topBar = {
             val bookshelfTopBarActions: @Composable RowScope.() -> Unit = {
                     if (!isEditMode) {
+                        val conf = LocalConfiguration.current
+                        val landscape = conf.screenWidthDp > conf.screenHeightDp
+                        val curSettings = uiState.settings
+                        val currentLayoutMode = if (bookGroupStyle == 2) {
+                            if (landscape) curSettings.bookshelfFolderLayoutModeLandscape else curSettings.bookshelfFolderLayoutModePortrait
+                        } else {
+                            if (landscape) curSettings.bookshelfLayoutModeLandscape else curSettings.bookshelfLayoutModePortrait
+                        }
+                        val switchToGrid = currentLayoutMode == 0
+                        val nextMode = if (switchToGrid) 1 else 0
+                        TopBarActionButton(
+                            onClick = {
+                                onIntent(
+                                    BookshelfIntent.UpdateSetting {
+                                        it.copy(
+                                            bookshelfLayoutModePortrait = if (!landscape) nextMode else it.bookshelfLayoutModePortrait,
+                                            bookshelfLayoutModeLandscape = if (landscape) nextMode else it.bookshelfLayoutModeLandscape,
+                                            bookshelfFolderLayoutModePortrait = if (!landscape) nextMode else it.bookshelfFolderLayoutModePortrait,
+                                            bookshelfFolderLayoutModeLandscape = if (landscape) nextMode else it.bookshelfFolderLayoutModeLandscape,
+                                        )
+                                    }
+                                )
+                            },
+                            imageVector = if (switchToGrid) Icons.Default.GridView else Icons.AutoMirrored.Outlined.FormatListBulleted,
+                            contentDescription = if (switchToGrid) "切换为网格视图" else "切换为列表视图",
+                        )
                         val moreActions = buildList {
                             if (showAlternateSearchInMenu) {
                                 val searchFirst = uiState.settings.bookshelfSearchActionDirectToSearch

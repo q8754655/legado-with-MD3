@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -323,6 +324,27 @@ fun ChangeSourceSheet(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
+        if (items.isNotEmpty() && !isSearching) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppText(
+                    text = "共 ${items.size} 个来源",
+                    style = LegadoTheme.typography.labelMedium,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                AppText(
+                    text = "当前：${oldBook.originName.ifBlank { "未知来源" }}",
+                    style = LegadoTheme.typography.labelMedium,
+                    color = LegadoTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+        }
         if (items.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -367,12 +389,37 @@ fun ChangeSourceSheet(
                                     text = item.getDisplayLastChapterTitle(),
                                     style = LegadoTheme.typography.labelMediumEmphasized
                                 )
-                                item.chapterWordCountText?.takeIf { loadWordCount }?.let {
-                                    AppText(
-                                        text = it,
-                                        style = LegadoTheme.typography.labelSmallEmphasized,
-                                        color = LegadoTheme.colorScheme.primary
-                                    )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (bookScore > 0) {
+                                        AppText(
+                                            text = "置顶",
+                                            style = LegadoTheme.typography.labelSmallEmphasized,
+                                            color = LegadoTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (item.respondTime > 0) {
+                                        AppText(
+                                            text = "响应 ${item.respondTime} ms",
+                                            style = LegadoTheme.typography.labelSmallEmphasized,
+                                            color = if (item.respondTime <= 3000) LegadoTheme.colorScheme.primary else LegadoTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else if (!isSearching) {
+                                        AppText(
+                                            text = "响应超时",
+                                            style = LegadoTheme.typography.labelSmallEmphasized,
+                                            color = LegadoTheme.colorScheme.error,
+                                        )
+                                    }
+                                    item.chapterWordCountText?.takeIf { loadWordCount }?.let {
+                                        AppText(
+                                            text = it,
+                                            style = LegadoTheme.typography.labelSmallEmphasized,
+                                            color = LegadoTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         },
