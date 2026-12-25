@@ -54,7 +54,7 @@ private fun channelColors(name: String): Pair<Color, Color> = when {
 internal fun pickContinueBook(items: List<BookUiItem>): BookShelfItem? {
     return items.asSequence()
         .map { it.book }
-        .filter { it.durChapterTime > 0L && (it.durChapterIndex > 0 || it.durChapterPos > 0) }
+        .filter { it.durChapterTime > 0L && !it.durChapterTitle.isNullOrBlank() }
         .maxByOrNull { it.durChapterTime }
 }
 
