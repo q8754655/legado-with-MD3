@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -986,6 +987,7 @@ fun BookshelfScreen(
                             add(AppAction("add_remote", stringResource(R.string.add_remote_book), icon = AppIcons.leadingOrNull(Icons.Default.Wifi)))
                             add(AppAction("add_local", stringResource(R.string.book_local), icon = AppIcons.leadingOrNull(Icons.Default.Save)))
                             add(AppAction("update_toc", stringResource(R.string.update_toc), icon = AppIcons.leadingOrNull(Icons.Default.Refresh)))
+                            add(AppAction("folder_view", if (bookGroupStyle == 2) "退出文件夹视图" else "文件夹视图", icon = AppIcons.leadingOrNull(Icons.Outlined.Folder)))
                             add(AppAction("layout", stringResource(R.string.layout_setting), icon = AppIcons.leadingOrNull(Icons.Default.GridView)))
                             add(AppAction("group_manage", stringResource(R.string.group_manage), icon = AppIcons.leadingOrNull(Icons.Outlined.ViewCarousel)))
                             add(AppAction("add_url", stringResource(R.string.add_url), icon = AppIcons.leadingOrNull(Icons.Default.Link)))
@@ -1005,6 +1007,11 @@ fun BookshelfScreen(
                                     "add_remote" -> onNavigateToRemoteImport()
                                     "add_local" -> onNavigateToLocalImport()
                                     "update_toc" -> onIntent(BookshelfIntent.RefreshToc(uiState.items))
+                                    "folder_view" -> onIntent(
+                                        BookshelfIntent.UpdateSetting {
+                                            it.copy(bookGroupStyle = if (bookGroupStyle == 2) 0 else 2)
+                                        }
+                                    )
                                     "layout" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.ConfigSheet))
                                     "group_manage" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
                                     "add_url" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.AddUrlDialog))

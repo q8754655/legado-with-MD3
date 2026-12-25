@@ -9,6 +9,8 @@ import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.domain.usecase.AddToBookshelfResult
 import io.legado.app.domain.usecase.AddToBookshelfUseCase
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +74,23 @@ class RankingViewModel(
                 bookRepository.getAllBooks().collect { books ->
                     _state.update { it.copy(shelfKeys = books.map { b -> rankShelfKey(b.name) }.toSet()) }
                 }
+            }
+        }
+        startPeriodicCheck()
+    }
+
+    /** 每 5 分钟检查一次：缓存超过 10 分钟就静默重新拉取，不弹 Loading、不打断当前列表。 */
+    private fun startPeriodicCheck() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(5 * 60 * 1000L)
+                if (loadJob?.isActive == true) continue
+                val s = _state.value
+                val at = runCatching {
+                    repository.cachedAt(s.platform, s.chart, s.category, s.gender)
+                }.getOrDefault(0L)
+                if (at <= 0L || System.currentTimeMillis() - at < RankingRepository.CACHE_TTL_MS) continue
+                load(force = true)
             }
         }
     }
