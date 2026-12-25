@@ -13,6 +13,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cookie
@@ -319,7 +321,7 @@ class RankingRepository(
 
     // ---------------- 番茄 ----------------
 
-    private fun fetchFanqie(chart: String, category: String, gender: String): List<RankBookItem> {
+    private suspend fun fetchFanqie(chart: String, category: String, gender: String): List<RankBookItem> {
         val g = if (gender == "female") "2" else "1"
         val mold = if (chart == "newbook") "1" else "2"
         val catId = category.ifBlank { "261" }
@@ -356,13 +358,82 @@ class RankingRepository(
             }
             if (list.size() < 20) break
         }
-        return when (chart) {
+        val picked = when (chart) {
             "million" -> raw.filter { it.metricValue >= 1_000_000L }
                 .sortedByDescending { it.metricValue }
             "peak" -> raw.take(30)
             else -> raw
         }
+        return deobfuscateFanqie(picked)
     }
+
+    private val fanqieCache by lazy {
+        appContext.getSharedPreferences("fanqie_book_cache_v1", Context.MODE_PRIVATE)
+    }
+
+    private fun hasPua(text: String): Boolean = text.any { it.code in 0xE000..0xF8FF }
+
+    /**
+     * 番茄榜单接口的「书名 / 作者 / 简介」用私用区字符做了字体混淆（PUA），
+     * 直接显示会是方框。这里用番茄公开的书籍详情接口 `api/book/info?bookId=` 还原真实文字，
+     * 结果落盘缓存（同一本书不重复请求）；接口失败时至少剥离 PUA 字符，避免乱码。
+     */
+    private suspend fun deobfuscateFanqie(items: List<RankBookItem>): List<RankBookItem> =
+        supervisorScope {
+            val semaphore = Semaphore(8)
+            items.map { item ->
+                async(Dispatchers.IO) {
+                    val id = item.id.removePrefix("fanqie:")
+                    val need = hasPua(item.name) || hasPua(item.author) || hasPua(item.intro)
+                    if (!need || id.isBlank()) {
+                        item
+                    } else {
+                        val cached = fanqieCache.getString(id, null)
+                        val info = if (!cached.isNullOrBlank()) {
+                            cached.split("\u0001").let { p ->
+                                Triple(p.getOrNull(0).orEmpty(), p.getOrNull(1).orEmpty(), p.getOrNull(2).orEmpty())
+                            }
+                        } else {
+                            semaphore.withPermit {
+                                runCatching {
+                                    val body = getText(
+                                        "https://fanqienovel.com/api/book/info?bookId=$id",
+                                        UA_DESKTOP,
+                                        referer = "https://fanqienovel.com/",
+                                    )
+                                    val dataEl = JsonParser.parseString(body).asJsonObject.get("data")
+                                    if (dataEl == null || !dataEl.isJsonObject) return@runCatching null
+                                    val data = dataEl.asJsonObject
+                                    val n = data.s("bookName")
+                                    val a = data.s("authorName").ifBlank { data.s("author") }
+                                    val intro = data.s("abstract").ifBlank { data.s("description") }
+                                    if (n.isBlank() || hasPua(n)) null else Triple(n, a, intro)
+                                }.getOrNull()?.also { (n, a, intro) ->
+                                    runCatching {
+                                        fanqieCache.edit()
+                                            .putString(id, "$n\u0001$a\u0001$intro")
+                                            .apply()
+                                    }
+                                }
+                            }
+                        }
+                        if (info != null) {
+                            item.copy(
+                                name = info.first,
+                                author = info.second,
+                                intro = info.third.ifBlank { item.intro.filterNot { c -> c.code in 0xE000..0xF8FF } },
+                            )
+                        } else {
+                            item.copy(
+                                name = item.name.filterNot { c -> c.code in 0xE000..0xF8FF }.ifBlank { item.name },
+                                author = item.author.filterNot { c -> c.code in 0xE000..0xF8FF },
+                                intro = item.intro.filterNot { c -> c.code in 0xE000..0xF8FF },
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
 
     // ---------------- 刺猬猫 ----------------
 
@@ -547,12 +618,19 @@ class RankingRepository(
         if (name.isBlank()) return null
         val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
         if (parts.isEmpty()) return null
-        val candidates = parts.take(12)
         val key = if (author.isBlank()) name else "$name $author"
+        // 跳过搜索规则会弹出内置浏览器做人工验证的源（如部分起点源会弹 cookie 验证），
+        // 否则自动选源会打断用户；按书源权重从高到低取前 12 个候选。
+        val candidates = parts.mapNotNull { part ->
+            val src = runCatching { part.getBookSource() }.getOrNull() ?: return@mapNotNull null
+            val needsBrowser = runCatching {
+                src.ruleSearch.toString().contains("startBrowser", ignoreCase = true)
+            }.getOrDefault(false)
+            if (needsBrowser) null else src
+        }.sortedByDescending { it.weight }.take(12)
         val results = supervisorScope {
-            candidates.map { part ->
+            candidates.map { source ->
                 async(Dispatchers.IO) {
-                    val source = runCatching { part.getBookSource() }.getOrNull() ?: return@async null
                     val start = System.currentTimeMillis()
                     val books = runCatching {
                         withTimeoutOrNull(8000L) { WebBook.searchBookAwait(source, key) }
