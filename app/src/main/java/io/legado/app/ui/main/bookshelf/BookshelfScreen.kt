@@ -907,7 +907,8 @@ fun BookshelfScreen(
                                 },
                             )
                         }
-                    },
+                    }
+                } else null,
             )
         }
     }
