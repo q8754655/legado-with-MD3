@@ -1362,7 +1362,7 @@ fun BookshelfScreen(
                                         shape = RoundedCornerShape(999.dp),
                                         color = if (chipSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
                                     ) {
-                                        Text(
+                                        AppText(
                                             text = if (chipCount != null) "$chipLabel $chipCount" else chipLabel,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                             fontSize = 12.composeSp,
@@ -1379,7 +1379,7 @@ fun BookshelfScreen(
                                         shape = RoundedCornerShape(999.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     ) {
-                                        Text(
+                                        AppText(
                                             text = "管理 ›",
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                             fontSize = 12.composeSp,

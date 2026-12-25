@@ -1120,55 +1120,56 @@ fun MainScreen(
                                 modifier = Modifier.align(Alignment.BottomEnd),
                             )
 
-                            // 书架长按操作面板
-                            BookActionSheet(
-                                book = actionSheetBook,
-                                onDismiss = { actionSheetBook = null },
-                                onTogglePin = { b ->
-                                    coroutineScope.launch { bookRepository.togglePin(b.bookUrl) }
-                                },
-                                onReadAloud = { b -> coroutineScope.launch {
-                                    ReadAloudPlayerOverlayBus.request(
-                                        io.legado.app.domain.model.PlaybackCapsuleState(
-                                            source = io.legado.app.domain.model.PlaybackCapsuleSource.ReadAloud,
-                                            bookUrl = b.bookUrl, bookName = b.name, author = b.author,
-                                            coverPath = b.getDisplayCover(),
-                                        )
-                                    )
-                                } },
-                                onRemoveFromShelf = { b, deleteOriginal ->
-                                    coroutineScope.launch {
-                                        if (deleteOriginal && !b.isLocal) {
-                                            // 网络书没有"原文件"可删，按普通移除处理
-                                            deleteBooksUseCase.execute(setOf(b.bookUrl), false)
-                                        } else {
-                                            if (!deleteOriginal) {
-                                                // 仅移出书架：记住这个文件，避免 AutoImport 下一轮又把它导回来
-                                                AutoImport.ignoreBookUrl(b.bookUrl)
-                                            }
-                                            deleteBooksUseCase.execute(setOf(b.bookUrl), deleteOriginal)
-                                        }
-                                    }
-                                },
-                                onOpenInfo = { b ->
-                                    onNavigateToBookInfo(
-                                        b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null
-                                    )
-                                },
-                                groups = groupPickerGroups,
-                                onPickGroup = { b, groupId ->
-                                    coroutineScope.launch {
-                                        // 必须取库里完整 Book 再改 group，不能用轻量副本全字段 update
-                                        bookRepository.getBook(b.bookUrl)?.let { full ->
-                                            bookRepository.update(full.copy(group = groupId))
-                                        }
-                                    }
-                                },
-                                onShare = { b -> context.sendToClip(b.name + " " + b.author) },
-                            )
                         }
                     }
                 }
+
+                // 书架长按操作面板
+                BookActionSheet(
+                    book = actionSheetBook,
+                    onDismiss = { actionSheetBook = null },
+                    onTogglePin = { b ->
+                        coroutineScope.launch { bookRepository.togglePin(b.bookUrl) }
+                    },
+                    onReadAloud = { b -> coroutineScope.launch {
+                        ReadAloudPlayerOverlayBus.request(
+                            io.legado.app.domain.model.PlaybackCapsuleState(
+                                source = io.legado.app.domain.model.PlaybackCapsuleSource.ReadAloud,
+                                bookUrl = b.bookUrl, bookName = b.name, author = b.author,
+                                coverPath = b.getDisplayCover(),
+                            )
+                        )
+                    } },
+                    onRemoveFromShelf = { b, deleteOriginal ->
+                        coroutineScope.launch {
+                            if (deleteOriginal && !b.isLocal) {
+                                // 网络书没有"原文件"可删，按普通移除处理
+                                deleteBooksUseCase.execute(setOf(b.bookUrl), false)
+                            } else {
+                                if (!deleteOriginal) {
+                                    // 仅移出书架：记住这个文件，避免 AutoImport 下一轮又把它导回来
+                                    AutoImport.ignoreBookUrl(b.bookUrl)
+                                }
+                                deleteBooksUseCase.execute(setOf(b.bookUrl), deleteOriginal)
+                            }
+                        }
+                    },
+                    onOpenInfo = { b ->
+                        onNavigateToBookInfo(
+                            b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null
+                        )
+                    },
+                    groups = groupPickerGroups,
+                    onPickGroup = { b, groupId ->
+                        coroutineScope.launch {
+                            // 必须取库里完整 Book 再改 group，不能用轻量副本全字段 update
+                            bookRepository.getBook(b.bookUrl)?.let { full ->
+                                bookRepository.update(full.copy(group = groupId))
+                            }
+                        }
+                    },
+                    onShare = { b -> context.sendToClip(b.name + " " + b.author) },
+                )
             }
         }
     }
