@@ -166,6 +166,7 @@ import io.legado.app.ui.widget.components.reorderAccessibility
 import io.legado.app.ui.widget.components.tabRow.AppTabRow
 import io.legado.app.ui.widget.components.tabRow.AppTabRowIconButton
 import io.legado.app.ui.widget.components.text.AppText
+import io.legado.app.utils.move
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarScrollBehavior
@@ -413,6 +414,71 @@ fun BookshelfScreen(
     val selectedBookUrls = uiState.selectedBookUrls
     val isInFolderRoot = uiState.isInFolderRoot
     val bookGroupStyle = uiState.bookGroupStyle
+    // 两级文件夹导航：null=频道层；非 null=该频道下的分类层
+    var folderChannel by rememberSaveable { mutableStateOf<String?>(null) }
+    // 派生：folder root 当前该显示的分组（保留其在 uiState.groups 中的原始下标，供 pager 定位）
+    val folderGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> = remember(
+        uiState.groups, folderChannel
+    ) {
+        uiState.groups.mapIndexedNotNull { idx, g ->
+            // 「全部」是系统内置汇总分组，不作为频道/文件夹卡片露出
+            if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
+            val isChannel = !g.groupName.contains('·')
+            val inChannelLayer = folderChannel == null && isChannel
+            val inCatLayer = folderChannel != null &&
+                    g.groupName.startsWith(folderChannel + "·") && !isChannel
+            if (inChannelLayer || inCatLayer) idx to g else null
+        }
+    }
+    // Tab 样式：顶栏只露频道（起点/番茄/刺猬猫/非起点），频道内先露题材文件夹
+    var tabChannel by rememberSaveable { mutableStateOf<String?>(null) }
+    var tabShowCategories by rememberSaveable { mutableStateOf(true) }
+    // 每个频道各自记住浏览层级：true=题材文件夹层，false=已进入某文件夹的书列表
+    var tabCatLayerByChannel by rememberSaveable {
+        mutableStateOf<Map<String, Boolean>>(emptyMap())
+    }
+    fun rememberCatLayer(channel: String?, showCategories: Boolean) {
+        if (channel == null) return
+        tabCatLayerByChannel = tabCatLayerByChannel + (channel to showCategories)
+    }
+    fun restoreCatLayer(channel: String?) {
+        if (channel == null) { tabShowCategories = true; return }
+        tabShowCategories = tabCatLayerByChannel[channel] ?: true
+    }
+    val channelTabs = remember(uiState.groups) {
+        uiState.groups
+            .filter { it.groupId != BookGroup.IdAll }
+            .map { it.groupName.substringBefore('·', it.groupName) }
+            .distinct()
+    }
+    LaunchedEffect(channelTabs) {
+        if (tabChannel == null || tabChannel !in channelTabs) {
+            val c = channelTabs.firstOrNull()
+            tabChannel = c
+            restoreCatLayer(c)
+        }
+    }
+    val tabCategoryGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> =
+        remember(uiState.groups, tabChannel) {
+            val inChannel = uiState.groups.mapIndexedNotNull { idx, g ->
+                if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
+                val ch = g.groupName.substringBefore('·', g.groupName)
+                if (ch == tabChannel) idx to g else null
+            }
+            // 若该频道下已有真实题材分组（「频道·题材」），隐藏频道根分组本身，
+            // 否则会在番茄频道里再出现一个同名「番茄」文件夹；
+            // 没有任何题材分组时保留根分组，保证该频道仍有入口。
+            val hasRealCategories = inChannel.any { it.second.groupName.contains('·') }
+            if (hasRealCategories) {
+                inChannel.filter { it.second.groupName.contains('·') }
+            } else {
+                inChannel
+            }
+        }
+    // 文件夹卡片层拖动排序的本地镜像；order 槽位在拖动前固定，拖完按槽位写回数据库
+    var folderDisplayGroups by remember { mutableStateOf(folderGroups) }
+    var folderSlotOrders by remember { mutableStateOf(folderGroups.map { it.second.order }) }
+    val folderHapticFeedback = LocalHapticFeedback.current
 
     val transitionState = remember { SeekableTransitionState(isInFolderRoot) }
     val folderTransition = rememberTransition(transitionState, label = "FolderTransition")
@@ -430,6 +496,62 @@ fun BookshelfScreen(
         )
     }
     val folderGridState = rememberLazyGridState()
+    var folderDragged by remember { mutableStateOf(false) }
+    val folderReorderState = rememberReorderableLazyGridState(folderGridState) { from, to ->
+        folderDragged = true
+        folderDisplayGroups = folderDisplayGroups.toMutableList().apply {
+            move(from.index, to.index)
+        }
+    }
+    fun commitFolderDisplayOrder() {
+        val updates = folderDisplayGroups.mapIndexed { index, pair ->
+            pair.second.groupId to folderSlotOrders.getOrElse(index) { pair.second.order }
+        }
+        onIntent(BookshelfIntent.ReorderGroups(updates))
+    }
+    LaunchedEffect(folderGroups) {
+        if (!folderReorderState.isAnyItemDragging) {
+            folderDisplayGroups = folderGroups
+            folderSlotOrders = folderGroups.map { it.second.order }
+        }
+    }
+    LaunchedEffect(folderReorderState.isAnyItemDragging) {
+        // 只在真的拖动过之后才写库：原先首次进入文件夹层（isAnyItemDragging 初始 false）
+        // 就会提交一次 ReorderGroups，白白触发一轮数据库写入与重组合。
+        if (!folderReorderState.isAnyItemDragging && folderDragged && folderDisplayGroups.isNotEmpty()) {
+            folderDragged = false
+            commitFolderDisplayOrder()
+        }
+    }
+    // Tab 样式题材文件夹卡片层：与 folder root 分开一套拖动镜像，互不串位
+    var tabDisplayGroups by remember { mutableStateOf(tabCategoryGroups) }
+    var tabSlotOrders by remember { mutableStateOf(tabCategoryGroups.map { it.second.order }) }
+    val tabGridState = rememberLazyGridState()
+    var tabDragged by remember { mutableStateOf(false) }
+    val tabReorderState = rememberReorderableLazyGridState(tabGridState) { from, to ->
+        tabDragged = true
+        tabDisplayGroups = tabDisplayGroups.toMutableList().apply {
+            move(from.index, to.index)
+        }
+    }
+    fun commitTabDisplayOrder() {
+        val updates = tabDisplayGroups.mapIndexed { index, pair ->
+            pair.second.groupId to tabSlotOrders.getOrElse(index) { pair.second.order }
+        }
+        onIntent(BookshelfIntent.ReorderGroups(updates))
+    }
+    LaunchedEffect(tabCategoryGroups) {
+        if (!tabReorderState.isAnyItemDragging) {
+            tabDisplayGroups = tabCategoryGroups
+            tabSlotOrders = tabCategoryGroups.map { it.second.order }
+        }
+    }
+    LaunchedEffect(tabReorderState.isAnyItemDragging) {
+        if (!tabReorderState.isAnyItemDragging && tabDragged && tabDisplayGroups.isNotEmpty()) {
+            tabDragged = false
+            commitTabDisplayOrder()
+        }
+    }
     val standaloneSearchGridState = rememberLazyGridState()
     val groupGridStates = mutableMapOf<Long, LazyGridState>()
     uiState.groups.forEach { group ->
@@ -449,6 +571,7 @@ fun BookshelfScreen(
     }
     val latestGroups by rememberUpdatedState(uiState.groups)
     val latestSelectedGroupId by rememberUpdatedState(uiState.selectedGroupId)
+    val latestTabChannel by rememberUpdatedState(tabChannel)
 
     LaunchedEffect(uiState.selectedGroupIndex, uiState.groups.size) {
         if (uiState.groups.isNotEmpty()
@@ -469,6 +592,14 @@ fun BookshelfScreen(
                     if (latestSelectedGroupId != targetGroupId) {
                         onIntent(BookshelfIntent.ChangeGroup(targetGroupId))
                     }
+                    val pageChannel = groups[page].groupName.substringBefore(
+                        '·', groups[page].groupName
+                    )
+                    if (latestTabChannel != pageChannel) {
+                        rememberCatLayer(latestTabChannel, tabShowCategories)
+                        tabChannel = pageChannel
+                        restoreCatLayer(pageChannel)
+                    }
                 }
             }
     }
@@ -478,6 +609,13 @@ fun BookshelfScreen(
     val currentTabGroupId by remember(uiState.groups) {
         derivedStateOf {
             uiState.groups.getOrNull(pagerState.settledPage)?.groupId ?: BookGroup.IdAll
+        }
+    }
+    // 当前页所属频道：Tab 高亮必须跟随 pager 当前页（分组下标），不能拿频道下标去比分组下标
+    val currentPageChannel by remember(uiState.groups) {
+        derivedStateOf {
+            uiState.groups.getOrNull(pagerState.settledPage)?.groupName
+                ?.substringBefore('·', "")
         }
     }
     val searchGroupExists =
@@ -552,6 +690,17 @@ fun BookshelfScreen(
             transitionState.animateTo(false)
         }
     }
+    // 分类层再按返回：先回频道层（不退出 folder root）；频道层按返回才真的退出
+    BackHandler(enabled = bookGroupStyle == 2 && isInFolderRoot && folderChannel != null && !isEditMode) {
+        folderChannel = null
+        scope.launch { folderGridState.animateScrollToItem(0) }
+    }
+    // Tab 样式：书页按返回先回题材文件夹层
+    BackHandler(enabled = bookGroupStyle == 0 && !tabShowCategories && !isEditMode && !uiState.isSearch) {
+        tabShowCategories = true
+        rememberCatLayer(tabChannel, true)
+        scope.launch { tabGridState.animateScrollToItem(0) }
+    }
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -620,19 +769,34 @@ fun BookshelfScreen(
     val density = LocalDensity.current
     var selectionOverlayHeight by remember { mutableStateOf(0.dp) }
     val bookshelfGroupTabs: @Composable () -> Unit = {
-        if (bookGroupStyle == 0 && uiState.groups.isNotEmpty()) {
-            val selectedTabIndex = pagerState.currentPage.coerceIn(uiState.groups.indices)
-            val tabTitles = remember(uiState.groups) { uiState.groups.map { it.groupName } }
+        if (bookGroupStyle == 0 && channelTabs.isNotEmpty()) {
+            val selectedTabIndex =
+                channelTabs.indexOf(currentPageChannel ?: tabChannel).coerceAtLeast(0)
             AppTabRow(
-                tabTitles = tabTitles,
+                tabTitles = channelTabs,
                 selectedTabIndex = selectedTabIndex,
                 onTabSelected = { index ->
-                    scope.launch { pagerState.animateScrollToPage(index) }
+                    val newChannel = channelTabs.getOrNull(index)
+                    if (newChannel != null) {
+                        rememberCatLayer(tabChannel, tabShowCategories)
+                        tabChannel = newChannel
+                        restoreCatLayer(newChannel)
+                        // 真正把 pager 切到这个频道：优先落到频道根分组（groupName == 频道名），
+                        // 没有根分组时落到该频道第一个分组；只改 tabChannel 页面是不会动的。
+                        val targetIndex = uiState.groups.indexOfFirst { it.groupName == newChannel }
+                            .takeIf { it >= 0 }
+                            ?: uiState.groups.indexOfFirst {
+                                it.groupName.substringBefore('·', it.groupName) == newChannel
+                            }
+                        if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
+                            scope.launch { pagerState.animateScrollToPage(targetIndex) }
+                        }
+                    }
                 },
                 horizontalPadding = 12.dp,
                 trailingAction = if (uiState.settings.shouldShowExpandButton) {
                     {
-                        val pagerGroups = uiState.groups
+                        val pagerGroups = uiState.groups.filter { it.groupId != BookGroup.IdAll }
                         Box {
                             AppTabRowIconButton(
                                 checked = showGroupMenu,
@@ -666,6 +830,13 @@ fun BookshelfScreen(
                                         )
                                     }
                                     if (index >= 0) {
+                                        rememberCatLayer(tabChannel, tabShowCategories)
+                                        val newCh = group.groupName.substringBefore(
+                                            '·', group.groupName
+                                        )
+                                        tabChannel = newCh
+                                        tabCatLayerByChannel = tabCatLayerByChannel + (newCh to false)
+                                        tabShowCategories = false
                                         scope.launch {
                                             pagerState.animateScrollToPage(index)
                                         }
@@ -972,8 +1143,11 @@ fun BookshelfScreen(
                         showFastScroll = uiState.settings.showBookshelfFastScroller
                     ) {
                         itemsIndexed(
-                            uiState.groups,
-                            key = { _, it -> it.groupId }) { index, group ->
+                            folderDisplayGroups,
+                            key = { _, pair -> pair.second.groupId }) { index, pair ->
+                            val group = pair.second
+                            val realIndex = pair.first
+                            val isChannelGroup = !group.groupName.contains('·')
                             // 私密分组在文件夹根目录也不露出预览封面与书籍数量
                             val groupLocked = uiState.isGroupLocked(group)
                             val countText = if (uiState.settings.showBookCount && !groupLocked) {
@@ -988,44 +1162,83 @@ fun BookshelfScreen(
                             } else {
                                 uiState.groupPreviews[group.groupId] ?: emptyList()
                             }
-                            if (bookshelfFolderLayoutMode == 0) {
-                                BookGroupItemList(
-                                    settings = uiState.settings,
-                                    group = group,
-                                    previewBooks = previewBooks,
-                                    countText = countText,
-                                    isCompact = uiState.settings.bookshelfLayoutCompact,
-                                    titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
-                                    coverShadow = uiState.settings.bookshelfCoverShadow,
-                                    onClick = {
-                                        scope.launch { pagerState.scrollToPage(index) }
-                                        onIntent(BookshelfIntent.SetInFolderRoot(false))
-                                    },
-                                    onLongClick = {
-                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
-                                    },
-                                    onBookClick = { book -> openBook(book, null) }
-                                )
-                            } else {
-                                BookGroupItemGrid(
-                                    settings = uiState.settings,
-                                    group = group,
-                                    previewBooks = previewBooks,
-                                    countText = countText,
-                                    gridStyle = uiState.settings.bookshelfGridLayout,
-                                    immersive = folderImmersive,
-                                    titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
-                                    titleCenter = uiState.settings.bookshelfTitleCenter,
-                                    titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
-                                    coverShadow = uiState.settings.bookshelfCoverShadow,
-                                    onClick = {
-                                        scope.launch { pagerState.scrollToPage(index) }
-                                        onIntent(BookshelfIntent.SetInFolderRoot(false))
-                                    },
-                                    onLongClick = {
-                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
+                            ReorderableItem(
+                                state = folderReorderState,
+                                key = group.groupId
+                            ) {
+                                val dragModifier = Modifier
+                                    .reorderAccessibility(
+                                        index = index,
+                                        itemCount = folderDisplayGroups.size
+                                    ) { from, to ->
+                                        folderDisplayGroups = folderDisplayGroups.toMutableList().apply {
+                                            move(from, to)
+                                        }
+                                        commitFolderDisplayOrder()
                                     }
-                                )
+                                    .longPressDraggableHandle(
+                                        onDragStarted = {
+                                            folderHapticFeedback.performHapticFeedback(
+                                                HapticFeedbackType.GestureThresholdActivate
+                                            )
+                                        },
+                                        onDragStopped = {
+                                            folderHapticFeedback.performHapticFeedback(
+                                                HapticFeedbackType.GestureEnd
+                                            )
+                                        }
+                                    )
+                                if (bookshelfFolderLayoutMode == 0) {
+                                    BookGroupItemList(
+                                        settings = uiState.settings,
+                                        group = group,
+                                        previewBooks = previewBooks,
+                                        countText = countText,
+                                        isCompact = uiState.settings.bookshelfLayoutCompact,
+                                        titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
+                                        coverShadow = uiState.settings.bookshelfCoverShadow,
+                                        modifier = dragModifier,
+                                        onClick = {
+                                            if (folderChannel == null && isChannelGroup) {
+                                                folderChannel = group.groupName
+                                                scope.launch { folderGridState.animateScrollToItem(0) }
+                                            } else {
+                                                scope.launch { pagerState.scrollToPage(realIndex) }
+                                                onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
+                                        },
+                                        onBookClick = { book -> openBook(book, null) }
+                                    )
+                                } else {
+                                    BookGroupItemGrid(
+                                        settings = uiState.settings,
+                                        group = group,
+                                        previewBooks = previewBooks,
+                                        countText = countText,
+                                        gridStyle = uiState.settings.bookshelfGridLayout,
+                                        immersive = folderImmersive,
+                                        titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
+                                        titleCenter = uiState.settings.bookshelfTitleCenter,
+                                        titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
+                                        coverShadow = uiState.settings.bookshelfCoverShadow,
+                                        modifier = dragModifier,
+                                        onClick = {
+                                            if (folderChannel == null && isChannelGroup) {
+                                                folderChannel = group.groupName
+                                                scope.launch { folderGridState.animateScrollToItem(0) }
+                                            } else {
+                                                scope.launch { pagerState.scrollToPage(realIndex) }
+                                                onIntent(BookshelfIntent.SetInFolderRoot(false))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupEditSheet(group.groupId)))
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1087,6 +1300,107 @@ fun BookshelfScreen(
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
+                        }
+                    } else if (bookGroupStyle == 0 && tabShowCategories && !isUsingStandaloneSearchGroup) {
+                        val catColumns =
+                            if (bookshelfFolderLayoutMode == 0) bookshelfFolderLayoutList else bookshelfFolderLayoutGrid
+                        val catIsGrid = bookshelfFolderLayoutMode != 0
+                        val catImmersive = catIsGrid && uiState.settings.gridImmersiveActive
+                        val catSpacing = if (catImmersive) 1.dp else 8.dp
+                        val catCells = if (catIsGrid && !uiState.settings.bookshelfGridFixedColumns) {
+                            GridCells.Adaptive(
+                                minSize = (uiState.settings.bookshelfGridCoverWidth +
+                                        if (catImmersive) 0 else 8).dp
+                            )
+                        } else {
+                            GridCells.Fixed(catColumns.coerceAtLeast(1))
+                        }
+                        FastScrollLazyVerticalGrid(
+                            columns = catCells,
+                            state = tabGridState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = adaptiveContentPaddingBookshelf(
+                                top = paddingValues.calculateTopPadding(),
+                                bottom = (if (uiState.useRaisedBottomInset) 120.dp else 8.dp)
+                                    .coerceAtLeast(bottomOverlayPadding),
+                                horizontal = if (catImmersive) 0.dp else 4.dp,
+                                edgeToEdge = catImmersive,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(if (catIsGrid) catSpacing else 0.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (catIsGrid) catSpacing else 0.dp),
+                            showFastScroll = uiState.settings.showBookshelfFastScroller
+                        ) {
+                            itemsIndexed(
+                                tabDisplayGroups,
+                                key = { _, pair -> pair.second.groupId }) { index, pair ->
+                                val group = pair.second
+                                val realIndex = pair.first
+                                val groupLocked = uiState.isGroupLocked(group)
+                                val countText = if (uiState.settings.showBookCount && !groupLocked) {
+                                    uiState.groupBookCounts[group.groupId]?.let {
+                                        stringResource(R.string.book_count, it)
+                                    }
+                                } else {
+                                    null
+                                }
+                                val previewBooks = if (groupLocked) {
+                                    emptyList()
+                                } else {
+                                    uiState.groupPreviews[group.groupId] ?: emptyList()
+                                }
+                                ReorderableItem(
+                                    state = tabReorderState,
+                                    key = group.groupId
+                                ) {
+                                    val dragModifier = Modifier
+                                        .reorderAccessibility(
+                                            index = index,
+                                            itemCount = tabDisplayGroups.size
+                                        ) { from, to ->
+                                            tabDisplayGroups = tabDisplayGroups.toMutableList().apply {
+                                                move(from, to)
+                                            }
+                                            commitTabDisplayOrder()
+                                        }
+                                        .longPressDraggableHandle(
+                                            onDragStarted = {
+                                                folderHapticFeedback.performHapticFeedback(
+                                                    HapticFeedbackType.GestureThresholdActivate
+                                                )
+                                            },
+                                            onDragStopped = {
+                                                folderHapticFeedback.performHapticFeedback(
+                                                    HapticFeedbackType.GestureEnd
+                                                )
+                                            }
+                                        )
+                                    BookGroupItemGrid(
+                                        settings = uiState.settings,
+                                        group = group,
+                                        previewBooks = previewBooks,
+                                        countText = countText,
+                                        gridStyle = uiState.settings.bookshelfGridLayout,
+                                        immersive = catImmersive,
+                                        titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
+                                        titleCenter = uiState.settings.bookshelfTitleCenter,
+                                        titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
+                                        coverShadow = uiState.settings.bookshelfCoverShadow,
+                                        modifier = dragModifier,
+                                        onClick = {
+                                            tabShowCategories = false
+                                            rememberCatLayer(tabChannel, false)
+                                            scope.launch { pagerState.scrollToPage(realIndex) }
+                                        },
+                                        onLongClick = {
+                                            onIntent(
+                                                BookshelfIntent.ShowOverlay(
+                                                    BookshelfOverlay.GroupEditSheet(group.groupId)
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                         }
                     } else {
                         HorizontalPager(

@@ -13,11 +13,13 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaginationStyle
 import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.help.book.isImage
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.utils.dpToPx
 import io.legado.app.utils.isPad
 import io.legado.app.utils.spToPx
 import io.legado.app.utils.textHeight
+import io.legado.app.feature.reader.legacy.ReaderCoverTitleColor
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import splitties.init.appCtx
@@ -48,8 +50,18 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
             },
             linearText = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && settings.optimizeRender,
         )
+        val configuredTitleColor = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 }
+        // 掌阅规范：未手动配置标题色时，取当前书封面主色（有封面才取）。
+        // 需要结合当前阅读背景做明暗适配：亮底压暗，深色底（夜间等）提亮，否则夜间标题看不清。
+        val coverTitleColor = if (configuredTitleColor == null) {
+            val bgArgb = runCatching {
+                android.graphics.Color.parseColor(ReadBookConfig.curBgStr())
+            }.getOrNull()
+                ?: if (ReadStyleResolver.isNightTheme()) android.graphics.Color.BLACK else null
+            ReaderCoverTitleColor.resolve(ReadBook.book?.getDisplayCover().orEmpty(), bgArgb)
+        } else null
         val titleStyle = bodyStyle.copy(
-            colorArgb = ReadBookConfig.resolvedTitleColor.takeIf { it != 0 } ?: bodyStyle.colorArgb,
+            colorArgb = configuredTitleColor ?: coverTitleColor ?: bodyStyle.colorArgb,
             fontSizePx = ReadBookConfig.resolvedTitleSize.toFloat().spToPx(),
             fontPath = ReadBookConfig.titleFont.takeIf(String::isNotBlank) ?: bodyStyle.fontPath,
             fontWeight = resolveWeight(ReadBookConfig.titleBold),

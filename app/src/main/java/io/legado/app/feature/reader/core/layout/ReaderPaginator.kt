@@ -43,6 +43,13 @@ data class ReaderPaginationConfig(
     val letterSpacingPx: Float = 0f,
     val revision: Long = 0L,
     val decoration: ReaderPageDecoration = ReaderPageDecoration(),
+    /** 仅每章第一页正文起始额外下移（章首封面预留空间）；翻页后恢复 paddingTop。 */
+    val firstPageTopInsetPx: Float = 0f,
+    /**
+     * 全书首页=纯封面页：第一页不排正文，仅用一个占满内容区的透明 spacer 占位，
+     * 正文整体从 pageIndex=1（第二页）开始。封面 decoration 只挂 pageIndex==0。
+     */
+    val coverOnlyFirstPage: Boolean = false,
     val titleTopSpacingPx: Float = 0f,
     val titleBottomSpacingPx: Float = 0f,
     val titleParagraphSpacingPx: Float? = null,
@@ -296,7 +303,7 @@ internal class ReaderPaginationSession(
     private val resultPages = mutableListOf<ReaderPage>()
     private var elements = mutableListOf<ReaderElement>()
     private var pageText = StringBuilder()
-    private var y = config.paddingTopPx
+    private var y = config.paddingTopPx + config.firstPageTopInsetPx
     private var columnIndex = 0
     private var columnElementStart = 0
     private var columnRows = mutableListOf<ReaderLayoutRow>()
@@ -305,6 +312,32 @@ internal class ReaderPaginationSession(
     /** 1-block 前瞻：标题间距要读下一个 block，与旧 `blocks.getOrNull(index + 1)` 同义。 */
     private var pendingBlock: ReaderMeasuredBlock? = null
     private var pendingIndex = -1
+
+    init {
+        if (config.coverOnlyFirstPage) {
+            // 首页只放封面：塞一个占满内容区的透明 spacer，y 直接推到内容区底部。
+            // 第一个正文 block 到来时会因 y + height > contentBottom 触发 advanceColumn，
+            // 于是这枚 spacer 独占 pageIndex=0，正文从 pageIndex=1 开始，不会丢字。
+            val top = config.paddingTopPx + config.firstPageTopInsetPx
+            val bottom = config.contentBottomPx
+            val h = (bottom - top).coerceAtLeast(1f)
+            elements += ReaderElement.Spacer(
+                bounds = ReaderRect(
+                    config.paddingLeftPx, top,
+                    config.paddingLeftPx + config.contentWidthPx, top + h,
+                ),
+                chapterPosition = 0,
+                paragraphIndex = 0,
+                semanticLength = 0,
+            )
+            columnRows += ReaderLayoutRow(0, elements.size, top, top + h)
+            y = top + h
+            // 双栏模式（横屏/平板双页）下一栏等于一个可视页：把游标直接放到最后一栏，
+            // 这样第一个正文块触发 advanceColumn 时走的是 finishPage（新起一页），
+            // 而不是排进同一页的第 1 栏被整屏封面盖住。
+            columnIndex = (config.columnCount - 1).coerceAtLeast(0)
+        }
+    }
 
     /** 推入一个已测量 block。 */
     fun accept(block: ReaderMeasuredBlock) {
@@ -338,7 +371,10 @@ internal class ReaderPaginationSession(
         // 标题块垂直居中，且只对空正文与 `imgStyleSingle` 生效（`else -> durY + titleTopSpacing`
         // 不居中）。判据是"第一页且页内只有标题"，不是"整章只有一页"——后者会把有正文的卷章
         // 整体下移，又漏掉单图样式里"标题页 + 正文页"的居中。
-        val firstPageElements = pages.firstOrNull()
+        // 首章纯封面页的第一页只有 Spacer，没有可居中的标题：取第一张有内容的页来判断
+        val firstPageElements = pages.firstOrNull { page ->
+            page.any { it !is ReaderElement.Spacer }
+        }
         if (config.titlePageCenterVertical &&
             firstPageElements != null &&
             firstPageElements.isTitleOnlyPage()
@@ -507,7 +543,12 @@ internal class ReaderPaginationSession(
             columnIndex++
             columnElementStart = elements.size
             columnRows.clear()
-            y = config.paddingTopPx
+            // 章首封面小卡跨整页宽度绘制：首章页的每一栏都要让出顶部封面高度，
+            // 否则双栏模式下第 2 栏正文会顶到封面下面。
+            val firstPageInset = if (pages.isEmpty() && columnIndex == 1) {
+                config.firstPageTopInsetPx
+            } else 0f
+            y = config.paddingTopPx + firstPageInset
         } else finishPage()
     }
 

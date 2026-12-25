@@ -101,6 +101,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -111,7 +112,13 @@ import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSize
 import io.legado.app.ui.book.readaloud.ReadAloudBarCapsuleSlot
 import io.legado.app.ui.book.readaloud.ReadAloudPlayerOverlayBus
 import io.legado.app.ui.book.readaloud.morph.ReadAloudMorphState
+import io.legado.app.data.repository.BookRepository
+import io.legado.app.domain.usecase.DeleteBooksUseCase
+import io.legado.app.help.autoimport.AutoImport
+import io.legado.app.help.book.isLocal
+import io.legado.app.ui.main.bookshelf.BookActionSheet
 import io.legado.app.ui.main.bookshelf.BookShelfItem
+import io.legado.app.ui.main.bookshelf.toLightBook
 import io.legado.app.ui.main.bookshelf.BookshelfRouteScreen
 import io.legado.app.ui.main.bookshelf.BookshelfViewModel
 import io.legado.app.ui.main.home.HomeRouteScreen
@@ -231,6 +238,14 @@ fun MainScreen(
     val resources by rememberUpdatedState(LocalResources.current)
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val bookRepository: BookRepository = org.koin.compose.koinInject()
+    val bookGroupRepo: io.legado.app.data.repository.BookGroupRepository = org.koin.compose.koinInject()
+    val deleteBooksUseCase: DeleteBooksUseCase = org.koin.compose.koinInject()
+    // 长按「移至分组」只允许选自定义分组（groupId >= 0）；flowShow 会带出「全部/本地」等内置组，
+    // 选中后会把 book.group 写成 -1/-2 这种全位掩码，导致书出现在几乎所有分组里。
+    val groupPickerGroups by bookGroupRepo.flowSelect()
+        .collectAsState(initial = emptyList())
+    var actionSheetBook by remember { mutableStateOf<io.legado.app.data.entities.Book?>(null) }
 
     LaunchedEffect(effects, context) {
         effects.collectLatest { effect ->
@@ -848,15 +863,8 @@ fun MainScreen(
                                 onBookClick = { book, sharedCoverKey ->
                                     onOpenBookshelfBook(book, sharedCoverKey)
                                 },
-                                onBookLongClick = { book, sharedCoverKey ->
-                                    onNavigateToBookInfo(
-                                        book.name,
-                                        book.author,
-                                        book.bookUrl,
-                                        book.origin,
-                                        book.getDisplayCover(),
-                                        sharedCoverKey
-                                    )
+                                onBookLongClick = { book, _ ->
+                                    actionSheetBook = book.toLightBook()
                                 },
                                 onNavigateToSearch = { query -> onNavigateToSearch(query) },
                                 onNavigateToRemoteImport = onNavigateToRemoteImport,
@@ -1113,6 +1121,53 @@ fun MainScreen(
                                 onControlsExpandedChange = { playbackControlsExpanded = it },
                                 onOccupiedWidthChanged = { readAloudCapsuleShown = it > 0 },
                                 modifier = Modifier.align(Alignment.BottomEnd),
+                            )
+
+                            // 书架长按操作面板
+                            BookActionSheet(
+                                book = actionSheetBook,
+                                onDismiss = { actionSheetBook = null },
+                                onTogglePin = { b ->
+                                    coroutineScope.launch { bookRepository.togglePin(b.bookUrl) }
+                                },
+                                onReadAloud = { b -> coroutineScope.launch {
+                                    ReadAloudPlayerOverlayBus.request(
+                                        io.legado.app.domain.model.PlaybackCapsuleState(
+                                            source = io.legado.app.domain.model.PlaybackCapsuleSource.ReadAloud,
+                                            bookUrl = b.bookUrl, bookName = b.name, author = b.author,
+                                            coverPath = b.getDisplayCover(),
+                                        )
+                                    )
+                                } },
+                                onRemoveFromShelf = { b, deleteOriginal ->
+                                    coroutineScope.launch {
+                                        if (deleteOriginal && !b.isLocal) {
+                                            // 网络书没有"原文件"可删，按普通移除处理
+                                            deleteBooksUseCase.execute(setOf(b.bookUrl), false)
+                                        } else {
+                                            if (!deleteOriginal) {
+                                                // 仅移出书架：记住这个文件，避免 AutoImport 下一轮又把它导回来
+                                                AutoImport.ignoreBookUrl(b.bookUrl)
+                                            }
+                                            deleteBooksUseCase.execute(setOf(b.bookUrl), deleteOriginal)
+                                        }
+                                    }
+                                },
+                                onOpenInfo = { b ->
+                                    onNavigateToBookInfo(
+                                        b.name, b.author, b.bookUrl, b.origin, b.getDisplayCover(), null
+                                    )
+                                },
+                                groups = groupPickerGroups,
+                                onPickGroup = { b, groupId ->
+                                    coroutineScope.launch {
+                                        // 必须取库里完整 Book 再改 group，不能用轻量副本全字段 update
+                                        bookRepository.getBook(b.bookUrl)?.let { full ->
+                                            bookRepository.update(full.copy(group = groupId))
+                                        }
+                                    }
+                                },
+                                onShare = { b -> context.sendToClip(b.name + " " + b.author) },
                             )
                         }
                     }

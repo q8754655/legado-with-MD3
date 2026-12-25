@@ -71,6 +71,7 @@ import io.legado.app.ui.book.explore.ExploreShowRouteScreen
 import io.legado.app.ui.book.explore.ExploreShowViewModel
 import io.legado.app.ui.book.import.local.ImportBookRouteScreen
 import io.legado.app.ui.book.import.remote.RemoteBookRouteScreen
+import io.legado.app.ui.book.author.AuthorBooksRouteScreen
 import io.legado.app.ui.book.info.BookInfoRouteScreen
 import io.legado.app.ui.book.info.BookInfoViewModel
 import io.legado.app.ui.book.info.edit.BookInfoEditScreen
@@ -1505,6 +1506,29 @@ fun MainActivity.mainEntryProvider(
         )
     }
 
+    entry<MainRouteAuthorBooks> { route ->
+        AuthorBooksRouteScreen(
+            author = route.author,
+            onBack = { onNavigateBack() },
+            onOpenBook = { book ->
+                onNavigateToRoute(
+                    MainRouteBookInfo(
+                        name = book.name,
+                        author = book.author,
+                        bookUrl = book.bookUrl,
+                        origin = book.origin,
+                        // 与详情页/书架保持一致：本地书封面/自定义封面都走统一取值
+                        coverPath = book.getDisplayCover(),
+                    )
+                )
+            },
+            // 书架里没有该作者的书时，给一个「搜索该作者」的出口（补齐原点击作者=搜索书源的能力）
+            onSearchAuthor = { author ->
+                onNavigateToRoute(MainRouteSearch(key = author))
+            },
+        )
+    }
+
     entry<MainRouteBookInfo>(
         metadata = bookInfoEntryMetadata(configuration.appShell.predictiveBackEnabled)
     ) { route ->
@@ -1559,6 +1583,9 @@ fun MainActivity.mainEntryProvider(
             },
             onOpenSearch = { keyword ->
                 onNavigateToRoute(MainRouteSearch(key = keyword))
+            },
+            onOpenAuthor = { authorName ->
+                onNavigateToRoute(MainRouteAuthorBooks(authorName))
             },
             onOpenBookSourceEdit = { sourceUrl ->
                 onNavigateToRoute(MainRouteBookSourceEdit(sourceUrl))

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.constant.BookType
 import io.legado.app.domain.model.settings.BookshelfSettings
@@ -378,26 +380,24 @@ fun BookGroupCover(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            // 2x2 拼图卡片：白色圆角底 + 内边距，对照目标效果
             Box(
-                modifier = Modifier.run {
-                    if (settings.bookshelfCoverShadow) {
-                        background(LegadoTheme.colorScheme.surface)
-                    } else {
-                        this
-                    }
-                }
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LegadoTheme.colorScheme.surface)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 1.dp),
+                        .padding(6.dp),
                 ) {
                     Row(modifier = Modifier.weight(1f)) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(0)?.book?.let {
                                 CoilBookCover(
@@ -414,7 +414,8 @@ fun BookGroupCover(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(1)?.book?.let {
                                 CoilBookCover(
@@ -433,7 +434,8 @@ fun BookGroupCover(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(2)?.book?.let {
                                 CoilBookCover(
@@ -450,7 +452,8 @@ fun BookGroupCover(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(1.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(3.dp))
                         ) {
                             books.getOrNull(3)?.book?.let {
                                 CoilBookCover(
@@ -508,10 +511,10 @@ fun BookGroupItemGrid(
                 coverPath = group.cover,
                 leftBottomText = countText,
                 modifier = it,
-                cornerRadius = if (immersive) 0.dp else 4.dp,
+                cornerRadius = if (immersive) 0.dp else 10.dp,
             )
         },
-        title = group.groupName,
+        title = group.displayName,
         accessibilityLabel = groupAccessibilityLabel(group.groupName, countText),
         modifier = modifier,
         titleSmallFont = titleSmallFont,
@@ -573,7 +576,7 @@ fun BookGroupItemList(
                 modifier = it,
             )
         },
-        title = group.groupName,
+        title = group.displayName,
         subTitle = countText,
         descAnnotated = descAnnotated,
         accessibilityLabel = groupAccessibilityLabel(
@@ -856,8 +859,67 @@ fun BookItem(
                 contentBlur = coverBlur,
                 // 与详情页脱敏态共用同一份"已隐藏"叠层，只是整体做淡入淡出，
                 // 避免"糊一下、锁一下"的跳变
-                overlayContent = if (lockOverlayAlpha > 0f) {
-                    { PrivateLockedCoverOverlay(modifier = Modifier.alpha(lockOverlayAlpha)) }
+                overlayContent = if (lockOverlayAlpha > 0f || book.isPinned) {
+                    {
+                        // 置顶角标：封面左上角小图钉/旗帜，与锁定遮罩共存
+                        if (book.isPinned) {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.TopStart,
+                            ) {
+                                androidx.compose.foundation.Canvas(
+                                    modifier = Modifier.size(28.dp, 29.dp),
+                                ) {
+                                    val w = size.width
+                                    val h = size.height
+                                    val gray = androidx.compose.ui.graphics.Color(0xFF4C4C4C)
+                                    val white = androidx.compose.ui.graphics.Color.White
+                                    // 深灰底：左上圆角，右下角斜切（仿起点）
+                                    val bg = androidx.compose.ui.graphics.Path().apply {
+                                        val r = 6.dp.toPx()
+                                        val cut = 7.dp.toPx()
+                                        moveTo(0f, r)
+                                        quadraticTo(0f, 0f, r, 0f)
+                                        lineTo(w, 0f)
+                                        lineTo(w, h - cut)
+                                        lineTo(w - cut, h)
+                                        lineTo(0f, h)
+                                        close()
+                                    }
+                                    drawPath(bg, gray)
+                                    // 横杠
+                                    val barY = 8.dp.toPx()
+                                    val barHalf = 6.dp.toPx()
+                                    drawLine(
+                                        white,
+                                        start = androidx.compose.ui.geometry.Offset(w / 2f - barHalf, barY),
+                                        end = androidx.compose.ui.geometry.Offset(w / 2f + barHalf, barY),
+                                        strokeWidth = 2.dp.toPx(),
+                                    )
+                                    // 实心三角箭头 + 竖杆
+                                    val headTop = 12.dp.toPx()
+                                    val headBottom = 18.dp.toPx()
+                                    val headHalf = 6.dp.toPx()
+                                    val stemHalf = 1.6.dp.toPx()
+                                    val stemBottom = 25.dp.toPx()
+                                    val arrow = androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(w / 2f, headTop)
+                                        lineTo(w / 2f + headHalf, headBottom)
+                                        lineTo(w / 2f + stemHalf, headBottom)
+                                        lineTo(w / 2f + stemHalf, stemBottom)
+                                        lineTo(w / 2f - stemHalf, stemBottom)
+                                        lineTo(w / 2f - stemHalf, headBottom)
+                                        lineTo(w / 2f - headHalf, headBottom)
+                                        close()
+                                    }
+                                    drawPath(arrow, white)
+                                }
+                            }
+                        }
+                        if (lockOverlayAlpha > 0f) {
+                            PrivateLockedCoverOverlay(modifier = Modifier.alpha(lockOverlayAlpha))
+                        }
+                    }
                 } else {
                     null
                 },
