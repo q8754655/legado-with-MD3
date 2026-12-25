@@ -438,11 +438,31 @@ fun BookshelfScreen(
         }
     }
     // Tab 样式：顶栏只露频道（起点/番茄/刺猬猫/非起点），频道内先露题材文件夹
-    var tabChannel by rememberSaveable { mutableStateOf<String?>(null) }
+    val shelfPrefs = remember {
+        context.getSharedPreferences("shelf_ui_v1", android.content.Context.MODE_PRIVATE)
+    }
+    var tabChannel by rememberSaveable {
+        mutableStateOf<String?>(shelfPrefs.getString("tab_channel", null))
+    }
     var tabShowCategories by rememberSaveable { mutableStateOf(true) }
     // 每个频道各自记住浏览层级：true=题材文件夹层，false=已进入某文件夹的书列表
     var tabCatLayerByChannel by rememberSaveable {
-        mutableStateOf<Map<String, Boolean>>(emptyMap())
+        mutableStateOf<Map<String, Boolean>>(
+            shelfPrefs.getString("tab_layers", "")?.split(';')?.mapNotNull { seg ->
+                val i = seg.indexOf('=')
+                if (i <= 0) null else seg.substring(0, i) to (seg.substring(i + 1) == "1")
+            }?.toMap() ?: emptyMap()
+        )
+    }
+    LaunchedEffect(tabChannel, tabShowCategories, tabCatLayerByChannel) {
+        shelfPrefs.edit()
+            .putString("tab_channel", tabChannel)
+            .putBoolean("tab_show_cat", tabShowCategories)
+            .putString(
+                "tab_layers",
+                tabCatLayerByChannel.entries.joinToString(";") { "${it.key}=${if (it.value) 1 else 0}" },
+            )
+            .apply()
     }
     fun rememberCatLayer(channel: String?, showCategories: Boolean) {
         if (channel == null) return
@@ -470,6 +490,8 @@ fun BookshelfScreen(
             val c = channelTabs.firstOrNull()
             tabChannel = c
             restoreCatLayer(c)
+        } else {
+            restoreCatLayer(tabChannel)
         }
     }
     val tabCategoryGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> =
@@ -751,6 +773,12 @@ fun BookshelfScreen(
         groupName = currentGroupName,
     )
 
+    val shelfSubtitle = if (uiState.isSearch) {
+        uiState.subtitle
+    } else buildString {
+        append("${uiState.allBooksCount} 本")
+        if (uiState.upBooksCount > 0) append(" · 今日更新 ${uiState.upBooksCount} 本")
+    }
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     val pagerTopBarHost = LocalMainPagerTopBarHost.current
     val pagerBottomBarState = LocalMainPagerBottomBarState.current
@@ -788,35 +816,43 @@ fun BookshelfScreen(
     var selectionOverlayHeight by remember { mutableStateOf(0.dp) }
     val bookshelfGroupTabs: @Composable () -> Unit = {
         if (bookGroupStyle == 0 && channelTabs.isNotEmpty()) {
-            val selectedTabIndex =
-                channelTabs.indexOf(currentPageChannel ?: tabChannel).coerceAtLeast(0)
-            AppTabRow(
-                tabTitles = channelTabs,
-                selectedTabIndex = selectedTabIndex,
-                onTabSelected = { index ->
-                    val newChannel = channelTabs.getOrNull(index)
-                    if (newChannel != null) {
-                        rememberCatLayer(tabChannel, tabShowCategories)
-                        tabChannel = newChannel
-                        restoreCatLayer(newChannel)
-                        // 真正把 pager 切到这个频道：优先落到频道根分组（groupName == 频道名），
-                        // 没有根分组时落到该频道第一个分组；只改 tabChannel 页面是不会动的。
-                        val targetIndex = if (newChannel == allChannelLabel) {
-                            uiState.groups.indexOfFirst { it.groupId == BookGroup.IdAll }
-                        } else {
-                            uiState.groups.indexOfFirst { it.groupName == newChannel }
-                                .takeIf { it >= 0 }
-                                ?: uiState.groups.indexOfFirst {
-                                    it.groupName.substringBefore('·', it.groupName) == newChannel
-                                }
-                        }
-                        if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
-                            scope.launch { pagerState.animateScrollToPage(targetIndex) }
-                        }
+            val channelCounts = remember(
+                uiState.groups, uiState.groupBookCounts, uiState.allBooksCount, allChannelLabel
+            ) {
+                uiState.groups
+                    .groupBy { it.groupName.substringBefore('·') }
+                    .mapValues { (name, list) ->
+                        if (name == allChannelLabel) uiState.allBooksCount
+                        else list.sumOf { uiState.groupBookCounts[it.groupId] ?: 0 }
                     }
+            }
+            ShelfChannelBar(
+                channels = channelTabs,
+                selected = currentPageChannel ?: tabChannel,
+                counts = channelCounts,
+                onSelect = { newChannel ->
+                    run {
+                    rememberCatLayer(tabChannel, tabShowCategories)
+                    tabChannel = newChannel
+                    restoreCatLayer(newChannel)
+                    // 真正把 pager 切到这个频道：优先落到频道根分组（groupName == 频道名），
+                    // 没有根分组时落到该频道第一个分组；只改 tabChannel 页面是不会动的。
+                    val targetIndex = if (newChannel == allChannelLabel) {
+                    uiState.groups.indexOfFirst { it.groupId == BookGroup.IdAll }
+                    } else {
+                    uiState.groups.indexOfFirst { it.groupName == newChannel }
+                    .takeIf { it >= 0 }
+                    ?: uiState.groups.indexOfFirst {
+                    it.groupName.substringBefore('·', it.groupName) == newChannel
+                    }
+                    }
+                    if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
+                    scope.launch { pagerState.animateScrollToPage(targetIndex) }
+                    }
+                    }
+
                 },
-                horizontalPadding = 12.dp,
-                trailingAction = if (uiState.settings.shouldShowExpandButton) {
+                trailing = if (uiState.settings.shouldShowExpandButton) {
                     {
                         val pagerGroups = uiState.groups.filter { it.groupId != BookGroup.IdAll }
                         Box {
@@ -871,8 +907,7 @@ fun BookshelfScreen(
                                 },
                             )
                         }
-                    }
-                } else null,
+                    },
             )
         }
     }
@@ -972,7 +1007,7 @@ fun BookshelfScreen(
                 MainPagerPageChromeEffect(
                     host = pagerTopBarHost,
                     pageIndex = mainPageIndex,
-                    subtitle = uiState.subtitle,
+                    subtitle = shelfSubtitle,
                     actions = {
                         TopBarActionButton(
                             onClick = onSearchClick,
@@ -1477,10 +1512,26 @@ fun BookshelfScreen(
                             }
                         }
                     } else {
+                        val continueBook = if (
+                            bookGroupStyle == 0 && !uiState.isSearch &&
+                            tabChannel == allChannelLabel && !isEditMode
+                        ) {
+                            remember(uiState.items) { pickContinueBook(uiState.items) }
+                        } else null
+                        Column(modifier = Modifier.fillMaxSize()) {
+                        if (continueBook != null) {
+                            ShelfContinueCard(
+                                book = continueBook,
+                                onClick = { openBook(continueBook, null) },
+                                onLongClick = { onBookLongClick(continueBook, null) },
+                                modifier = Modifier.padding(top = paddingValues.calculateTopPadding()),
+                            )
+                        }
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
+                                .weight(1f)
                                 .then(
                                     with(sharedTransitionScope) {
                                         if (this != null) Modifier.skipToLookaheadSize() else Modifier
@@ -1515,7 +1566,9 @@ fun BookshelfScreen(
                                                 isSelectedGroup
                                         BookshelfPage(
                                             gridState = groupGridStates.getValue(group.groupId),
-                                            paddingValues = paddingValues,
+                                            paddingValues = if (continueBook != null) {
+                                                PaddingValues(top = 4.dp)
+                                            } else paddingValues,
                                             bottomOverlayPadding = bottomOverlayPadding,
                                             diagonalViewportHeight = diagonalViewportHeight,
                                             books = books,
@@ -1589,6 +1642,7 @@ fun BookshelfScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

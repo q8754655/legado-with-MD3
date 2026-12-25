@@ -623,10 +623,20 @@ class RankingRepository(
         // 否则自动选源会打断用户；按书源权重从高到低取前 12 个候选。
         val candidates = parts.mapNotNull { part ->
             val src = runCatching { part.getBookSource() }.getOrNull() ?: return@mapNotNull null
+            val searchUrl = src.searchUrl.orEmpty()
+            val searchRule = src.ruleSearch?.toString().orEmpty()
+            val contentRule = src.ruleContent?.toString().orEmpty()
             val needsBrowser = runCatching {
-                src.ruleSearch.toString().contains("startBrowser", ignoreCase = true)
+                searchRule.contains("startBrowser", ignoreCase = true) ||
+                    searchUrl.contains("startBrowser", ignoreCase = true)
             }.getOrDefault(false)
-            if (needsBrowser) null else src
+            // 跳过「书源合集/导航/推广」类空壳源：没有搜索或正文规则、只弹提示或跳浏览器
+            val isShellOrNav = searchUrl.isBlank() ||
+                searchRule.isBlank() || searchRule == "{}" ||
+                contentRule.isBlank() || contentRule == "{}" ||
+                searchUrl.contains("space.bilibili.com", ignoreCase = true) ||
+                searchUrl.contains("qm.qq.com", ignoreCase = true)
+            if (needsBrowser || isShellOrNav) null else src
         }.sortedByDescending { it.weight }.take(12)
         val results = supervisorScope {
             candidates.map { source ->
