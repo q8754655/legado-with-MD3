@@ -160,6 +160,21 @@ fun BookSourceRouteScreen(
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+private data class SourceHealth(val ok: Int, val fail: Int, val calls: Int, val avgMs: Long)
+
+private fun readSourceHealth(context: android.content.Context, sourceUrl: String): SourceHealth? {
+    return runCatching {
+        val raw = context.getSharedPreferences("book_source_health_v1", android.content.Context.MODE_PRIVATE)
+            .getString(sourceUrl, null) ?: return null
+        val o = com.google.gson.JsonParser.parseString(raw).asJsonObject
+        val ok = o.get("ok")?.asInt ?: 0
+        val fail = o.get("fail")?.asInt ?: 0
+        val calls = o.get("calls")?.asInt ?: (ok + fail)
+        val totalMs = o.get("totalMs")?.asLong ?: 0L
+        SourceHealth(ok, fail, calls, if (calls > 0) totalMs / calls else 0L)
+    }.getOrNull()
+}
+
 @Composable
 fun BookSourceScreen(
     state: BookSourceUiState,
@@ -173,6 +188,7 @@ fun BookSourceScreen(
     onSearchSource: (String, String) -> Unit,
     onDebugSource: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val rules = state.items
     val selectedIds = state.selectedIds
     val listState = rememberLazyListState()
@@ -646,6 +662,10 @@ fun BookSourceScreen(
                         } else {
                             null
                         }
+                        val health = remember(item.id, item.checkMessage) { readSourceHealth(context, item.id) }
+                        val healthText = health?.takeIf { it.calls > 0 }?.let { h ->
+                            "选源成功率 ${h.ok * 100 / h.calls}% · 平均 ${h.avgMs}ms（${h.ok}/${h.calls}）"
+                        }
                         val reorderHint = if (canReorder) {
                             stringResource(R.string.a11y_long_press_reorder)
                         } else {
@@ -680,7 +700,7 @@ fun BookSourceScreen(
                             },
                             title = item.name,
                             supportingContent = if (
-                                item.group != null || item.checkMessage != null || item.hasExploreUrl
+                                item.group != null || item.checkMessage != null || item.hasExploreUrl || healthText != null
                             ) {
                                 {
                                     Row(
@@ -703,6 +723,13 @@ fun BookSourceScreen(
                                                 AppText(
                                                     text = message,
                                                     style = LegadoTheme.typography.bodySmall,
+                                                )
+                                            }
+                                            healthText?.let { text ->
+                                                AppText(
+                                                    text = text,
+                                                    style = LegadoTheme.typography.bodySmall,
+                                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
                                         }

@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -79,6 +81,11 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight as ComposeFontWeight
+import androidx.compose.ui.unit.sp as composeSp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -1330,90 +1337,142 @@ fun BookshelfScreen(
                         } else {
                             GridCells.Fixed(catColumns.coerceAtLeast(1))
                         }
-                        FastScrollLazyVerticalGrid(
-                            columns = catCells,
-                            state = tabGridState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = adaptiveContentPaddingBookshelf(
-                                top = paddingValues.calculateTopPadding(),
-                                bottom = (if (uiState.useRaisedBottomInset) 120.dp else 8.dp)
-                                    .coerceAtLeast(bottomOverlayPadding),
-                                horizontal = if (catImmersive) 0.dp else 4.dp,
-                                edgeToEdge = catImmersive,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(if (catIsGrid) catSpacing else 0.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (catIsGrid) catSpacing else 0.dp),
-                            showFastScroll = uiState.settings.showBookshelfFastScroller
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = paddingValues.calculateTopPadding())
                         ) {
-                            itemsIndexed(
-                                tabDisplayGroups,
-                                key = { _, pair -> pair.second.groupId }) { index, pair ->
-                                val group = pair.second
-                                val realIndex = pair.first
-                                val groupLocked = uiState.isGroupLocked(group)
-                                val countText = if (uiState.settings.showBookCount && !groupLocked) {
-                                    uiState.groupBookCounts[group.groupId]?.let {
-                                        stringResource(R.string.book_count, it)
-                                    }
-                                } else {
-                                    null
-                                }
-                                val previewBooks = if (groupLocked) {
-                                    emptyList()
-                                } else {
-                                    uiState.groupPreviews[group.groupId] ?: emptyList()
-                                }
-                                ReorderableItem(
-                                    state = tabReorderState,
-                                    key = group.groupId
-                                ) {
-                                    val dragModifier = Modifier
-                                        .reorderAccessibility(
-                                            index = index,
-                                            itemCount = tabDisplayGroups.size
-                                        ) { from, to ->
-                                            tabDisplayGroups = tabDisplayGroups.toMutableList().apply {
-                                                move(from, to)
-                                            }
-                                            commitTabDisplayOrder()
-                                        }
-                                        .longPressDraggableHandle(
-                                            onDragStarted = {
-                                                folderHapticFeedback.performHapticFeedback(
-                                                    HapticFeedbackType.GestureThresholdActivate
-                                                )
-                                            },
-                                            onDragStopped = {
-                                                folderHapticFeedback.performHapticFeedback(
-                                                    HapticFeedbackType.GestureEnd
-                                                )
-                                            }
-                                        )
-                                    BookGroupItemGrid(
-                                        settings = uiState.settings,
-                                        group = group,
-                                        previewBooks = previewBooks,
-                                        countText = countText,
-                                        gridStyle = uiState.settings.bookshelfGridLayout,
-                                        immersive = catImmersive,
-                                        titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
-                                        titleCenter = uiState.settings.bookshelfTitleCenter,
-                                        titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
-                                        coverShadow = uiState.settings.bookshelfCoverShadow,
-                                        modifier = dragModifier,
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                // 频道题材 chips：点选直接进入对应题材书单
+                                lazyItemsIndexed(tabDisplayGroups, key = { _, pair -> pair.second.groupId }) { _, pair ->
+                                    val chipGroup = pair.second
+                                    val chipLabel = chipGroup.groupName.substringAfter('·', chipGroup.groupName)
+                                    val chipCount = if (uiState.isGroupLocked(chipGroup)) null else uiState.groupBookCounts[chipGroup.groupId]
+                                    val chipSelected = currentTabGroupId == chipGroup.groupId
+                                    Surface(
                                         onClick = {
                                             tabShowCategories = false
                                             rememberCatLayer(tabChannel, false)
-                                            scope.launch { pagerState.scrollToPage(realIndex) }
+                                            scope.launch { pagerState.scrollToPage(pair.first) }
                                         },
-                                        onLongClick = {
-                                            onIntent(
-                                                BookshelfIntent.ShowOverlay(
-                                                    BookshelfOverlay.GroupEditSheet(group.groupId)
-                                                )
-                                            )
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (chipSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ) {
+                                        Text(
+                                            text = if (chipCount != null) "$chipLabel $chipCount" else chipLabel,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            fontSize = 12.composeSp,
+                                            fontWeight = if (chipSelected) ComposeFontWeight.Bold else ComposeFontWeight.Normal,
+                                            color = if (chipSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                item(key = "cat_manage") {
+                                    Surface(
+                                        onClick = {
+                                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    ) {
+                                        Text(
+                                            text = "管理 ›",
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            fontSize = 12.composeSp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            FastScrollLazyVerticalGrid(
+                                columns = catCells,
+                                state = tabGridState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = adaptiveContentPaddingBookshelf(
+                                    top = 6.dp,
+                                    bottom = (if (uiState.useRaisedBottomInset) 120.dp else 8.dp)
+                                        .coerceAtLeast(bottomOverlayPadding),
+                                    horizontal = if (catImmersive) 0.dp else 4.dp,
+                                    edgeToEdge = catImmersive,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(if (catIsGrid) catSpacing else 0.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (catIsGrid) catSpacing else 0.dp),
+                                showFastScroll = uiState.settings.showBookshelfFastScroller
+                            ) {
+                                itemsIndexed(
+                                    tabDisplayGroups,
+                                    key = { _, pair -> pair.second.groupId }) { index, pair ->
+                                    val group = pair.second
+                                    val realIndex = pair.first
+                                    val groupLocked = uiState.isGroupLocked(group)
+                                    val countText = if (uiState.settings.showBookCount && !groupLocked) {
+                                        uiState.groupBookCounts[group.groupId]?.let {
+                                            stringResource(R.string.book_count, it)
                                         }
-                                    )
+                                    } else {
+                                        null
+                                    }
+                                    val previewBooks = if (groupLocked) {
+                                        emptyList()
+                                    } else {
+                                        uiState.groupPreviews[group.groupId] ?: emptyList()
+                                    }
+                                    ReorderableItem(
+                                        state = tabReorderState,
+                                        key = group.groupId
+                                    ) {
+                                        val dragModifier = Modifier
+                                            .reorderAccessibility(
+                                                index = index,
+                                                itemCount = tabDisplayGroups.size
+                                            ) { from, to ->
+                                                tabDisplayGroups = tabDisplayGroups.toMutableList().apply {
+                                                    move(from, to)
+                                                }
+                                                commitTabDisplayOrder()
+                                            }
+                                            .longPressDraggableHandle(
+                                                onDragStarted = {
+                                                    folderHapticFeedback.performHapticFeedback(
+                                                        HapticFeedbackType.GestureThresholdActivate
+                                                    )
+                                                },
+                                                onDragStopped = {
+                                                    folderHapticFeedback.performHapticFeedback(
+                                                        HapticFeedbackType.GestureEnd
+                                                    )
+                                                }
+                                            )
+                                        BookGroupItemGrid(
+                                            settings = uiState.settings,
+                                            group = group,
+                                            previewBooks = previewBooks,
+                                            countText = countText,
+                                            gridStyle = uiState.settings.bookshelfGridLayout,
+                                            immersive = catImmersive,
+                                            titleSmallFont = uiState.settings.bookshelfTitleSmallFont,
+                                            titleCenter = uiState.settings.bookshelfTitleCenter,
+                                            titleMaxLines = uiState.settings.bookshelfTitleMaxLines,
+                                            coverShadow = uiState.settings.bookshelfCoverShadow,
+                                            modifier = dragModifier,
+                                            onClick = {
+                                                tabShowCategories = false
+                                                rememberCatLayer(tabChannel, false)
+                                                scope.launch { pagerState.scrollToPage(realIndex) }
+                                            },
+                                            onLongClick = {
+                                                onIntent(
+                                                    BookshelfIntent.ShowOverlay(
+                                                        BookshelfOverlay.GroupEditSheet(group.groupId)
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
