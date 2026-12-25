@@ -441,15 +441,22 @@ fun BookshelfScreen(
         if (channel == null) return
         tabCatLayerByChannel = tabCatLayerByChannel + (channel to showCategories)
     }
+    // 频道条最左固定「全部」入口：看到全部分组的书（含未归类到任何频道的书），
+    // 避免刚加入书架、还没归入「起点/番茄/非起点」频道的书在书架里「消失」。
+    val allChannelLabel = uiState.groups.firstOrNull { it.groupId == BookGroup.IdAll }?.groupName
+        ?.substringBefore('·', it.groupName) ?: "全部"
     fun restoreCatLayer(channel: String?) {
         if (channel == null) { tabShowCategories = true; return }
+        // 「全部」页直接展示书列表，不进入频道题材文件夹层
+        if (channel == allChannelLabel) { tabShowCategories = false; return }
         tabShowCategories = tabCatLayerByChannel[channel] ?: true
     }
-    val channelTabs = remember(uiState.groups) {
-        uiState.groups
+    val channelTabs = remember(uiState.groups, allChannelLabel) {
+        val userChannels = uiState.groups
             .filter { it.groupId != BookGroup.IdAll }
             .map { it.groupName.substringBefore('·', it.groupName) }
             .distinct()
+        listOf(allChannelLabel) + userChannels.filter { it != allChannelLabel }
     }
     LaunchedEffect(channelTabs) {
         if (tabChannel == null || tabChannel !in channelTabs) {
@@ -459,20 +466,24 @@ fun BookshelfScreen(
         }
     }
     val tabCategoryGroups: List<Pair<Int, io.legado.app.ui.main.bookshelf.BookGroupUi>> =
-        remember(uiState.groups, tabChannel) {
-            val inChannel = uiState.groups.mapIndexedNotNull { idx, g ->
-                if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
-                val ch = g.groupName.substringBefore('·', g.groupName)
-                if (ch == tabChannel) idx to g else null
-            }
-            // 若该频道下已有真实题材分组（「频道·题材」），隐藏频道根分组本身，
-            // 否则会在番茄频道里再出现一个同名「番茄」文件夹；
-            // 没有任何题材分组时保留根分组，保证该频道仍有入口。
-            val hasRealCategories = inChannel.any { it.second.groupName.contains('·') }
-            if (hasRealCategories) {
-                inChannel.filter { it.second.groupName.contains('·') }
+        remember(uiState.groups, tabChannel, allChannelLabel) {
+            if (tabChannel == allChannelLabel) {
+                emptyList()
             } else {
-                inChannel
+                val inChannel = uiState.groups.mapIndexedNotNull { idx, g ->
+                    if (g.groupId == BookGroup.IdAll) return@mapIndexedNotNull null
+                    val ch = g.groupName.substringBefore('·', g.groupName)
+                    if (ch == tabChannel) idx to g else null
+                }
+                // 若该频道下已有真实题材分组（「频道·题材」），隐藏频道根分组本身，
+                // 否则会在番茄频道里再出现一个同名「番茄」文件夹；
+                // 没有任何题材分组时保留根分组，保证该频道仍有入口。
+                val hasRealCategories = inChannel.any { it.second.groupName.contains('·') }
+                if (hasRealCategories) {
+                    inChannel.filter { it.second.groupName.contains('·') }
+                } else {
+                    inChannel
+                }
             }
         }
     // 文件夹卡片层拖动排序的本地镜像；order 槽位在拖动前固定，拖完按槽位写回数据库
@@ -783,11 +794,15 @@ fun BookshelfScreen(
                         restoreCatLayer(newChannel)
                         // 真正把 pager 切到这个频道：优先落到频道根分组（groupName == 频道名），
                         // 没有根分组时落到该频道第一个分组；只改 tabChannel 页面是不会动的。
-                        val targetIndex = uiState.groups.indexOfFirst { it.groupName == newChannel }
-                            .takeIf { it >= 0 }
-                            ?: uiState.groups.indexOfFirst {
-                                it.groupName.substringBefore('·', it.groupName) == newChannel
-                            }
+                        val targetIndex = if (newChannel == allChannelLabel) {
+                            uiState.groups.indexOfFirst { it.groupId == BookGroup.IdAll }
+                        } else {
+                            uiState.groups.indexOfFirst { it.groupName == newChannel }
+                                .takeIf { it >= 0 }
+                                ?: uiState.groups.indexOfFirst {
+                                    it.groupName.substringBefore('·', it.groupName) == newChannel
+                                }
+                        }
                         if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
                             scope.launch { pagerState.animateScrollToPage(targetIndex) }
                         }
@@ -1301,7 +1316,7 @@ fun BookshelfScreen(
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
                         }
-                    } else if (bookGroupStyle == 0 && tabShowCategories && !isUsingStandaloneSearchGroup) {
+                    } else if (bookGroupStyle == 0 && tabShowCategories && tabDisplayGroups.isNotEmpty() && !isUsingStandaloneSearchGroup) {
                         val catColumns =
                             if (bookshelfFolderLayoutMode == 0) bookshelfFolderLayoutList else bookshelfFolderLayoutGrid
                         val catIsGrid = bookshelfFolderLayoutMode != 0
