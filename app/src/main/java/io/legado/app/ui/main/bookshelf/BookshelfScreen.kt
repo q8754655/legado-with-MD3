@@ -839,6 +839,23 @@ fun BookshelfScreen(
                 channels = channelTabs,
                 selected = currentPageChannel ?: tabChannel,
                 counts = channelCounts,
+                pinnedLeading = allChannelLabel,
+                onReorder = { ordered ->
+                    // 频道胶囊长按拖动：只交换频道根组的 order 槽位，「全部」与分类组顺序不动
+                    val reorderable = ordered.filter { it != allChannelLabel }
+                    val channelRoots = uiState.groups
+                        .filter { it.groupId != BookGroup.IdAll && !it.groupName.contains('·') }
+                        .associateBy { it.groupName }
+                    val slots = reorderable.mapNotNull { channelRoots[it]?.order }.sorted()
+                    var slotIndex = 0
+                    val updates = reorderable.mapNotNull { name ->
+                        val root = channelRoots[name] ?: return@mapNotNull null
+                        root.groupId to slots.getOrElse(slotIndex) { root.order }.also { slotIndex++ }
+                    }
+                    if (updates.isNotEmpty()) {
+                        onIntent(BookshelfIntent.ReorderGroups(updates))
+                    }
+                },
                 onSelect = { newChannel ->
                     run {
                     rememberCatLayer(tabChannel, tabShowCategories)

@@ -100,10 +100,17 @@ fun GroupEditContent(
     coverPath: String?,
     onCoverPathChange: (String?) -> Unit,
     tagGroupRule: TagGroupRule? = null,
+    /** 非空时：名称输入框只显示/输入去掉该前缀的短名，保存时自动拼回「频道·」前缀 */
+    namePrefix: String = "",
     viewModel: GroupViewModel = koinViewModel()
 ) {
     val context = LocalContext.current
-    var groupName by remember(group) { mutableStateOf(group?.groupName ?: "") }
+    var groupName by remember(group, namePrefix) {
+        val raw = group?.groupName ?: ""
+        mutableStateOf(
+            if (namePrefix.isNotEmpty() && raw.startsWith(namePrefix)) raw.removePrefix(namePrefix) else raw
+        )
+    }
     var enableRefresh by remember(group) { mutableStateOf(group?.enableRefresh ?: true) }
     var isPrivate by remember(group) { mutableStateOf(group?.isPrivate ?: false) }
     var showDisablePrivateDialog by remember(group) { mutableStateOf(false) }
@@ -169,7 +176,11 @@ fun GroupEditContent(
                     value = groupName,
                     onValueChange = { groupName = it },
                     backgroundColor = LegadoTheme.colorScheme.onSheetContent,
-                    label = stringResource(R.string.group_name),
+                    label = if (namePrefix.isNotBlank()) {
+                        "分类名（自动归入「${namePrefix.trimEnd('·')}」）"
+                    } else {
+                        stringResource(R.string.group_name)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -244,21 +255,23 @@ fun GroupEditContent(
             modifier = Modifier.fillMaxWidth(),
             onDismiss = onDismissRequest,
             onConfirm = {
-                if (groupName.isEmpty()) {
+                val shortName = groupName.trim()
+                val fullName = if (namePrefix.isNotEmpty()) namePrefix + shortName else shortName
+                if (shortName.isEmpty()) {
                     appCtx.toastOnUi("分组名称不能为空")
                 } else {
                     isSaving = true
                     if (group != null) {
                         val ruleToSave = if (showPattern && pattern.isNotBlank()) {
-                            tagGroupRule?.copy(groupName = groupName, pattern = pattern)
-                                ?: TagGroupRule(groupName = groupName, pattern = pattern)
+                            tagGroupRule?.copy(groupName = fullName, pattern = pattern)
+                                ?: TagGroupRule(groupName = fullName, pattern = pattern)
                         } else {
                             null
                         }
                         val ruleToDelete = tagGroupRule.takeIf { ruleToSave == null }
                         viewModel.saveGroup(
                             bookGroup = group.copy(
-                                groupName = groupName,
+                                groupName = fullName,
                                 cover = coverPath,
                                 bookSort = selectedSortIndex,
                                 enableRefresh = enableRefresh,
@@ -274,7 +287,7 @@ fun GroupEditContent(
                         )
                     } else {
                         viewModel.addGroup(
-                            groupName,
+                            fullName,
                             selectedSortIndex,
                             enableRefresh,
                             isPrivate,

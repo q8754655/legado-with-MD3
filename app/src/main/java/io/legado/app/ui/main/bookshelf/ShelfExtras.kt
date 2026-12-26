@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,18 +28,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import io.legado.app.help.book.isLocal
+import io.legado.app.ui.widget.components.reorderAccessibility
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import java.io.File
 
 /** 频道配色：起点红金 / 番茄橙 / 刺猬猫紫粉 / 飞卢黑金 / 非起点蓝灰 */
@@ -61,6 +74,8 @@ internal fun pickContinueBook(items: List<BookUiItem>): BookShelfItem? {
 /**
  * 书架频道彩色胶囊条。
  * 选中为实心平台主色，未选中为浅底同色字；最右为管理入口。
+ * 频道胶囊支持长按拖动调整顺序（[pinnedLeading]，通常是「全部」，固定最左不参与排序），
+ * 松手后通过 [onReorder] 回传完整频道名顺序。
  */
 @Composable
 internal fun ShelfChannelBar(
@@ -70,42 +85,116 @@ internal fun ShelfChannelBar(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    pinnedLeading: String? = null,
+    onReorder: ((List<String>) -> Unit)? = null,
 ) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val displayState = remember(channels) { mutableStateOf(channels) }
+    LaunchedEffect(channels) {
+        displayState.value = channels
+    }
+    val listState = rememberLazyListState()
+    val pinCount = if (pinnedLeading != null && channels.firstOrNull() == pinnedLeading) 1 else 0
+    var dragged by remember { mutableStateOf(false) }
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+        if (onReorder == null) return@rememberReorderableLazyListState
+        val cur = displayState.value
+        val fromIndex = from.index.coerceAtLeast(pinCount)
+        val toIndex = to.index.coerceAtLeast(pinCount)
+        if (fromIndex in cur.indices && toIndex in cur.indices && fromIndex != toIndex) {
+            dragged = true
+            displayState.value = cur.toMutableList().apply {
+                add(toIndex, removeAt(fromIndex))
+            }
+        }
+    }
+    LaunchedEffect(reorderableState.isAnyItemDragging) {
+        if (!reorderableState.isAnyItemDragging && dragged) {
+            dragged = false
+            val ordered = displayState.value
+            // 被钉住的「全部」始终放在最前
+            val normalized = if (pinnedLeading != null && ordered.firstOrNull() != pinnedLeading) {
+                listOf(pinnedLeading) + ordered.filter { it != pinnedLeading }
+            } else ordered
+            displayState.value = normalized
+            onReorder?.invoke(normalized)
+        }
+    }
+
     LazyRow(
+        state = listState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(channels, key = { it }) { name ->
-            val (accent, soft) = channelColors(name)
-            val isSelected = name == selected
-            val count = counts[name]
-            Surface(
-                onClick = { onSelect(name) },
-                shape = RoundedCornerShape(999.dp),
-                color = if (isSelected) accent else soft,
-                tonalElevation = 0.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        itemsIndexed(displayState.value, key = { _, name -> name }) { index, name ->
+            ReorderableItem(state = reorderableState, key = name) { isDragging ->
+                val (accent, soft) = channelColors(name)
+                val isSelected = name == selected
+                val count = counts[name]
+                val pinned = index < pinCount || onReorder == null
+                val dragModifier = if (pinned) {
+                    Modifier
+                } else {
+                    Modifier
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .reorderAccessibility(
+                            index = index - pinCount,
+                            itemCount = (displayState.value.size - pinCount).coerceAtLeast(1),
+                        ) { from, to ->
+                            val cur = displayState.value
+                            val fromIndex = (from + pinCount).coerceIn(pinCount, cur.lastIndex)
+                            val toIndex = (to + pinCount).coerceIn(pinCount, cur.lastIndex)
+                            if (fromIndex != toIndex) {
+                                val reordered = cur.toMutableList().apply {
+                                    add(toIndex, removeAt(fromIndex))
+                                }
+                                displayState.value = reordered
+                                onReorder?.invoke(
+                                    if (pinnedLeading != null && reordered.firstOrNull() != pinnedLeading) {
+                                        listOf(pinnedLeading) + reordered.filter { it != pinnedLeading }
+                                    } else reordered
+                                )
+                            }
+                        }
+                        .longPressDraggableHandle(
+                            onDragStarted = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                            },
+                            onDragStopped = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                            },
+                        )
+                }
+                Surface(
+                    onClick = { onSelect(name) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isSelected) accent else soft,
+                    tonalElevation = 0.dp,
+                    shadowElevation = if (isDragging) 5.dp else 0.dp,
+                    modifier = dragModifier,
                 ) {
-                    Text(
-                        text = name,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isSelected) Color.White else accent,
-                        maxLines = 1,
-                    )
-                    if (count != null && count > 0) {
-                        Spacer(Modifier.width(4.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = count.toString(),
-                            fontSize = 10.5.sp,
-                            color = if (isSelected) Color.White.copy(alpha = 0.85f) else accent.copy(alpha = 0.75f),
+                            text = name,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color.White else accent,
                             maxLines = 1,
                         )
+                        if (count != null && count > 0) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = count.toString(),
+                                fontSize = 10.5.sp,
+                                color = if (isSelected) Color.White.copy(alpha = 0.85f) else accent.copy(alpha = 0.75f),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

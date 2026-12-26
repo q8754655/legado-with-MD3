@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,19 +55,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.legado.app.ui.main.explore.ExploreRouteScreen
 import io.legado.app.ui.widget.components.AppPullToRefresh
+import io.legado.app.ui.widget.components.reorderAccessibility
 import kotlinx.coroutines.flow.collectLatest
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,6 +155,7 @@ fun RankingRouteScreen(
         charts = viewModel.charts(),
         onSelectPlatform = viewModel::selectPlatform,
         onSelectChart = viewModel::selectChart,
+        onReorderCharts = viewModel::reorderCharts,
         onSelectCategory = viewModel::selectCategory,
         onSetGender = viewModel::setGender,
         onRefresh = viewModel::refresh,
@@ -170,6 +179,7 @@ fun RankingScreen(
     charts: List<RankChartSpec>,
     onSelectPlatform: (RankingPlatform) -> Unit,
     onSelectChart: (String) -> Unit,
+    onReorderCharts: (RankingPlatform, List<String>) -> Unit,
     onSelectCategory: (String) -> Unit,
     onSetGender: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -193,6 +203,29 @@ fun RankingScreen(
     LaunchedEffect(state.platform) {
         if (authorBoards.isNotEmpty() && authorBoards.none { it.key == authorBoardKey }) {
             authorBoardKey = authorBoards.first().key
+        }
+    }
+    // 榜单胶囊顺序：本地镜像用于拖拽，松手后把新顺序交回 ViewModel 持久化。
+    // 用显式 MutableState 对象，避免拖拽回调闭包捕获到过期的委托变量。
+    val chartDisplayState = remember(state.platform, state.chartOrderVersion) {
+        mutableStateOf(charts)
+    }
+    val chartListState = rememberLazyListState()
+    var chartDragged by remember(state.platform) { mutableStateOf(false) }
+    val chartHaptic = LocalHapticFeedback.current
+    val chartReorderState = rememberReorderableLazyListState(chartListState) { from, to ->
+        chartDragged = true
+        chartDisplayState.value = chartDisplayState.value.toMutableList().apply {
+            if (from.index in indices && to.index in indices) add(to.index, removeAt(from.index))
+        }
+    }
+    LaunchedEffect(state.platform, state.chartOrderVersion) {
+        if (!chartReorderState.isAnyItemDragging) chartDisplayState.value = charts
+    }
+    LaunchedEffect(chartReorderState.isAnyItemDragging) {
+        if (!chartReorderState.isAnyItemDragging && chartDragged) {
+            chartDragged = false
+            onReorderCharts(state.platform, chartDisplayState.value.map { it.key })
         }
     }
 
@@ -305,30 +338,57 @@ fun RankingScreen(
         }
 
         if (section == "book") {
-        // 榜型一行
+        // 榜型一行：长按标签可拖动调整顺序（每个平台各自记忆）
         LazyRow(
+            state = chartListState,
             Modifier.fillMaxWidth().padding(top = 2.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(charts, key = { it.key }) { c ->
-                val selected = c.key == state.chart
-                Surface(
-                    onClick = { onSelectChart(c.key) },
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (selected) state.platform.softColor() else Color.Transparent,
-                    border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, state.platform.accentColor().copy(alpha = 0.45f)) else null,
-                ) {
-                    Text(
-                        c.title,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        fontSize = 12.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) state.platform.accentColor() else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            itemsIndexed(chartDisplayState.value, key = { _, c -> c.key }) { index, c ->
+                ReorderableItem(state = chartReorderState, key = c.key) { isDragging ->
+                    val selected = c.key == state.chart
+                    Surface(
+                        onClick = { onSelectChart(c.key) },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (selected) state.platform.softColor()
+                        else if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh
+                        else Color.Transparent,
+                        border = if (selected) androidx.compose.foundation.BorderStroke(
+                            1.dp, state.platform.accentColor().copy(alpha = 0.45f)
+                        ) else null,
+                        shadowElevation = if (isDragging) 6.dp else 0.dp,
+                        modifier = Modifier
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .reorderAccessibility(
+                                index = index,
+                                itemCount = chartDisplayState.value.size,
+                            ) { from, to ->
+                                chartDisplayState.value = chartDisplayState.value.toMutableList().apply {
+                                    if (from in indices && to in indices) add(to, removeAt(from))
+                                }
+                            }
+                            .longPressDraggableHandle(
+                                onDragStarted = {
+                                    chartHaptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                },
+                                onDragStopped = {
+                                    chartHaptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                },
+                            )
+                    ) {
+                        Text(
+                            c.title,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected || isDragging) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) state.platform.accentColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            item {
+            item(key = "chart_all_entry") {
                 Surface(
                     onClick = { showChartsSheet = true },
                     shape = RoundedCornerShape(9.dp),
@@ -507,9 +567,12 @@ fun RankingScreen(
             ) {
                 Text("${state.platform.label} · 全部榜单", fontWeight = FontWeight.Black, fontSize = 17.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("官方公开页面 · 每 10 分钟自动刷新", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "官方公开页面 · 每 10 分钟自动刷新 · 长按上方榜签可拖动调整顺序",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(Modifier.height(12.dp))
-                charts.chunked(2).forEach { row ->
+                chartDisplayState.value.chunked(2).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { c ->
                             Surface(

@@ -30,6 +30,8 @@ data class RankingState(
     val resolvingText: String = "",
     val refreshing: Boolean = false,
     val shelfKeys: Set<String> = emptySet(),
+    /** 榜单顺序被手动调整后递增，驱动界面重新取 charts() */
+    val chartOrderVersion: Int = 0,
 )
 
 sealed interface RankingEffect {
@@ -95,7 +97,25 @@ class RankingViewModel(
         }
     }
 
-    fun charts(): List<RankChartSpec> = repository.charts(_state.value.platform)
+    /** 榜单页榜单胶囊的本地顺序（每个平台各自保存，长按拖拽调整后立即生效）。 */
+    private val uiPrefs = application.getSharedPreferences("ranking_ui_v1", android.content.Context.MODE_PRIVATE)
+
+    fun charts(platform: RankingPlatform = _state.value.platform): List<RankChartSpec> {
+        val base = repository.charts(platform)
+        val saved = uiPrefs.getString("chart_order_${platform.name}", null)
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            .orEmpty()
+        if (saved.isEmpty()) return base
+        val byKey = base.associateBy { it.key }
+        val ordered = saved.mapNotNull { byKey[it] }
+        return ordered + base.filter { c -> saved.none { it == c.key } }
+    }
+
+    fun reorderCharts(platform: RankingPlatform, orderedKeys: List<String>) {
+        if (orderedKeys.isEmpty()) return
+        uiPrefs.edit().putString("chart_order_${platform.name}", orderedKeys.joinToString(",")).apply()
+        _state.update { it.copy(chartOrderVersion = it.chartOrderVersion + 1) }
+    }
 
     fun selectPlatform(platform: RankingPlatform) {
         val firstChart = repository.charts(platform).first().key
