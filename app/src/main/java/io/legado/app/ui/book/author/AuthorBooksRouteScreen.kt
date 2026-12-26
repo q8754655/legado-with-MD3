@@ -82,8 +82,11 @@ fun AuthorBooksRouteScreen(
 ) {
     val context = LocalContext.current
     val booksRepository = remember { AuthorBooksRepository() }
-    val books by booksRepository.flowByAuthor(author)
+    val rawBooks by booksRepository.flowByAuthor(author)
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    // 同一本地文件常因路径别名（/sdcard 与 /storage/emulated/0）或重复导入在书架里裂成多条；
+    // 作者页按「同一本书」合并展示，优先保留已解析章节 / 有阅读进度的那条
+    val books = remember(rawBooks) { dedupeAuthorBooks(rawBooks) }
     var profile by remember(author) { mutableStateOf(AuthorProfile(author = author)) }
     var loading by remember(author) { mutableStateOf(true) }
 
@@ -113,6 +116,11 @@ fun AuthorBooksRouteScreen(
     val totalChapters = books.sumOf { it.totalChapterNum.coerceAtLeast(0) }
     val readCount = books.count { it.durChapterIndex > 0 || it.durChapterPos > 0 || !it.durChapterTitle.isNullOrBlank() }
     val shelfNames = remember(books) { books.map { it.name.trim() }.toSet() }
+    // 同名但确实是两个不同本地文件（例如 东方球王.epub 与 东方球王_navfix.epub）时，
+    // 卡片来源行补上文件名，避免两张卡看起来一模一样
+    val sharedTitleNames = remember(books) {
+        books.groupBy { it.name.trim() }.filterValues { it.size > 1 }.keys
+    }
     val extraWorks = remember(curated, shelfNames) {
         curated?.works.orEmpty().filter { it.isNotBlank() && it.trim() !in shelfNames }
     }
@@ -290,7 +298,11 @@ fun AuthorBooksRouteScreen(
                 }
             }
             items(books, key = { it.bookUrl }) { book ->
-                AuthorBookCard(book = book, onClick = { onOpenBook(book) })
+                AuthorBookCard(
+                    book = book,
+                    showFileName = book.name.trim() in sharedTitleNames,
+                    onClick = { onOpenBook(book) },
+                )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Surface(
@@ -492,7 +504,7 @@ private fun AuthorStatCell(label: String, value: String, modifier: Modifier = Mo
 }
 
 @Composable
-private fun AuthorBookCard(book: Book, onClick: () -> Unit) {
+private fun AuthorBookCard(book: Book, showFileName: Boolean = false, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val local = book.isLocal
     val format = book.originName.substringAfterLast(".", "").uppercase()
@@ -548,7 +560,11 @@ private fun AuthorBookCard(book: Book, onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = if (local) "本地 · ${format.ifBlank { "书籍" }}" else book.originName.ifBlank { "网络书源" },
+                    text = when {
+                        !local -> book.originName.ifBlank { "网络书源" }
+                        showFileName && book.originName.isNotBlank() -> "本地 · ${book.originName}"
+                        else -> "本地 · ${format.ifBlank { "书籍" }}"
+                    },
                     fontSize = 9.sp,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
@@ -574,10 +590,10 @@ private fun AuthorBookCard(book: Book, onClick: () -> Unit) {
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = if (started) {
-                        "第 ${book.durChapterIndex + 1} 章 · ${(progress * 100).toInt()}%"
-                    } else {
-                        "尚未开始 · 共 $total 章"
+                    text = when {
+                        started -> "第 ${book.durChapterIndex + 1} 章 · ${(progress * 100).toInt()}%"
+                        total > 0 -> "尚未开始 · 共 $total 章"
+                        else -> "尚未开始 · 章节待解析"
                     },
                     fontSize = 9.sp,
                     color = scheme.onSurfaceVariant,
@@ -587,4 +603,34 @@ private fun AuthorBookCard(book: Book, onClick: () -> Unit) {
             }
         }
     }
+}
+
+/** 本地文件路径归一：/storage/emulated/0 与 /sdcard 是同一条存储的别名，统一成同一 key */
+private fun canonicalLocalBookUrl(bookUrl: String): String = bookUrl
+    .substringBefore('#')
+    .replace("/storage/emulated/0/", "/sdcard/")
+    .replace("/storage/self/primary/", "/sdcard/")
+
+/** 同一条记录有多个副本时，优先「读过 > 已解析章节数多 > 章节更完整」的那条 */
+private fun localBookRank(book: Book): Long {
+    val started = book.durChapterIndex > 0 || book.durChapterPos > 0 || !book.durChapterTitle.isNullOrBlank()
+    val parsed = if (book.totalChapterNum > 0) 1L else 0L
+    return (if (started) 1L else 0L) * 1_000_000_000L +
+        parsed * 10_000_000L +
+        book.totalChapterNum.coerceAtLeast(0).toLong() * 1_000L +
+        book.durChapterIndex.coerceAtLeast(0)
+}
+
+/** 作者页书架作品去重：本地书按归一化路径合并，网络书按 bookUrl 合并，保持原有顺序 */
+private fun dedupeAuthorBooks(raw: List<Book>): List<Book> {
+    if (raw.size <= 1) return raw
+    val merged = LinkedHashMap<String, Book>()
+    raw.forEach { book ->
+        val key = if (book.isLocal) "local:" + canonicalLocalBookUrl(book.bookUrl) else "net:" + book.bookUrl
+        val existing = merged[key]
+        if (existing == null || localBookRank(book) > localBookRank(existing)) {
+            merged[key] = book
+        }
+    }
+    return merged.values.toList()
 }

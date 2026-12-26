@@ -474,10 +474,17 @@ fun BookshelfScreen(
     // 避免刚加入书架、还没归入「起点/番茄/非起点」频道的书在书架里「消失」。
     val allChannelLabel = uiState.groups.firstOrNull { it.groupId == BookGroup.IdAll }?.groupName
         ?.substringBefore('·') ?: "全部"
+    // 该频道是否存在「频道·题材」子分组；没有子分组的频道（如内置「本地」）直接展示书单，
+    // 不再多套一层只有一个同名文件夹的题材层
+    fun channelHasCategories(channel: String): Boolean = uiState.groups.any { g ->
+        g.groupId != BookGroup.IdAll && g.groupName.contains('·') &&
+                g.groupName.substringBefore('·') == channel
+    }
     fun restoreCatLayer(channel: String?) {
         if (channel == null) { tabShowCategories = true; return }
         // 「全部」页直接展示书列表，不进入频道题材文件夹层
         if (channel == allChannelLabel) { tabShowCategories = false; return }
+        if (!channelHasCategories(channel)) { tabShowCategories = false; return }
         tabShowCategories = tabCatLayerByChannel[channel] ?: true
     }
     val channelTabs = remember(uiState.groups, allChannelLabel) {
@@ -737,8 +744,8 @@ fun BookshelfScreen(
         folderChannel = null
         scope.launch { folderGridState.animateScrollToItem(0) }
     }
-    // Tab 样式：书页按返回先回题材文件夹层
-    BackHandler(enabled = bookGroupStyle == 0 && !tabShowCategories && !isEditMode && !uiState.isSearch) {
+    // Tab 样式：书页按返回先回题材文件夹层（本身没有题材层的频道，如「本地」，不拦返回）
+    BackHandler(enabled = bookGroupStyle == 0 && !tabShowCategories && !isEditMode && !uiState.isSearch && channelHasCategories(tabChannel ?: "")) {
         tabShowCategories = true
         rememberCatLayer(tabChannel, true)
         scope.launch { tabGridState.animateScrollToItem(0) }

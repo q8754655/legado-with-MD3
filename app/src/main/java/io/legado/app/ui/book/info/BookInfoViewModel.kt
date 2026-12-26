@@ -53,6 +53,7 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.addType
 import io.legado.app.help.book.getDisplayTagList
+import io.legado.app.help.book.getRemoteUrl
 import io.legado.app.help.book.getExportFileName
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.supportsOrphanRecovery
@@ -1115,7 +1116,11 @@ class BookInfoViewModel(
         execute {
             if (book.isLocal) {
                 book.tocUrl = ""
-                remoteBookRepository.refreshLocalBook(book)
+                // 只有网盘托管的本地书才需要去远端校对；普通本地书直接从设备文件重新解析，
+                // 不再走 WebDAV（未配置网盘时会抛出「webDav没有配置」的假错误）
+                if (!book.getRemoteUrl().isNullOrBlank()) {
+                    remoteBookRepository.refreshLocalBook(book)
+                }
             } else {
                 val bs = bookSource ?: return@execute
                 if (book.originName != bs.bookSourceName) {

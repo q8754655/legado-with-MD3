@@ -83,6 +83,13 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
             putBoolean("appLocaleMigrated", value)
         }
 
+    /** 本地书为主：内置「本地」分组默认显示的一次性迁移是否已执行 */
+    var localChannelDefaultMigrated: Boolean
+        get() = getBoolean("localChannelDefaultMigrated")
+        set(value) {
+            putBoolean("localChannelDefaultMigrated", value)
+        }
+
     val readHelpVersionIsLast: Boolean
         get() = isLastVersion(1, "readHelpVersion", "firstRead")
 

@@ -796,13 +796,21 @@ fun BookItem(
     val unreadCount = book.getUnreadChapterNum()
     val unreadText = if (settings.showUnread && unreadCount > 0) unreadCount.toString() else null
     val showUpdateBadge = settings.showUnread && settings.showUnreadNew && book.isNew
+    // 本地书默认就带一个轻量标签（列表样式含格式，网格样式只写「本地」避免压住封面）；
+    // 开启「显示类型标签」时网络书仍按原逻辑标「小说」等类型
+    val localFormatLabel = if (book.isLocal) {
+        val fmt = book.originName.substringAfterLast(".", "").uppercase()
+        if (layoutMode == 0 && fmt.isNotBlank()) "本地 · $fmt" else stringResource(R.string.local)
+    } else {
+        null
+    }
     val bookTypeLabel = if (settings.showTip) {
         when {
             book.isVideo -> stringResource(R.string.video)
             book.isAudio -> stringResource(R.string.audio)
             book.isImage -> stringResource(R.string.manga)
             (book.type and BookType.webFile) > 0 -> stringResource(R.string.web_file)
-            book.isLocal -> stringResource(R.string.local)
+            book.isLocal -> localFormatLabel
             else -> stringResource(R.string.noval)
         }
     } else {
@@ -849,7 +857,7 @@ fun BookItem(
                 leftBottomText = if (locked) {
                     null
                 } else {
-                    matchedSourceLabel ?: seriesLabel ?: bookTypeLabel
+                    matchedSourceLabel ?: seriesLabel ?: bookTypeLabel ?: localFormatLabel
                 },
                 showLoadingPlaceholder = true,
                 // 模糊与"已隐藏"叠加层都交给封面组件在**共享元素节点内部**渲染。

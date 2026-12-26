@@ -29,6 +29,7 @@ import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.HttpTTS
 import io.legado.app.data.entities.RssSource
@@ -237,6 +238,12 @@ class App : Application(), SingletonImageLoader.Factory {
             launch { installGmsTlsProvider(appCtx) }
             //初始化封面
             BookCover.toString()
+            // 本地书为主的定制默认：把内置「本地」分组从默认隐藏切为显示（一次性，
+            // 之后用户在分组管理里关掉不会再被改回）
+            if (!LocalConfig.localChannelDefaultMigrated) {
+                LocalConfig.localChannelDefaultMigrated = true
+                runCatching { appDb.bookGroupDao.enableGroup(BookGroup.IdLocal) }
+            }
             //清除过期数据
             appDb.cacheDao.clearDeadline(System.currentTimeMillis())
             if (getPrefBoolean(PreferKey.autoClearExpired, true)) {
