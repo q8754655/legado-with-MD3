@@ -43,14 +43,80 @@ object RankingAuthors {
         return loaded.byName[key]
     }
 
-    fun allBoards(): List<RankingAuthorBoard> = qidianBoards() + fanqieBoards()
+    fun allBoards(): List<RankingAuthorBoard> = qidianBoards() + fanqieBoards() + feiluBoards()
 
     fun qidianBoards(): List<RankingAuthorBoard> = listOf(platinumBoard, masterBoard)
 
     fun fanqieBoards(): List<RankingAuthorBoard> = listOf(fanqieHallBoard, fanqieGoldBoard)
 
+    /** 飞卢「大神作家榜」：来自飞卢官方大神作家档案页（assets/rankings/feilu_gurus.json）。 */
+    fun feiluBoards(): List<RankingAuthorBoard> = listOfNotNull(feiluGuruBoard)
+
     /** 按 key 查榜（作者主页用于取同榜作家）。 */
     fun findBoard(key: String): RankingAuthorBoard? = allBoards().firstOrNull { it.key == key }
+
+    private val feiluGuruBoard: RankingAuthorBoard? by lazy { loadFeiluGuruBoard() }
+
+    private fun loadFeiluGuruBoard(): RankingAuthorBoard? {
+        val root = runCatching {
+            val text = appCtx.assets.open("rankings/feilu_gurus.json").bufferedReader().use { it.readText() }
+            JSONObject(text)
+        }.getOrNull() ?: return null
+        val arr = root.optJSONArray("gurus") ?: return null
+        val authors = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name").trim()
+                if (name.isBlank()) continue
+                val tagline = o.optString("tagline").trim()
+                val points = o.optDouble("points", 0.0)
+                val fans = o.optInt("fans", 0)
+                val worksArr = o.optJSONArray("works")
+                val works = buildList {
+                    if (worksArr != null) {
+                        for (k in 0 until worksArr.length()) {
+                            val w = worksArr.optString(k).trim()
+                            if (w.isNotBlank()) add(w)
+                        }
+                    }
+                }
+                val badge = if (tagline.contains("新锐")) "新锐大神作家" else "大神作家"
+                val stats = buildList {
+                    if (points > 0) add("大神点数 ${points} 万点")
+                    if (fans > 0) add("粉丝 $fans 人")
+                    if (works.isNotEmpty()) add("作品 ${o.optInt("worksCount", works.size)} 部")
+                }.joinToString(" · ")
+                val bioText = listOf(
+                    tagline.takeIf { it.isNotBlank() && !it.startsWith("飞卢大神作家") && !it.startsWith("飞卢新锐") }
+                        ?.let { "官方头衔：$it。" }.orEmpty(),
+                    o.optString("bio").trim(),
+                    stats.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty(),
+                ).joinToString(" ").trim()
+                add(
+                    RankingAuthor(
+                        name = name,
+                        badge = badge,
+                        title = tagline.ifBlank { "飞卢大神作家" },
+                        bio = bioText,
+                        works = works.take(10),
+                        reason = stats,
+                    )
+                )
+            }
+        }
+        if (authors.isEmpty()) return null
+        return RankingAuthorBoard(
+            key = "feilu_guru",
+            title = "飞卢大神作家榜",
+            subtitle = "飞卢官方大神作家档案 · 按大神点数排序",
+            authors = authors,
+            description = "收录飞卢官方「大神作家」档案页公开的 ${authors.size} 位签约大神作家，按官方大神点数（万点）由高到低排列；头衔、简介与全部作品据官方档案整理。",
+            accent = 0xFF1D2433,
+            accentEnd = 0xFFB8893D,
+            badgeLabel = "飞卢大神作家",
+            footer = "资料据飞卢官方大神作家档案整理 · 按官方大神点数排序",
+        )
+    }
 
     /** 十二天王历届（2026 → 2016，共 11 届）。 */
     fun annualEditions(): List<AnnualEdition> = loaded.annual

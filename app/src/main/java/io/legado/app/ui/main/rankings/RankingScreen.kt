@@ -153,6 +153,10 @@ fun RankingRouteScreen(
     RankingScreen(
         state = state,
         charts = viewModel.charts(),
+        dynamicAuthorBoards = state.authorBoards,
+        authorBoardsLoading = state.authorBoardsLoading,
+        authorBoardsError = state.authorBoardsError,
+        onLoadAuthorBoards = viewModel::loadAuthorBoards,
         onSelectPlatform = viewModel::selectPlatform,
         onSelectChart = viewModel::selectChart,
         onReorderCharts = viewModel::reorderCharts,
@@ -177,6 +181,10 @@ fun RankingRouteScreen(
 fun RankingScreen(
     state: RankingState,
     charts: List<RankChartSpec>,
+    dynamicAuthorBoards: List<RankingAuthorBoard> = emptyList(),
+    authorBoardsLoading: Boolean = false,
+    authorBoardsError: String? = null,
+    onLoadAuthorBoards: (RankingPlatform) -> Unit = {},
     onSelectPlatform: (RankingPlatform) -> Unit,
     onSelectChart: (String) -> Unit,
     onReorderCharts: (RankingPlatform, List<String>) -> Unit,
@@ -199,11 +207,18 @@ fun RankingScreen(
     var profileBoard by remember { mutableStateOf<RankingAuthorBoard?>(null) }
     var section by remember { mutableStateOf("book") }
     var authorBoardKey by remember { mutableStateOf("qidian_platinum") }
-    val authorBoards = remember(state.platform) { boardsForPlatform(state.platform) }
-    LaunchedEffect(state.platform) {
+    val authorBoards = remember(state.platform, dynamicAuthorBoards) {
+        val statics = boardsForPlatform(state.platform)
+        statics + dynamicAuthorBoards.filter { dyn -> statics.none { it.key == dyn.key } }
+    }
+    LaunchedEffect(authorBoards) {
         if (authorBoards.isNotEmpty() && authorBoards.none { it.key == authorBoardKey }) {
             authorBoardKey = authorBoards.first().key
         }
+    }
+    // 进入作者榜时加载刺猬猫 / 飞卢的聚合作家榜（其它平台为 no-op）
+    LaunchedEffect(section, state.platform) {
+        if (section == "author") onLoadAuthorBoards(state.platform)
     }
     // 榜单胶囊顺序：本地镜像用于拖拽，松手后把新顺序交回 ViewModel 持久化。
     // 用显式 MutableState 对象，避免拖拽回调闭包捕获到过期的委托变量。
@@ -260,7 +275,8 @@ fun RankingScreen(
                         when (state.platform) {
                             RankingPlatform.QIDIAN -> "阅文荣誉作家 · 白金 / 大神 / 十二天王"
                             RankingPlatform.FANQIE -> "番茄作家荣誉 · 殿堂 / 金番"
-                            else -> "作者榜"
+                            RankingPlatform.FEILU -> "官方大神档案 · 作品榜聚合热度"
+                            RankingPlatform.CIWEIMIAO -> "官方作品榜聚合热度 · 非官方"
                         }
                     } else if (stamp != null) "官方榜日 · 更新于 ${formatClock(stamp)}" else "四家平台官方榜单",
                     fontSize = 11.sp,
@@ -322,7 +338,8 @@ fun RankingScreen(
                     subtitle = when (state.platform) {
                         RankingPlatform.QIDIAN -> "白金 · 大神 · 十二天王"
                         RankingPlatform.FANQIE -> "殿堂 · 金番"
-                        else -> "官方荣誉作家"
+                        RankingPlatform.FEILU -> "大神作家 · 聚合热度"
+                        RankingPlatform.CIWEIMIAO -> "热度聚合作家榜"
                     },
                     icon = Icons.Default.Person,
                     selected = section == "author",
@@ -341,7 +358,7 @@ fun RankingScreen(
         // 榜型一行：长按标签可拖动调整顺序（每个平台各自记忆）
         LazyRow(
             state = chartListState,
-            Modifier.fillMaxWidth().padding(top = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -496,6 +513,9 @@ fun RankingScreen(
                     profileBoard = board
                     profileAuthor = author
                 },
+                loading = authorBoardsLoading,
+                error = authorBoardsError,
+                onRetry = { onLoadAuthorBoards(state.platform) },
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -820,6 +840,7 @@ private fun RankingList(
 private fun boardsForPlatform(platform: RankingPlatform): List<RankingAuthorBoard> = when (platform) {
     RankingPlatform.QIDIAN -> RankingAuthors.qidianBoards()
     RankingPlatform.FANQIE -> RankingAuthors.fanqieBoards()
+    RankingPlatform.FEILU -> RankingAuthors.feiluBoards()
     else -> emptyList()
 }
 
@@ -828,6 +849,9 @@ private fun shortAuthorBoardTitle(board: RankingAuthorBoard): String = when (boa
     "qidian_master" -> "大神榜"
     "fanqie_hall" -> "殿堂作家"
     "fanqie_gold" -> "金番作家"
+    "feilu_guru" -> "大神作家"
+    "feilu_agg" -> "飞卢热度榜"
+    "ciweimao_agg" -> "刺猬猫热度榜"
     else -> board.title.removeSuffix("作者榜")
 }
 
@@ -887,8 +911,70 @@ private fun AuthorSection(
     onSelectKey: (String) -> Unit,
     onOpenAuthor: (RankingAuthor, RankingAuthorBoard?) -> Unit,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    error: String? = null,
+    onRetry: () -> Unit = {},
 ) {
     if (boards.isEmpty()) {
+        if (loading) {
+            Column(
+                modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 60.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = platform.accentColor(),
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "正在聚合${platform.label}官方全部作品榜，生成作家榜…",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "首次统计需抓取${platform.label}各榜单前 100 位，约几十秒；之后 3 小时内直接读缓存。",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            return
+        }
+        if (error != null) {
+            Column(
+                modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 60.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("作家榜暂时没拉出来", fontSize = 15.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    error,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(999.dp),
+                    color = platform.accentColor(),
+                ) {
+                    Text(
+                        "重新聚合",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            return
+        }
         Column(
             modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -987,7 +1073,10 @@ private fun AuthorSection(
                 count = authors.size,
                 accent = accent,
                 accentEnd = accentEnd,
-                footer = if (isAnnual) "${year} 届 · 不排名次 · 点开看人物档案与代表作" else "不排名次 · 点开看人物档案与代表作",
+                footer = if (isAnnual) "$year 届 · 不排名次 · 点开看人物档案与代表作"
+                else if (board.key == "feilu_guru") "按官方大神点数排序 · 点开看人物档案与全部作品"
+                else if (board.key.endsWith("_agg")) "据官方作品榜实时聚合 · 非官方排名 · 点开看上榜作品"
+                else "不排名次 · 点开看人物档案与代表作",
             )
         }
         items(
@@ -1014,7 +1103,11 @@ private fun AuthorSection(
         }
         item(key = "author_footer") {
             Text(
-                text = "资料据阅文 / 番茄官方公开信息整理 · 作者榜不排名次，按公布名单收录",
+                text = when {
+                    isAnnual -> "资料据阅文官方公开信息整理 · 按届收录，不排名次"
+                    board.footer.isNotBlank() -> board.footer
+                    else -> "资料据公开信息整理 · 作者榜不排名次，按公布名单收录"
+                },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

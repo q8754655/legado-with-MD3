@@ -43,6 +43,8 @@ data class RankBookItem(
     val resolvedBookUrl: String? = null,
     val resolvedOrigin: String? = null,
     val resolvedTocUrl: String? = null,
+    /** 作者主页 ID（刺猬猫为 reader id，用于抓取作者头像；其它平台为空） */
+    val authorUid: String = "",
 )
 
 data class RankingAuthor(
@@ -71,6 +73,8 @@ data class RankingAuthorBoard(
     val accentEnd: Long = 0xFFE8A33A,
     /** 主视觉顶部小字标签，如「殿堂作家」「年度评选」 */
     val badgeLabel: String = "",
+    /** 榜单页脚说明；为空时使用默认文案 */
+    val footer: String = "",
 )
 
 data class AnnualEdition(

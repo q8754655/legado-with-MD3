@@ -492,7 +492,11 @@ class RankingRepository(
                     li.selectFirst("h3 a")?.text().orEmpty()
                 }.trim()
                 if (title.isBlank()) return@nodeLoop
-                val author = li.selectFirst("p a[href*=/reader/]")?.text()?.trim().orEmpty()
+                val authorLink = li.selectFirst("p a[href*=/reader/]")
+                val author = authorLink?.text()?.trim().orEmpty()
+                val authorUid = authorLink?.attr("href")?.let { href ->
+                    Regex("/reader/(\\d+)").find(href)?.groupValues?.get(1)
+                }.orEmpty()
                 val cover = li.selectFirst("a.cover img")?.let { img ->
                     img.attr("data-original").ifBlank { img.attr("src") }
                 }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
@@ -509,6 +513,7 @@ class RankingRepository(
                     metricText = if (chart == "yp" && yp > 0) "${formatMetricNumber(yp)} 月票" else "",
                     metricValue = if (chart == "yp") yp else 0L,
                     extra = if (words > 0) formatWordCount(words) else "",
+                    authorUid = authorUid,
                 )
             }
         }
@@ -572,6 +577,167 @@ class RankingRepository(
             }
         }
         map.values.take(100).toList()
+    }
+
+    // ---------------- 作家榜（刺猬猫/飞卢聚合榜 + 作者头像） ----------------
+
+    private val authorAggPrefs = appContext.getSharedPreferences("ranking_author_agg_v1", Context.MODE_PRIVATE)
+    private val ciweimaoAvatarPrefs = appContext.getSharedPreferences("ciweimao_author_avatar_v1", Context.MODE_PRIVATE)
+    private val authorAggTtlMs = 3 * 60 * 60 * 1000L
+    private val authorAvatarTtlMs = 30L * 24 * 3600 * 1000L
+
+    /** 各榜权重：月票/推荐类 1.5，刀片/打赏/新书PK/催更/吐槽 1.2，点击/收藏/订阅/鲜花 1.0，更新/新书 0.8。 */
+    private val authorChartWeights: Map<RankingPlatform, Map<String, Double>> = mapOf(
+        RankingPlatform.CIWEIMIAO to mapOf(
+            "yp" to 1.5, "recommend" to 1.5, "blade" to 1.2, "tsukkomi" to 1.2,
+            "no-vip-click" to 1.0, "favor" to 1.0, "buy" to 1.0,
+            "get-update-most-week" to 0.8, "yp_new" to 0.8,
+        ),
+        RankingPlatform.FEILU to mapOf(
+            "yuepiao" to 1.5, "dashang" to 1.2, "xinshu_pk" to 1.2, "cuigeng" to 1.2,
+            "click" to 1.0, "favor" to 1.0, "flower" to 1.0, "update" to 0.8,
+        ),
+    )
+
+    private data class AuthorAggregate(
+        val name: String,
+        var score: Double = 0.0,
+        var bestRank: Int = Int.MAX_VALUE,
+        var bestChart: String = "",
+        val chartTitles: LinkedHashSet<String> = linkedSetOf(),
+        /** 书名 -> (最好名次, 来源榜, 该榜指标文案) */
+        val works: LinkedHashMap<String, Triple<Int, String, String>> = linkedMapOf(),
+        var uid: String = "",
+    )
+
+    /**
+     * 刺猬猫 / 飞卢的聚合作家榜（非官方排名）：
+     * 拉取该平台全部官方作品榜（复用 10 分钟榜单缓存），按作者聚合上榜作品数、最好名次与加权得分，
+     * 产出前 80 位热度作家。刺猬猫作者头像从作者主页抓取并落盘缓存 30 天；飞卢使用首字渐变圆。
+     */
+    suspend fun aggregatedAuthorBoard(platform: RankingPlatform): RankingAuthorBoard? {
+        if (platform != RankingPlatform.CIWEIMIAO && platform != RankingPlatform.FEILU) return null
+        val cacheKey = "agg_v3|${platform.name}"
+        val cachedRaw = authorAggPrefs.getString(cacheKey, null)
+        val cachedAt = authorAggPrefs.getLong("${cacheKey}_at", 0L)
+        val cached = cachedRaw?.let {
+            runCatching { gson.fromJson(it, RankingAuthorBoard::class.java) }.getOrNull()
+        }
+        if (cached != null && System.currentTimeMillis() - cachedAt < authorAggTtlMs) {
+            return cached
+        }
+        val specs = charts(platform)
+        val weights = authorChartWeights[platform] ?: emptyMap()
+        val chartItems: List<Pair<RankChartSpec, List<RankBookItem>>> = coroutineScope {
+            val semaphore = Semaphore(3)
+            specs.map { spec ->
+                async(Dispatchers.IO) {
+                    val items = runCatching {
+                        semaphore.withPermit { fetch(platform, spec.key, "", "male", force = false).items }
+                    }.getOrDefault(emptyList())
+                    spec to items
+                }
+            }.awaitAll()
+        }
+        val map = LinkedHashMap<String, AuthorAggregate>()
+        chartItems.forEach { (spec, items) ->
+            val weight = weights[spec.key] ?: 1.0
+            items.forEachIndexed { index, book ->
+                val author = book.author.trim()
+                if (author.isEmpty()) return@forEachIndexed
+                val rank = (index + 1).coerceIn(1, 100)
+                val agg = map.getOrPut(author) { AuthorAggregate(author) }
+                agg.score += weight * (101 - rank)
+                agg.chartTitles.add(spec.title)
+                if (rank < agg.bestRank) {
+                    agg.bestRank = rank
+                    agg.bestChart = spec.title
+                }
+                val prev = agg.works[book.name]
+                if (prev == null || prev.first > rank) {
+                    agg.works[book.name] = Triple(rank, spec.title, book.metricText)
+                }
+                if (agg.uid.isBlank() && book.authorUid.isNotBlank()) agg.uid = book.authorUid
+            }
+        }
+        if (map.isEmpty()) return cached
+        val ranked = map.values.sortedByDescending { it.score }.take(80)
+        val avatarMap: Map<String, String> = if (platform == RankingPlatform.CIWEIMIAO) {
+            fetchCiweimaoAuthorsAvatars(ranked.mapNotNull { it.uid.takeIf { u -> u.isNotBlank() } })
+        } else {
+            emptyMap()
+        }
+        val authors = ranked.map { agg ->
+            val topWorks = agg.works.entries.sortedBy { it.value.first }.take(8)
+            val bio = buildString {
+                append("据${platform.label}官方全部作品榜自动聚合（非官方排名）：")
+                append("上榜 ${agg.chartTitles.size} 个榜（${agg.chartTitles.joinToString("、")}），")
+                append("共 ${agg.works.size} 部作品上榜，最好成绩第 ${agg.bestRank} 名（${agg.bestChart}）。")
+                val topWork = topWorks.firstOrNull()
+                if (topWork != null) {
+                    append("代表上榜作《${topWork.key}》")
+                    val metric = topWork.value.third
+                    if (metric.isNotBlank()) append("（$metric）")
+                    append("。")
+                }
+            }
+            RankingAuthor(
+                name = agg.name,
+                badge = if (platform == RankingPlatform.CIWEIMIAO) "刺猬猫 · 聚合热度" else "飞卢 · 聚合热度",
+                bio = bio,
+                works = topWorks.map { it.key },
+                title = "上榜 ${agg.chartTitles.size} 榜 · ${agg.works.size} 部作品 · 最高第 ${agg.bestRank} 名",
+                avatar = avatarMap[agg.uid].orEmpty(),
+            )
+        }
+        val board = RankingAuthorBoard(
+            key = if (platform == RankingPlatform.CIWEIMIAO) "ciweimao_agg" else "feilu_agg",
+            title = if (platform == RankingPlatform.CIWEIMIAO) "刺猬猫热度作家榜" else "飞卢热度作家榜",
+            subtitle = "据官方全部作品榜实时聚合 · 非官方排名",
+            authors = authors,
+            description = "把${platform.label}官方全部作品榜（共 ${specs.size} 个榜、每榜前 100 位）按作者聚合：月票/推荐类权重更高，综合上榜作品数、最好名次与加权得分排序，产出 ${authors.size} 位热度作家。本站聚合、非官方榜单，仅供找书参考；点开看作者上榜作品。",
+            accent = if (platform == RankingPlatform.CIWEIMIAO) 0xFFC0267C else 0xFF3A2A1E,
+            accentEnd = if (platform == RankingPlatform.CIWEIMIAO) 0xFFF08BB8 else 0xFFD9A24A,
+            badgeLabel = "本站聚合 · 非官方",
+            footer = "据${platform.label}官方公开作品榜自动聚合（实时更新，非官方排名）",
+        )
+        authorAggPrefs.edit()
+            .putString(cacheKey, gson.toJson(board))
+            .putLong("${cacheKey}_at", System.currentTimeMillis())
+            .apply()
+        return board
+    }
+
+    /** 刺猬猫作者头像：抓作者主页 img#userAvatar 的 data-original，落盘缓存 30 天。 */
+    private suspend fun fetchCiweimaoAuthorsAvatars(uids: List<String>): Map<String, String> = coroutineScope {
+        val semaphore = Semaphore(6)
+        val now = System.currentTimeMillis()
+        uids.distinct().take(40).map { uid ->
+            async(Dispatchers.IO) {
+                val cached = ciweimaoAvatarPrefs.getString(uid, null)
+                val cachedAt = ciweimaoAvatarPrefs.getLong("${uid}_at", 0L)
+                if (cached != null && now - cachedAt < authorAvatarTtlMs) {
+                    return@async uid to cached
+                }
+                val url = runCatching {
+                    semaphore.withPermit {
+                        val html = getText(
+                            "https://www.ciweimao.com/reader/$uid",
+                            UA_DESKTOP,
+                            referer = "https://www.ciweimao.com/",
+                        )
+                        val img = Jsoup.parse(html).selectFirst("img#userAvatar")
+                        val src = img?.attr("data-original").orEmpty()
+                            .ifBlank { img?.attr("src").orEmpty() }
+                        if (src.contains("avatar-default") || src.contains("transparent")) "" else src
+                    }
+                }.getOrDefault("")
+                if (url.isNotBlank()) {
+                    ciweimaoAvatarPrefs.edit().putString(uid, url).putLong("${uid}_at", now).apply()
+                }
+                uid to url
+            }
+        }.awaitAll().toMap()
     }
 
     // ---------------- 书源发现榜兜底 / 书源榜列表 ----------------

@@ -32,6 +32,11 @@ data class RankingState(
     val shelfKeys: Set<String> = emptySet(),
     /** 榜单顺序被手动调整后递增，驱动界面重新取 charts() */
     val chartOrderVersion: Int = 0,
+    /** 刺猬猫 / 飞卢动态作者榜（聚合榜；飞卢另有静态大神作家榜由界面侧拼接） */
+    val authorBoards: List<RankingAuthorBoard> = emptyList(),
+    val authorBoardsLoading: Boolean = false,
+    val authorBoardsPlatform: RankingPlatform? = null,
+    val authorBoardsError: String? = null,
 )
 
 sealed interface RankingEffect {
@@ -119,10 +124,55 @@ class RankingViewModel(
 
     fun selectPlatform(platform: RankingPlatform) {
         val firstChart = repository.charts(platform).first().key
+        authorBoardJob?.cancel()
         _state.update {
-            it.copy(platform = platform, chart = firstChart, category = "", categories = emptyList())
+            it.copy(
+                platform = platform, chart = firstChart, category = "", categories = emptyList(),
+                authorBoards = emptyList(), authorBoardsLoading = false,
+                authorBoardsPlatform = null, authorBoardsError = null,
+            )
         }
         loadCategoriesThenLoad()
+    }
+
+    private var authorBoardJob: Job? = null
+
+    /**
+     * 刺猬猫 / 飞卢作者榜：聚合官方全部作品榜生成热度作家榜。
+     * 结果在 Repository 层缓存 3 小时；同一平台重复进入不重复计算。
+     */
+    fun loadAuthorBoards(platform: RankingPlatform, force: Boolean = false) {
+        if (platform != RankingPlatform.CIWEIMIAO && platform != RankingPlatform.FEILU) return
+        val cur = _state.value
+        if (cur.platform != platform) return
+        if (!force) {
+            if (cur.authorBoardsLoading && cur.authorBoardsPlatform == platform) return
+            if (cur.authorBoardsPlatform == platform && cur.authorBoards.isNotEmpty()) return
+        }
+        authorBoardJob?.cancel()
+        _state.update {
+            it.copy(
+                authorBoards = if (force) it.authorBoards else emptyList(),
+                authorBoardsLoading = true,
+                authorBoardsPlatform = platform,
+                authorBoardsError = null,
+            )
+        }
+        authorBoardJob = viewModelScope.launch {
+            val result = runCatching { repository.aggregatedAuthorBoard(platform) }
+            val board = result.getOrNull()
+            _state.update { s ->
+                if (s.platform != platform) s
+                else s.copy(
+                    authorBoards = listOfNotNull(board),
+                    authorBoardsLoading = false,
+                    authorBoardsPlatform = platform,
+                    authorBoardsError = if (board == null) {
+                        result.exceptionOrNull()?.message ?: "作家榜聚合失败，请稍后重试"
+                    } else null,
+                )
+            }
+        }
     }
 
     fun selectChart(chart: String) {
