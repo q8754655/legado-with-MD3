@@ -101,7 +101,7 @@ class RankingRepository(
             RankChartSpec("yuepiao", "月票榜", "官方 100 位 · 按当月月票数排序"),
             RankChartSpec("hotsales", "畅销榜", "官方 100 位 · 按销售热度排序"),
             RankChartSpec("readindex", "阅读榜", "官方 100 位 · 按阅读指数排序"),
-            RankChartSpec("recom", "推荐榜", "官方 100 位 · 按读者推荐排序"),
+            RankChartSpec("rec", "推荐榜", "官方 100 位 · 按读者推荐排序"),
             RankChartSpec("collect", "收藏榜", "官方 100 位 · 按收藏量排序"),
             RankChartSpec("newbook", "新书榜", "官方 100 位 · 新书人气排序"),
             RankChartSpec("update", "更新榜", "官方 100 位 · 按更新活跃度排序"),
@@ -603,7 +603,7 @@ class RankingRepository(
         "yuepiao" -> listOf("月票")
         "hotsales" -> listOf("畅销")
         "readindex" -> listOf("阅读", "点击")
-        "recom" -> listOf("推荐")
+        "rec", "recom" -> listOf("推荐")
         "collect" -> listOf("收藏")
         "newbook" -> listOf("新书")
         "update" -> listOf("更新")
