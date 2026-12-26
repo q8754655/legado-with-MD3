@@ -211,7 +211,7 @@ class RankingRepository(
     // ---------------- 缓存 + 入口 ----------------
 
     private fun cacheKey(platform: RankingPlatform, chart: String, category: String, gender: String) =
-        "c2|${platform.name}|$chart|$category|$gender"
+        "c3|${platform.name}|$chart|$category|$gender"
 
     suspend fun fetch(
         platform: RankingPlatform,
@@ -546,17 +546,18 @@ class RankingRepository(
                 val title = a.attr("title").ifBlank { a.text() }.trim()
                 if (title.isBlank() || map.containsKey(id)) return@itemLoop
                 val author = item.selectFirst(".TwoBox02_09 a")?.text()?.trim().orEmpty()
-                val category = item.selectFirst(".TwoBox02_05 a")?.text()?.trim().orEmpty()
+                // 第 2 个 TwoBox02_05 是信息条：「分类|月票：870|字数：123万|日期：25日新」
+                val metaBox = item.select(".TwoBox02_05").getOrNull(1)
+                val metaParts = metaBox?.text().orEmpty()
+                    .split("|").map { it.trim() }.filter { it.isNotBlank() }
+                val category = metaParts.firstOrNull { !it.contains("：") }.orEmpty()
                 val intro = item.selectFirst(".TwoBox02_06 a")?.text()?.trim().orEmpty()
                 val cover = item.selectFirst(".TwoBox02_03 img")?.let { img ->
                     img.attr("data-original").ifBlank { img.attr("src") }
                 }.orEmpty().let { if (it.startsWith("//")) "https:$it" else it }
-                val metric = item.select(".TwoBox02_05 span")
-                    .map { it.text().trim() }
-                    .firstOrNull { s ->
-                        s.contains("：") &&
-                            !s.startsWith("字数") && !s.startsWith("日期") && !s.startsWith("最新章节")
-                    }.orEmpty()
+                val metric = metaParts.firstOrNull { s ->
+                    s.contains("：") && !s.startsWith("字数") && !s.startsWith("日期")
+                }.orEmpty()
                 map[id] = RankBookItem(
                     id = "feilu:$id",
                     platform = RankingPlatform.FEILU,
