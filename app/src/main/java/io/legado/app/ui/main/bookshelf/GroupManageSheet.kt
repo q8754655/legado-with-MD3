@@ -7,21 +7,26 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
@@ -33,6 +38,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -214,6 +226,34 @@ fun GroupManageSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    item(key = "group_manage_hint", span = { GridItemSpan(maxLineSpan) }) {
+                        val shown = listData.count { it.show }
+                        Column(
+                            Modifier.fillMaxWidth().padding(bottom = 2.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AppText(
+                                    text = "共 ${listData.size} 个频道 / 分组",
+                                    style = LegadoTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Spacer(Modifier.padding(horizontal = 3.dp))
+                                AppText(
+                                    text = "· $shown 个显示在书架频道栏",
+                                    style = LegadoTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            AppText(
+                                text = "长按卡片拖动排序 · 点名称编辑 · 右侧开关控制是否出现在频道栏",
+                                style = LegadoTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     itemsIndexed(listData, key = { _, group -> group.groupId }) { index, group ->
                         val manageNameInfo = remember(group) { group.getManageName(context) }
                         GroupManageGridItem(
@@ -229,7 +269,14 @@ fun GroupManageSheet(
                                 viewModel.upGroup(*updatedGroups.toTypedArray())
                             },
                             title = group.groupName.ifBlank { manageNameInfo.suffix.orEmpty() },
-                            subtitle = if (group.groupName.isNotBlank()) manageNameInfo.suffix else null,
+                            subtitle = if (group.groupName.isNotBlank()) {
+                                listOfNotNull(
+                                    manageNameInfo.suffix,
+                                    if (group.groupId < 0) "内置分组" else "自定义分组",
+                                ).joinToString(" · ")
+                            } else {
+                                if (group.groupId < 0) "内置分组" else "自定义分组"
+                            },
                             isEnabled = group.show,
                             onEnabledChange = { isChecked ->
                                 viewModel.upGroup(group.copy(show = isChecked))
@@ -329,44 +376,80 @@ private fun LazyGridItemScope.GroupManageGridItem(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column() {
-                    Row(
-                        modifier = Modifier.clickable(
-                            onClick = onClickEdit
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.tertiary,
+                                )
+                            )
                         ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        text = title.take(1).ifBlank { "#" },
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                    )
+                }
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.clickable(onClick = onClickEdit),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         AppText(
                             text = title,
                             style = LegadoTheme.typography.titleSmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         AppIcon(
-                            modifier = Modifier
-                                .size(12.dp),
+                            modifier = Modifier.size(12.dp),
                             imageVector = AppIcons.Edit,
-                            contentDescription = stringResource(R.string.edit)
+                            contentDescription = stringResource(R.string.edit),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (!subtitle.isNullOrBlank()) {
                         AppText(
                             text = subtitle,
                             style = LegadoTheme.typography.bodySmall,
-                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                TinySwitch(
-                    checked = isEnabled,
-                    onCheckedChange = onEnabledChange
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    TinySwitch(
+                        checked = isEnabled,
+                        onCheckedChange = onEnabledChange
+                    )
+                    AppText(
+                        text = if (isEnabled) "显示" else "隐藏",
+                        style = LegadoTheme.typography.bodySmall,
+                        fontSize = 9.sp,
+                        color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.padding(horizontal = 2.dp))
+                Icon(
+                    imageVector = Icons.Default.DragHandle,
+                    contentDescription = "长按拖动排序",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(18.dp),
                 )
             }
 

@@ -997,6 +997,7 @@ fun BookshelfScreen(
                             add(AppAction("folder_view", if (bookGroupStyle == 2) "退出文件夹视图" else "文件夹视图", icon = AppIcons.leadingOrNull(Icons.Outlined.Folder)))
                             add(AppAction("layout", stringResource(R.string.layout_setting), icon = AppIcons.leadingOrNull(Icons.Default.GridView)))
                             add(AppAction("group_manage", stringResource(R.string.group_manage), icon = AppIcons.leadingOrNull(Icons.Outlined.ViewCarousel)))
+                            add(AppAction("duplicate_cleanup", "清理重复本地书", icon = AppIcons.leadingOrNull(AppIcons.Check)))
                             add(AppAction("add_url", stringResource(R.string.add_url), icon = AppIcons.leadingOrNull(Icons.Default.Link)))
                             add(AppAction("selection_mode", stringResource(R.string.selection_mode), icon = AppIcons.leadingOrNull(Icons.Default.Edit)))
                             add(AppAction("bookshelf_management", stringResource(R.string.bookshelf_management), icon = AppIcons.leadingOrNull(Icons.Default.Bookmarks)))
@@ -1021,6 +1022,7 @@ fun BookshelfScreen(
                                     )
                                     "layout" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.ConfigSheet))
                                     "group_manage" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                                    "duplicate_cleanup" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.DuplicateCleanupSheet))
                                     "add_url" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.AddUrlDialog))
                                     "selection_mode" -> toggleEditMode()
                                     "bookshelf_management" -> {
@@ -2049,6 +2051,11 @@ private fun BookshelfOverlays(
 
     GroupManageSheet(
         show = activeOverlay == BookshelfOverlay.GroupManageSheet,
+        onDismissRequest = { onIntent(BookshelfIntent.DismissOverlay) }
+    )
+
+    DuplicateCleanupSheet(
+        show = activeOverlay == BookshelfOverlay.DuplicateCleanupSheet,
         onDismissRequest = { onIntent(BookshelfIntent.DismissOverlay) }
     )
 

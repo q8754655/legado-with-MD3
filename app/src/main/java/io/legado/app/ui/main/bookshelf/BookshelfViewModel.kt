@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -117,6 +118,8 @@ class BookshelfViewModel(
     private val searchModeFlow = MutableStateFlow(false)
     private val loadingTextFlow = MutableStateFlow<String?>(null)
     private val activeOverlayFlow = MutableStateFlow<BookshelfOverlay?>(null)
+    private val localDuplicatesFlow = MutableStateFlow<List<LocalDuplicateGroup>?>(null)
+    val localDuplicates: StateFlow<List<LocalDuplicateGroup>?> = localDuplicatesFlow
 
     /** 就地展开的系列名；放 ViewModel 才能在跳阅读器返回后保住 */
     private val expandedSeriesFlow = MutableStateFlow<String?>(null)
@@ -1239,6 +1242,59 @@ class BookshelfViewModel(
         viewModelScope.launch {
             val book = bookRepository.getBook(bookUrl) ?: return@launch
             bookRepository.update(book.copy(isPinned = !book.isPinned))
+        }
+    }
+
+    /** 扫描书架上同一本地文件被不同路径重复导入的记录。 */
+    fun scanLocalDuplicates() {
+        localDuplicatesFlow.value = null
+        execute {
+            val all = bookRepository.getAllBooks().first()
+            findDuplicateLocalBooks(all)
+        }.onSuccess {
+            localDuplicatesFlow.value = it
+        }.onError {
+            localDuplicatesFlow.value = emptyList()
+            showMessage("扫描重复书籍失败\n" + it.localizedMessage)
+        }
+    }
+
+    /** 一键清理：保留每个文件进度/章节最完整的一条，其余记录从书架移除（不删原文件）。 */
+    fun cleanupLocalDuplicates() {
+        val groups = localDuplicatesFlow.value.orEmpty()
+        if (groups.isEmpty()) return
+        execute {
+            var removed = 0
+            for (g in groups) {
+                val kept = bookRepository.getBook(g.keep.bookUrl)
+                if (kept == null) {
+                    removed += deleteBooksUseCase.execute(
+                        g.duplicates.map { it.bookUrl }.toSet(), false
+                    ).size
+                    continue
+                }
+                var merged = kept
+                val dupUrls = mutableListOf<String>()
+                for (dup in g.duplicates) {
+                    dupUrls += dup.bookUrl
+                    val d = bookRepository.getBook(dup.bookUrl) ?: continue
+                    merged = merged.copy(
+                        group = merged.group or d.group,
+                        isPinned = merged.isPinned || d.isPinned,
+                        isPrivate = merged.isPrivate || d.isPrivate,
+                        canUpdate = merged.canUpdate || d.canUpdate,
+                        disableReadRecord = merged.disableReadRecord && d.disableReadRecord,
+                    )
+                }
+                if (merged != kept) bookRepository.update(merged)
+                removed += deleteBooksUseCase.execute(dupUrls.toSet(), false).size
+            }
+            removed
+        }.onSuccess { count ->
+            localDuplicatesFlow.value = emptyList()
+            showMessage("已清理 $count 条重复记录，手机里的原文件已保留")
+        }.onError {
+            showMessage("清理重复记录失败\n" + it.localizedMessage)
         }
     }
 

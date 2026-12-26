@@ -1,6 +1,7 @@
 package io.legado.app.data.repository
 
 import android.content.Context
+import android.net.Uri
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.help.http.BackstageWebView
@@ -55,6 +56,18 @@ object AuthorProfileRepository {
             if (author.isBlank()) return@withContext AuthorProfile()
 
             val appContext = context.applicationContext
+            val preOverride = loadOverride(appContext, author)
+            if (preOverride.bio.isNotBlank() && preOverride.avatarPath.isNotBlank() &&
+                java.io.File(preOverride.avatarPath).exists()
+            ) {
+                return@withContext AuthorProfile(
+                    author = author,
+                    avatar = preOverride.avatarPath,
+                    bio = preOverride.bio,
+                    source = "manual",
+                    fetchedAt = System.currentTimeMillis(),
+                )
+            }
             val key = cacheKey(author)
             val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val cached = readCache(prefs, key, author)?.let { old ->
@@ -97,18 +110,80 @@ object AuthorProfileRepository {
 
     suspend fun load(context: Context, author: String, books: List<Book>): AuthorProfile =
         withContext(IO) {
+            val override = loadOverride(context, author)
             val p = loadRaw(context, author, books)
+            val mergedBio = override.bio.takeIf { it.isNotBlank() } ?: p.bio
+            val manualAvatar = override.avatarPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
+            if (manualAvatar != null) {
+                return@withContext p.copy(bio = mergedBio, avatar = manualAvatar, source = "manual")
+            }
             val url = p.avatar
-            if (url.isBlank() || !url.startsWith("http")) return@withContext p
+            if (url.isBlank() || !url.startsWith("http")) return@withContext p.copy(bio = mergedBio)
             val local = downloadAvatarFile(context, url, p.author.ifBlank { author })
             if (local == null) {
                 Log.d("AuthorProfile", "avatar download failed, keep placeholder")
-                p.copy(avatar = "")
+                p.copy(avatar = "", bio = mergedBio)
             } else {
                 Log.d("AuthorProfile", "avatar saved=" + local.absolutePath)
-                p.copy(avatar = local.absolutePath)
+                p.copy(avatar = local.absolutePath, bio = mergedBio)
             }
         }
+
+    // ---------------- 应用内手动补充的作者资料（优先于自动抓取） ----------------
+
+    data class AuthorProfileOverride(
+        val bio: String = "",
+        val avatarPath: String = "",
+        val updatedAt: Long = 0L,
+    )
+
+    private const val OVERRIDE_PREFS = "author_profile_overrides_v1"
+
+    private fun overrideKey(author: String): String = cacheKey(author)
+
+    fun loadOverride(context: Context, author: String): AuthorProfileOverride {
+        if (author.isBlank()) return AuthorProfileOverride()
+        val prefs = context.applicationContext.getSharedPreferences(OVERRIDE_PREFS, Context.MODE_PRIVATE)
+        val key = overrideKey(author)
+        return AuthorProfileOverride(
+            bio = prefs.getString("bio_$key", "").orEmpty(),
+            avatarPath = prefs.getString("avatar_$key", "").orEmpty(),
+            updatedAt = prefs.getLong("at_$key", 0L),
+        )
+    }
+
+    fun saveOverride(context: Context, author: String, bio: String, avatarPath: String) {
+        if (author.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(OVERRIDE_PREFS, Context.MODE_PRIVATE)
+        val key = overrideKey(author)
+        prefs.edit()
+            .putString("bio_$key", bio.trim())
+            .putString("avatar_$key", avatarPath)
+            .putLong("at_$key", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun saveAvatarFromUri(context: Context, author: String, uri: Uri): String? = runCatching {
+        val dir = java.io.File(context.applicationContext.filesDir, "author_avatars")
+        if (!dir.exists()) dir.mkdirs()
+        val file = java.io.File(dir, "manual_" + overrideKey(author) + ".img")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        } ?: return@runCatching null
+        if (file.length() > 0 && isDecodableImage(file)) file.absolutePath else {
+            file.delete()
+            null
+        }
+    }.onFailure { Log.d("AuthorProfile", "manual avatar err=" + it.message) }.getOrNull()
+
+    fun clearOverride(context: Context, author: String) {
+        if (author.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(OVERRIDE_PREFS, Context.MODE_PRIVATE)
+        val key = overrideKey(author)
+        val old = prefs.getString("avatar_$key", null)
+        prefs.edit().remove("bio_$key").remove("avatar_$key").remove("at_$key").apply()
+        if (!old.isNullOrBlank()) runCatching { java.io.File(old).takeIf { it.name.startsWith("manual_") }?.delete() }
+    }
 
     private fun downloadAvatarFile(context: Context, url: String, author: String): java.io.File? {
         return runCatching {

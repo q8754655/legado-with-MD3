@@ -1,8 +1,12 @@
 package io.legado.app.ui.book.author
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,10 +31,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +67,7 @@ import io.legado.app.data.repository.AuthorProfile
 import io.legado.app.data.repository.AuthorProfileRepository
 import io.legado.app.help.book.isLocal
 import io.legado.app.ui.main.rankings.RankingAuthors
+import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.image.cover.BookshelfCover
 import kotlinx.coroutines.flow.first
 import java.io.File
@@ -89,11 +96,14 @@ fun AuthorBooksRouteScreen(
     val books = remember(rawBooks) { dedupeAuthorBooks(rawBooks) }
     var profile by remember(author) { mutableStateOf(AuthorProfile(author = author)) }
     var loading by remember(author) { mutableStateOf(true) }
+    var reloadKey by remember(author) { mutableStateOf(0) }
+    var showEditProfile by remember(author) { mutableStateOf(false) }
+    var manualEdited by remember(author) { mutableStateOf(false) }
 
     // 作者资料（头像/简介）不依赖"书架里有没有他的书"：网络书详情页点进来的作者也可能不在书架，
     // 这时照样去查资料（有 7 天缓存 + 失败退避，多次进出不会反复抓）。
     // key 只跟 author 走：书架列表变化时不重复触发。
-    LaunchedEffect(author) {
+    LaunchedEffect(author, reloadKey) {
         loading = true
         val shelfBooks = runCatching {
             booksRepository.flowByAuthor(author).first()
@@ -101,6 +111,11 @@ fun AuthorBooksRouteScreen(
         profile = runCatching {
             AuthorProfileRepository.load(context, author, shelfBooks)
         }.getOrDefault(AuthorProfile(author = author))
+        manualEdited = runCatching {
+            AuthorProfileRepository.loadOverride(context, author).let {
+                it.bio.isNotBlank() || it.avatarPath.isNotBlank()
+            }
+        }.getOrDefault(false)
         loading = false
     }
 
@@ -178,6 +193,8 @@ fun AuthorBooksRouteScreen(
                     loading = loading,
                     accent = accent,
                     accentEnd = accentEnd,
+                    manualEdited = manualEdited,
+                    onEditProfile = { showEditProfile = true },
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -334,6 +351,164 @@ fun AuthorBooksRouteScreen(
                 }
             }
         }
+        if (showEditProfile) {
+            AuthorProfileEditSheet(
+                author = author,
+                currentAvatar = profile.avatar,
+                onDismissRequest = { showEditProfile = false },
+                onSaved = {
+                    showEditProfile = false
+                    reloadKey += 1
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthorProfileEditSheet(
+    author: String,
+    currentAvatar: String,
+    onDismissRequest: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val initial = remember(author) { AuthorProfileRepository.loadOverride(context, author) }
+    var bio by remember(author) { mutableStateOf(initial.bio) }
+    var avatarPath by remember(author) { mutableStateOf(initial.avatarPath) }
+    var saving by remember(author) { mutableStateOf(false) }
+    val previewAvatar = avatarPath.ifBlank { currentAvatar }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val saved = AuthorProfileRepository.saveAvatarFromUri(context, author, uri)
+            if (saved != null) {
+                avatarPath = saved
+            } else {
+                android.widget.Toast.makeText(context, "图片读取失败，请换一张试试", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    AppModalBottomSheet(
+        show = true,
+        onDismissRequest = onDismissRequest,
+        title = "编辑作者资料 · $author",
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(68.dp).clip(CircleShape).background(Color(0xFF334155)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(author.take(1), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    if (previewAvatar.isNotBlank()) {
+                        AsyncImage(
+                            model = if (previewAvatar.startsWith("/")) File(previewAvatar) else previewAvatar,
+                            contentDescription = author,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Surface(
+                        onClick = { picker.launch("image/*") },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Text(
+                            "从相册选择照片",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                    if (avatarPath.isNotBlank()) {
+                        Surface(
+                            onClick = { avatarPath = "" },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                "清除手动照片",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                "自动抓取不到时，可在这里粘贴官方简介或补充作者照片；手动内容优先显示，并保存在本机。",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 16.sp,
+            )
+            OutlinedTextField(
+                value = bio,
+                onValueChange = { bio = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("作者简介") },
+                placeholder = { Text("粘贴官方简介，或写下这位作者的介绍…") },
+                minLines = 4,
+                maxLines = 8,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (initial.bio.isNotBlank() || initial.avatarPath.isNotBlank()) {
+                    Surface(
+                        onClick = {
+                            AuthorProfileRepository.clearOverride(context, author)
+                            onSaved()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            "恢复自动抓取",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    onClick = {
+                        if (!saving) {
+                            saving = true
+                            runCatching {
+                                if (bio.isBlank() && avatarPath.isBlank()) {
+                                    AuthorProfileRepository.clearOverride(context, author)
+                                } else {
+                                    AuthorProfileRepository.saveOverride(context, author, bio, avatarPath)
+                                }
+                            }.onFailure {
+                                saving = false
+                                android.widget.Toast.makeText(context, "保存失败：${it.message}", android.widget.Toast.LENGTH_SHORT).show()
+                            }.onSuccess {
+                                onSaved()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Text(
+                        "保存资料",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -347,6 +522,8 @@ private fun AuthorHeroCard(
     loading: Boolean,
     accent: Color,
     accentEnd: Color,
+    manualEdited: Boolean,
+    onEditProfile: () -> Unit,
 ) {
     var bioExpanded by remember(bio) { mutableStateOf(false) }
     val canExpand = bio.length > 96 || bio.count { it == '\n' } >= 3
@@ -441,6 +618,32 @@ private fun AuthorHeroCard(
                                 fontSize = 10.sp,
                             )
                         }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    onClick = onEditProfile,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White.copy(alpha = 0.18f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(11.dp),
+                            tint = Color.White,
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (manualEdited) "已补充 · 编辑" else "编辑资料",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

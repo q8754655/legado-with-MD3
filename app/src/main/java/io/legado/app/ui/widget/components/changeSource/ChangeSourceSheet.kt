@@ -5,12 +5,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
@@ -29,13 +33,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.Surface
 import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.Book
@@ -303,6 +314,64 @@ fun ChangeSourceSheet(
             ),
         ),
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 46.dp, height = 62.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                LegadoTheme.colorScheme.primary,
+                                LegadoTheme.colorScheme.tertiary,
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(
+                    text = oldBook.name.take(1).ifBlank { "书" },
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 22.sp,
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                AppText(
+                    text = oldBook.name,
+                    style = LegadoTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                AppText(
+                    text = oldBook.author.ifBlank { "佚名" } + " · 当前来源",
+                    style = LegadoTheme.typography.bodySmall,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                ) {
+                    AppText(
+                        text = oldBook.originName.ifBlank { "未知来源" },
+                        style = LegadoTheme.typography.labelSmallEmphasized,
+                        color = LegadoTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
         AppTextField(
             value = searchQuery,
             backgroundColor = LegadoTheme.colorScheme.surface,
@@ -310,18 +379,35 @@ fun ChangeSourceSheet(
                 searchQuery = it
                 viewModel.screen(it)
             },
-            label = stringResource(R.string.screen),
+            label = "搜索书源 / 分组 / 最新章节",
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         if (isSearching) {
-            AppLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Spacer(modifier = Modifier.height(8.dp))
-            AppText(
-                text = "${progress.first} / ${viewModel.totalSourceCount} · ${items.size}",
-                style = LegadoTheme.typography.bodySmall
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = LegadoTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AppLinearProgressIndicator(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        AppText(
+                            text = "${progress.first} / ${viewModel.totalSourceCount}",
+                            style = LegadoTheme.typography.labelSmallEmphasized,
+                            color = LegadoTheme.colorScheme.primary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    AppText(
+                        text = "正在并发搜索全部书源并比对目录 · 已找到 ${items.size} 个来源",
+                        style = LegadoTheme.typography.bodySmall,
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
         if (items.isNotEmpty() && !isSearching) {
@@ -332,15 +418,14 @@ fun ChangeSourceSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AppText(
-                    text = "共 ${items.size} 个来源",
-                    style = LegadoTheme.typography.labelMedium,
-                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    text = "找到 ${items.size} 个可用来源",
+                    style = LegadoTheme.typography.labelLargeEmphasized,
                     modifier = Modifier.weight(1f),
                 )
                 AppText(
-                    text = "当前：${oldBook.originName.ifBlank { "未知来源" }}",
-                    style = LegadoTheme.typography.labelMedium,
-                    color = LegadoTheme.colorScheme.primary,
+                    text = "点任意结果即可切换",
+                    style = LegadoTheme.typography.labelSmallEmphasized,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
@@ -349,11 +434,11 @@ fun ChangeSourceSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 40.dp),
+                    .padding(vertical = 36.dp),
                 contentAlignment = Alignment.Center
             ) {
                 EmptyMessage(
-                    message = stringResource(R.string.search_empty)
+                    message = if (isSearching) "正在搜索，结果会陆续出现在这里…" else stringResource(R.string.search_empty)
                 )
             }
         } else {
@@ -365,8 +450,12 @@ fun ChangeSourceSheet(
                     val bookScore by remember(item.origin, item.name, item.author) {
                         viewModel.bookScoreFlow(item)
                     }.collectAsStateWithLifecycle()
+                    val isCurrent = item.bookUrl == oldBook.bookUrl
                     SelectionItemCard(
                         title = item.originName,
+                        subtitle = item.getDisplayLastChapterTitle()
+                            .takeIf { it.isNotBlank() }
+                            ?.let { "最新：$it" },
                         containerColor = LegadoTheme.colorScheme.onSheetContent,
                         selectedContainerColor = LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
                         leadingContent = {
@@ -380,52 +469,46 @@ fun ChangeSourceSheet(
                             )
                         },
                         supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                AppText(
-                                    text = item.author,
-                                    style = LegadoTheme.typography.labelLargeEmphasized
-                                )
-                                AppText(
-                                    text = item.getDisplayLastChapterTitle(),
-                                    style = LegadoTheme.typography.labelMediumEmphasized
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (bookScore > 0) {
-                                        AppText(
-                                            text = "置顶",
-                                            style = LegadoTheme.typography.labelSmallEmphasized,
-                                            color = LegadoTheme.colorScheme.primary,
-                                        )
+                                    AppText(
+                                        text = item.author.ifBlank { "佚名" },
+                                        style = LegadoTheme.typography.labelMediumEmphasized,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (isCurrent) {
+                                        SourceChip("当前来源", LegadoTheme.colorScheme.primary)
                                     }
+                                    if (bookScore > 0) {
+                                        SourceChip("置顶", LegadoTheme.colorScheme.primary)
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     if (item.respondTime > 0) {
-                                        AppText(
+                                        SourceChip(
                                             text = "响应 ${item.respondTime} ms",
-                                            style = LegadoTheme.typography.labelSmallEmphasized,
                                             color = if (item.respondTime <= 3000) LegadoTheme.colorScheme.primary else LegadoTheme.colorScheme.onSurfaceVariant,
                                         )
                                     } else if (!isSearching) {
-                                        AppText(
-                                            text = "响应超时",
-                                            style = LegadoTheme.typography.labelSmallEmphasized,
-                                            color = LegadoTheme.colorScheme.error,
-                                        )
+                                        SourceChip("响应超时", LegadoTheme.colorScheme.error)
                                     }
                                     item.chapterWordCountText?.takeIf { loadWordCount }?.let {
-                                        AppText(
-                                            text = it,
-                                            style = LegadoTheme.typography.labelSmallEmphasized,
-                                            color = LegadoTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        SourceChip(it, LegadoTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
                         },
-                        isSelected = item.bookUrl == oldBook.bookUrl,
+                        isSelected = isCurrent,
                         onToggleSelection = {
-                            if (item.bookUrl != oldBook.bookUrl) {
+                            if (!isCurrent) {
                                 if (!item.sameBookTypeLocal(oldBook.type)) {
                                     mismatchBook = item
                                 } else if (canAddAsNew) {
@@ -627,5 +710,19 @@ fun ChangeSourceSheet(
             viewModel.applyScopeSelection(selection)
             showFilterSheet = false
         }
+    )
+}
+
+@Composable
+private fun SourceChip(text: String, color: Color) {
+    AppText(
+        text = text,
+        style = LegadoTheme.typography.labelSmallEmphasized,
+        color = color,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(color.copy(alpha = 0.11f))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
