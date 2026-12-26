@@ -1,32 +1,38 @@
 package io.legado.app.ui.book.author
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,27 +42,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.flow.first
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.data.repository.AuthorBooksRepository
 import io.legado.app.data.repository.AuthorProfile
 import io.legado.app.data.repository.AuthorProfileRepository
+import io.legado.app.help.book.isLocal
+import io.legado.app.ui.main.rankings.RankingAuthors
 import io.legado.app.ui.widget.components.image.cover.BookshelfCover
+import kotlinx.coroutines.flow.first
+import java.io.File
 
 /**
- * 作者作品页：作者头像/简介 + 该作者全部书架书籍封面网格。
- * 点击作者由详情页直接进这里，不再落到搜索页。
+ * 作者主页（书籍详情页点作者进入）：
+ * - 沿用作者榜/十二天王的档案语言：渐变主视觉卡 + 头像 + 称号徽章 + 展开简介；
+ * - 本地书与网文书统一展示：作品卡标出「本地 · EPUB / 来源名」，附进度条与已读章节；
+ * - 若作者在作者榜资料库里（如白金/大神/金番/十二天王），自动补全称号与代表作，
+ *   代表作可点按直接在已启用书源里搜索；书架外的作品也能一键搜。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthorBooksRouteScreen(
     author: String,
@@ -76,7 +92,6 @@ fun AuthorBooksRouteScreen(
     // key 只跟 author 走：书架列表变化时不重复触发。
     LaunchedEffect(author) {
         loading = true
-        // 直接取一次当前书架同作者书：LaunchedEffect 闭包里捕获的 books 可能还是首帧的空列表
         val shelfBooks = runCatching {
             booksRepository.flowByAuthor(author).first()
         }.getOrDefault(emptyList())
@@ -86,43 +101,159 @@ fun AuthorBooksRouteScreen(
         loading = false
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(text = author.ifBlank { stringResource(R.string.author) }) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 116.dp),
+    val curated = remember(author) { RankingAuthors.findAuthor(author.trim()) }
+    val board = remember(author) {
+        RankingAuthors.allBoards().firstOrNull { b -> b.authors.any { it.name == author.trim() } }
+    }
+    val accent = board?.let { Color(it.accent) } ?: Color(0xFF243B55)
+    val accentEnd = board?.let { Color(it.accentEnd) } ?: Color(0xFF5B86C9)
+    val bioText = profile.bio.ifBlank { curated?.bio.orEmpty() }
+    val localCount = books.count { it.isLocal }
+    val webCount = books.size - localCount
+    val totalChapters = books.sumOf { it.totalChapterNum.coerceAtLeast(0) }
+    val readCount = books.count { it.durChapterIndex > 0 || it.durChapterPos > 0 || !it.durChapterTitle.isNullOrBlank() }
+    val shelfNames = remember(books) { books.map { it.name.trim() }.toSet() }
+    val extraWorks = remember(curated, shelfNames) {
+        curated?.works.orEmpty().filter { it.isNotBlank() && it.trim() !in shelfNames }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+    ) {
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                AuthorHeader(
-                    author = author,
-                    avatar = profile.avatar,
-                    count = books.size,
-                    bio = profile.bio,
-                    loading = loading,
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "作者主页",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = curated?.badge?.takeIf { it.isNotBlank() } ?: "作品 · 简介 · 代表作",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                AuthorHeroCard(
+                    author = author,
+                    avatar = profile.avatar,
+                    bio = bioText,
+                    curatedTitle = curated?.title.orEmpty(),
+                    curatedBadge = curated?.badge.orEmpty(),
+                    loading = loading,
+                    accent = accent,
+                    accentEnd = accentEnd,
+                )
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AuthorStatCell("书架作品", "${books.size} 部", Modifier.weight(1f))
+                    AuthorStatCell("本地 / 网文", "$localCount / $webCount", Modifier.weight(1f))
+                    AuthorStatCell("累计章节", if (totalChapters > 10000) "${totalChapters / 10000}.${(totalChapters % 10000) / 1000} 万" else "$totalChapters", Modifier.weight(1f))
+                }
+            }
+            if (extraWorks.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "代表作",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "点按在书源中搜索",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            extraWorks.forEach { work ->
+                                Surface(
+                                    onClick = { onSearchAuthor(work) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = accent.copy(alpha = 0.09f),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
+                                ) {
+                                    Text(
+                                        text = "《$work》",
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "书架里的作品",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "共 ${books.size} 部" + if (readCount > 0) " · 已读 $readCount 部" else "",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (books.isEmpty() && !loading) {
-                item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(vertical = 26.dp, horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
@@ -130,34 +261,202 @@ fun AuthorBooksRouteScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = { onSearchAuthor(author) }) {
-                            Text("搜索「$author」的书籍")
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            onClick = { onSearchAuthor(author) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = accent,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = Color.White,
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "搜索「$author」的书籍",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }
             }
             items(books, key = { it.bookUrl }) { book ->
-                Column(
-                    modifier = Modifier.clickable { onOpenBook(book) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                AuthorBookCard(book = book, onClick = { onOpenBook(book) })
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    onClick = { onSearchAuthor(author) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 ) {
-                    BookshelfCover(
-                        name = book.name,
-                        author = book.author,
-                        path = book.getDisplayCover(),
-                        sourceOrigin = book.origin,
-                        bookUrl = book.bookUrl,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(0.75f),
-                    )
+                    Row(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = accent,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "在书源中搜索「$author」的更多作品",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthorHeroCard(
+    author: String,
+    avatar: String,
+    bio: String,
+    curatedTitle: String,
+    curatedBadge: String,
+    loading: Boolean,
+    accent: Color,
+    accentEnd: Color,
+) {
+    var bioExpanded by remember(bio) { mutableStateOf(false) }
+    val canExpand = bio.length > 96 || bio.count { it == '\n' } >= 3
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF12161D), accent, accentEnd)
+                )
+            )
+            .padding(16.dp),
+    ) {
+        // 首字暗纹
+        Text(
+            text = author.take(1),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+            color = Color.White.copy(alpha = 0.08f),
+            fontSize = 76.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+        )
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        text = book.name,
-                        modifier = Modifier.padding(top = 5.dp),
-                        maxLines = 2,
+                        text = author.take(1).ifBlank { "作" },
+                        color = Color.White,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Black,
+                    )
+                    if (avatar.isNotBlank()) {
+                        AsyncImage(
+                            model = if (avatar.startsWith("/")) File(avatar) else avatar,
+                            contentDescription = author,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = author,
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (curatedTitle.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = curatedTitle,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (curatedBadge.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White.copy(alpha = 0.20f),
+                            ) {
+                                Text(
+                                    text = curatedBadge,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        if (loading && bio.isBlank()) {
+                            Text(
+                                text = "正在获取作者资料…",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            if (bio.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = bio,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = canExpand) { bioExpanded = !bioExpanded },
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                    overflow = if (bioExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                )
+                if (canExpand) {
+                    Text(
+                        text = if (bioExpanded) "收起 ▲" else "展开全部 ▼",
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(top = 3.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { bioExpanded = !bioExpanded }
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                        color = Color.White.copy(alpha = 0.80f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
@@ -166,114 +465,125 @@ fun AuthorBooksRouteScreen(
 }
 
 @Composable
-private fun AuthorHeader(
-    author: String,
-    avatar: String,
-    count: Int,
-    bio: String,
-    loading: Boolean = false,
-) {
+private fun AuthorStatCell(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(vertical = 9.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        var showAvatarDialog by remember { mutableStateOf(false) }
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .clickable(enabled = avatar.isNotBlank()) { showAvatarDialog = true },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (avatar.isNotBlank()) {
-                AsyncImage(
-                    model = if (avatar.startsWith("/")) java.io.File(avatar) else avatar,
-                    contentDescription = author,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
-                Text(
-                    text = author.take(1).ifBlank { stringResource(R.string.author).take(1) },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-        }
         Text(
-            text = author,
-            modifier = Modifier.padding(top = 8.dp),
-            style = MaterialTheme.typography.titleMedium,
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        Spacer(Modifier.height(1.dp))
         Text(
-            text = "书架作品 · $count",
-            modifier = Modifier.padding(top = 2.dp),
-            style = MaterialTheme.typography.bodySmall,
+            text = label,
+            fontSize = 9.5.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
-        if (loading && bio.isBlank()) {
-            Text(
-                text = "正在获取作者信息…",
-                modifier = Modifier.padding(top = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        var bioExpanded by remember(bio) { mutableStateOf(false) }
-        if (bio.isNotBlank()) {
-            Text(
-                text = bio,
+    }
+}
+
+@Composable
+private fun AuthorBookCard(book: Book, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val local = book.isLocal
+    val format = book.originName.substringAfterLast('.', '').uppercase()
+    val total = book.totalChapterNum
+    val started = book.durChapterIndex > 0 || book.durChapterPos > 0 || !book.durChapterTitle.isNullOrBlank()
+    val progress = if (total > 0) ((book.durChapterIndex + 1).toFloat() / total).coerceIn(0f, 1f) else 0f
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Box(
                 modifier = Modifier
-                    .padding(top = 8.dp)
-                    .clickable { bioExpanded = !bioExpanded },
-                maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
-                overflow = if (bioExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = if (bioExpanded) "▲ 收起" else "▼ 更多",
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .padding(top = 2.dp, end = 16.dp)
-                    .clickable { bioExpanded = !bioExpanded },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        if (showAvatarDialog && avatar.isNotBlank()) {
-            Dialog(
-                onDismissRequest = { showAvatarDialog = false },
-                properties = androidx.compose.ui.window.DialogProperties(
-                    usePlatformDefaultWidth = false,
-                ),
+                    .fillMaxWidth()
+                    .aspectRatio(0.75f),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable { showAvatarDialog = false },
-                    contentAlignment = Alignment.TopCenter,
-                ) {
+                BookshelfCover(
+                    name = book.name,
+                    author = book.author,
+                    path = book.getDisplayCover(),
+                    sourceOrigin = book.origin,
+                    bookUrl = book.bookUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (local) {
                     Surface(
-                        modifier = Modifier.padding(top = 64.dp),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 6.dp,
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp),
+                        shape = RoundedCornerShape(5.dp),
+                        color = Color(0xCC111827),
                     ) {
-                        AsyncImage(
-                            model = if (avatar.startsWith("/")) java.io.File(avatar) else avatar,
-                            contentDescription = author,
-                            modifier = Modifier
-                                .size(260.dp)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                                .clickable { showAvatarDialog = false },
-                            contentScale = ContentScale.Crop,
+                        Text(
+                            text = "本地" + if (format.isNotBlank()) " · $format" else "",
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp),
+                            color = Color.White,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                         )
                     }
                 }
+            }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+                Text(
+                    text = book.name,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 15.sp,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = if (local) "本地 · ${format.ifBlank { "书籍" }}" else book.originName.ifBlank { "网络书源" },
+                    fontSize = 9.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(scheme.outlineVariant.copy(alpha = 0.35f)),
+                ) {
+                    if (started) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress.coerceIn(0.03f, 1f))
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(scheme.primary),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = if (started) {
+                        "第 ${book.durChapterIndex + 1} 章 · ${(progress * 100).toInt()}%"
+                    } else {
+                        "尚未开始 · 共 $total 章"
+                    },
+                    fontSize = 9.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

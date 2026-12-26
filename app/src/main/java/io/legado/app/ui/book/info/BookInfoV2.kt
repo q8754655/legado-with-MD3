@@ -24,13 +24,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.VerticalAlignTop
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -49,6 +68,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -196,14 +216,31 @@ internal fun BookInfoHeroHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    AppText(
-                        text = book.originName,
-                        modifier = Modifier.clickable(onClick = onOriginClick),
-                        style = LegadoTheme.typography.labelMedium,
-                        color = onHero.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (book.isLocal) {
+                        val format = book.originName.substringAfterLast('.', '').uppercase()
+                        Surface(
+                            color = Color.White.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            AppText(
+                                text = "本地 · ${format.ifBlank { "书籍" }}",
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = LegadoTheme.typography.labelMedium,
+                                color = onHero,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        AppText(
+                            text = book.originName,
+                            modifier = Modifier.clickable(onClick = onOriginClick),
+                            style = LegadoTheme.typography.labelMedium,
+                            color = onHero.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (book.totalChapterNum > 0) {
@@ -268,10 +305,10 @@ internal fun BookInfoHeroHeader(
 internal fun BookInfoActionsV2(
     state: BookInfoUiState,
     onIntent: (BookInfoIntent) -> Unit,
+    onOpenMore: () -> Unit,
 ) {
     val book = state.book ?: return
     val scheme = LegadoTheme.colorScheme
-    var showMore by remember { mutableStateOf(false) }
     val hasProgress = book.durChapterIndex > 0 || book.durChapterPos > 0
     var awaitingShelfAddition by rememberSaveable { mutableStateOf(false) }
     var flashLabel by remember { mutableStateOf<String?>(null) }
@@ -376,7 +413,7 @@ internal fun BookInfoActionsV2(
             }
             // 更多菜单
             Surface(
-                onClick = { showMore = true },
+                onClick = onOpenMore,
                 modifier = Modifier.size(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = scheme.surfaceContainerLow,
@@ -410,13 +447,23 @@ internal fun BookInfoActionsV2(
                 subtitle = if (book.totalChapterNum > 0) "共 ${book.totalChapterNum} 章" else "查看章节",
                 onClick = { onIntent(BookInfoIntent.TocClick) },
             )
-            QuickBlockCard(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.Code,
-                title = "换源",
-                subtitle = state.bookSource?.bookSourceName ?: "切换来源",
-                onClick = { onIntent(BookInfoIntent.ChangeSourceClick) },
-            )
+            if (book.isLocal) {
+                QuickBlockCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.Refresh,
+                    title = "重新解析",
+                    subtitle = "刷新本地章节",
+                    onClick = { onIntent(BookInfoIntent.MenuAction(BookInfoMenuAction.Refresh)) },
+                )
+            } else {
+                QuickBlockCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.Code,
+                    title = "换源",
+                    subtitle = state.bookSource?.bookSourceName ?: "切换来源",
+                    onClick = { onIntent(BookInfoIntent.ChangeSourceClick) },
+                )
+            }
             QuickBlockCard(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Default.Timeline,
@@ -431,16 +478,6 @@ internal fun BookInfoActionsV2(
         }
     }
 
-    if (showMore) {
-        BookInfoMoreSheetV2(
-            state = state,
-            onDismiss = { showMore = false },
-            onAction = { action ->
-                showMore = false
-                onIntent(BookInfoIntent.MenuAction(action))
-            },
-        )
-    }
 }
 
 @Composable
@@ -591,108 +628,438 @@ private fun QuickBlockCard(
 /* 更多菜单底部弹层                                                             */
 /* -------------------------------------------------------------------------- */
 
+private data class MoreMenuEntry(
+    val action: BookInfoMenuAction,
+    val label: String,
+    val icon: ImageVector,
+    val checked: Boolean? = null,
+    val subtitle: String? = null,
+)
+
+private data class MoreMenuSection(
+    val title: String,
+    val entries: List<MoreMenuEntry>,
+)
+
+/** 开关类动作点完后留在弹层里，方便连续查看状态；其余动作执行后收起。 */
+private val STAY_OPEN_ACTIONS = setOf(
+    BookInfoMenuAction.ToggleCanUpdate,
+    BookInfoMenuAction.ToggleSplitLongChapter,
+    BookInfoMenuAction.ToggleDeleteAlert,
+    BookInfoMenuAction.ToggleReadRecordDisabled,
+)
+
 @Composable
-private fun buildV2MenuActions(state: BookInfoUiState): ImmutableList<AppAction> {
-    val book = state.book
+private fun buildMoreMenuSections(state: BookInfoUiState): List<MoreMenuSection> {
+    val book = state.book ?: return emptyList()
     val source = state.bookSourceUi
-    val actions = buildList {
-        fun add(name: BookInfoMenuAction, label: String, checked: Boolean? = null) {
+    val readMinutes = (state.readRecordTotalTime / 60000L).coerceAtLeast(0L)
+    val readRecordSubtitle = if (readMinutes > 0) "已读 $readMinutes 分钟" else "查看本书阅读统计"
+    fun entry(
+        action: BookInfoMenuAction,
+        label: String,
+        icon: ImageVector,
+        checked: Boolean? = null,
+        subtitle: String? = null,
+    ) = MoreMenuEntry(action, label, icon, checked, subtitle)
+
+    val sections = mutableListOf<MoreMenuSection>()
+    if (book.isLocal) {
+        // 本地书籍：以「文件 / 书架」为主，不出现书源、源变量、允许更新等网络书配置
+        val format = book.originName.substringAfterLast('.', '').uppercase()
+        val reading = buildList {
+            add(entry(BookInfoMenuAction.ReadRecord, "阅读记录", Icons.Default.Timeline, subtitle = readRecordSubtitle))
+            if (state.inBookshelf) {
+                add(entry(BookInfoMenuAction.Edit, "编辑书籍信息", Icons.Default.Edit, subtitle = "书名、作者、封面、分组与简介"))
+                add(entry(BookInfoMenuAction.Top, "置顶到书架最前", Icons.Default.VerticalAlignTop))
+                add(
+                    entry(
+                        BookInfoMenuAction.ToggleReadRecordDisabled,
+                        stringResource(R.string.book_disable_read_record),
+                        Icons.Default.VisibilityOff,
+                        checked = book.disableReadRecord,
+                    )
+                )
+            }
             add(
-                AppAction(
-                    id = "$V2_MENU_PREFIX${name.name}",
-                    label = label,
-                    checked = checked,
+                entry(
+                    BookInfoMenuAction.ToggleDeleteAlert,
+                    "移出书架前提醒",
+                    Icons.Default.Notifications,
+                    checked = state.deleteAlertEnabled,
+                )
+            )
+            add(
+                entry(
+                    BookInfoMenuAction.TogglePrivate,
+                    stringResource(if (state.bookPrivate) R.string.private_unmark_book else R.string.private_mark_book),
+                    if (state.bookPrivate) Icons.Default.LockOpen else Icons.Default.Lock,
+                    checked = state.bookPrivate,
                 )
             )
         }
-        if (source?.hasCustomButton == true) {
-            add(BookInfoMenuAction.CustomButton, stringResource(R.string.custom_button))
-        }
-        if (state.inBookshelf) {
-            add(BookInfoMenuAction.Edit, stringResource(R.string.edit))
-        }
-        add(BookInfoMenuAction.Refresh, stringResource(R.string.refresh))
-        add(BookInfoMenuAction.ReadRecord, stringResource(R.string.read_record))
-        if (state.inBookshelf && book != null) {
+        val localFile = buildList {
             add(
-                BookInfoMenuAction.ToggleReadRecordDisabled,
-                stringResource(R.string.book_disable_read_record),
-                book.disableReadRecord,
+                entry(
+                    BookInfoMenuAction.Refresh,
+                    "重新解析文件",
+                    Icons.Default.Refresh,
+                    subtitle = "重新扫描本地${if (format.isNotBlank()) " $format " else ""}目录与章节",
+                )
+            )
+            if (book.type and io.legado.app.constant.BookType.text > 0) {
+                add(
+                    entry(
+                        BookInfoMenuAction.ToggleSplitLongChapter,
+                        stringResource(R.string.split_long_chapter),
+                        Icons.Default.ContentCut,
+                        checked = book.splitLongChapter,
+                        subtitle = "按字数把超长章节拆成多章",
+                    )
+                )
+            }
+            add(
+                entry(
+                    BookInfoMenuAction.ClearCache,
+                    "清理本书缓存",
+                    Icons.Default.DeleteSweep,
+                    subtitle = "只清缓存，不会删除本地原文件",
+                )
+            )
+            if (io.legado.app.help.book.supportsOrphanRecovery(book.type)) {
+                add(
+                    entry(
+                        BookInfoMenuAction.CacheRecovery,
+                        stringResource(R.string.feature_orphan_recovery_book_menu),
+                        Icons.Default.Restore,
+                        subtitle = "从残留缓存恢复缺失章节",
+                    )
+                )
+            }
+        }
+        val webDav = listOf(
+            entry(BookInfoMenuAction.SyncRemote, "从网盘同步", Icons.Default.CloudSync, subtitle = "WebDAV · 拉取云端更新"),
+            entry(BookInfoMenuAction.Upload, "上传到网盘", Icons.Default.CloudUpload, subtitle = "WebDAV · 备份本书到云端"),
+        )
+        val more = listOf(
+            entry(BookInfoMenuAction.ShowLog, stringResource(R.string.log), Icons.Default.Article),
+        )
+        sections += MoreMenuSection("阅读与书架", reading)
+        sections += MoreMenuSection("本地文件", localFile)
+        sections += MoreMenuSection("网盘备份", webDav)
+        sections += MoreMenuSection("其他", more)
+    } else {
+        // 网络书籍：阅读更新 / 书源 / 书架 / 缓存日志 分组管理
+        val update = buildList {
+            add(
+                entry(
+                    BookInfoMenuAction.Refresh,
+                    "刷新目录与章节",
+                    Icons.Default.Refresh,
+                    subtitle = "从「${state.bookSource?.bookSourceName ?: book.originName}」重新获取目录",
+                )
+            )
+            add(
+                entry(
+                    BookInfoMenuAction.ToggleCanUpdate,
+                    stringResource(R.string.allow_update),
+                    Icons.Default.Update,
+                    checked = book.canUpdate,
+                    subtitle = "有更新时提示并自动检查新章节",
+                )
+            )
+            if (source?.hasLogin == true) {
+                add(entry(BookInfoMenuAction.Login, stringResource(R.string.login), Icons.Default.Login))
+            }
+            if (source?.hasCustomButton == true) {
+                add(entry(BookInfoMenuAction.CustomButton, stringResource(R.string.custom_button), Icons.Default.TouchApp))
+            }
+        }
+        val sourceGroup = buildList {
+            add(
+                entry(
+                    BookInfoMenuAction.SetSourceVariable,
+                    stringResource(R.string.set_source_variable),
+                    Icons.Default.Tune,
+                    subtitle = "仅作用于本书所属书源",
+                )
+            )
+            add(
+                entry(
+                    BookInfoMenuAction.SetBookVariable,
+                    stringResource(R.string.set_book_variable),
+                    Icons.Default.Settings,
+                    subtitle = "仅作用于本书",
+                )
+            )
+            add(entry(BookInfoMenuAction.CopyBookUrl, stringResource(R.string.copy_book_url), Icons.Default.Link))
+            add(
+                entry(
+                    BookInfoMenuAction.CopyTocUrl,
+                    stringResource(R.string.copy_toc_url),
+                    Icons.AutoMirrored.Outlined.FormatListBulleted,
+                )
             )
         }
-        if (book?.isLocal == true) {
-            add(BookInfoMenuAction.SyncRemote, stringResource(R.string.re_sync_webdav))
-            add(BookInfoMenuAction.Upload, stringResource(R.string.upload_to_remote))
+        val shelf = buildList {
+            if (state.inBookshelf) {
+                add(entry(BookInfoMenuAction.Edit, "编辑书籍信息", Icons.Default.Edit, subtitle = "书名、作者、封面、分组与简介"))
+                add(entry(BookInfoMenuAction.Top, "置顶到书架最前", Icons.Default.VerticalAlignTop))
+            }
+            add(entry(BookInfoMenuAction.ReadRecord, "阅读记录", Icons.Default.Timeline, subtitle = readRecordSubtitle))
+            if (state.inBookshelf) {
+                add(
+                    entry(
+                        BookInfoMenuAction.ToggleReadRecordDisabled,
+                        stringResource(R.string.book_disable_read_record),
+                        Icons.Default.VisibilityOff,
+                        checked = book.disableReadRecord,
+                    )
+                )
+            }
+            add(
+                entry(
+                    BookInfoMenuAction.ToggleDeleteAlert,
+                    "移出书架前提醒",
+                    Icons.Default.Notifications,
+                    checked = state.deleteAlertEnabled,
+                )
+            )
+            add(
+                entry(
+                    BookInfoMenuAction.TogglePrivate,
+                    stringResource(if (state.bookPrivate) R.string.private_unmark_book else R.string.private_mark_book),
+                    if (state.bookPrivate) Icons.Default.LockOpen else Icons.Default.Lock,
+                    checked = state.bookPrivate,
+                )
+            )
         }
-        if (source?.hasLogin == true) {
-            add(BookInfoMenuAction.Login, stringResource(R.string.login))
+        val cache = buildList {
+            add(
+                entry(
+                    BookInfoMenuAction.ClearCache,
+                    stringResource(R.string.clear_cache),
+                    Icons.Default.DeleteSweep,
+                    subtitle = "清理本书已缓存的章节正文",
+                )
+            )
+            if (io.legado.app.help.book.supportsOrphanRecovery(book.type)) {
+                add(
+                    entry(
+                        BookInfoMenuAction.CacheRecovery,
+                        stringResource(R.string.feature_orphan_recovery_book_menu),
+                        Icons.Default.Restore,
+                    )
+                )
+            }
+            add(entry(BookInfoMenuAction.ShowLog, stringResource(R.string.log), Icons.Default.Article))
         }
-        if (source != null) {
-            add(BookInfoMenuAction.SetSourceVariable, stringResource(R.string.set_source_variable))
-            add(BookInfoMenuAction.SetBookVariable, stringResource(R.string.set_book_variable))
-            add(BookInfoMenuAction.CopyBookUrl, stringResource(R.string.copy_book_url))
-            add(BookInfoMenuAction.CopyTocUrl, stringResource(R.string.copy_toc_url))
-        }
-        add(BookInfoMenuAction.Top, stringResource(R.string.to_top))
-        if (book?.isLocal == false) {
-            add(BookInfoMenuAction.ToggleCanUpdate, stringResource(R.string.allow_update), book.canUpdate)
-        }
-        add(BookInfoMenuAction.ToggleDeleteAlert, stringResource(R.string.delete_alert), state.deleteAlertEnabled)
-        add(BookInfoMenuAction.ClearCache, stringResource(R.string.clear_cache))
-        if (book != null && io.legado.app.help.book.supportsOrphanRecovery(book.type)) {
-            add(BookInfoMenuAction.CacheRecovery, stringResource(R.string.feature_orphan_recovery_book_menu))
-        }
-        add(BookInfoMenuAction.ShowLog, stringResource(R.string.log))
-        add(
-            BookInfoMenuAction.TogglePrivate,
-            stringResource(if (state.bookPrivate) R.string.private_unmark_book else R.string.private_mark_book),
-            state.bookPrivate,
-        )
+        sections += MoreMenuSection("阅读与更新", update)
+        sections += MoreMenuSection("书源", sourceGroup)
+        sections += MoreMenuSection("书架", shelf)
+        sections += MoreMenuSection("缓存与日志", cache)
     }
-    return actions.toImmutableList()
+    return sections
 }
 
 @Composable
-private fun BookInfoMoreSheetV2(
+internal fun BookInfoMoreSheetV2(
     state: BookInfoUiState,
     onDismiss: () -> Unit,
     onAction: (BookInfoMenuAction) -> Unit,
 ) {
-    val actions = buildV2MenuActions(state)
+    val book = state.book
+    val scheme = LegadoTheme.colorScheme
+    val sections = buildMoreMenuSections(state)
     AppModalBottomSheet(
         show = true,
         onDismissRequest = onDismiss,
-        title = state.book?.name ?: "更多",
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp),
+                .padding(bottom = 18.dp),
         ) {
-            actions.forEach { action ->
-                val menuAction = BookInfoMenuAction.entries
-                    .firstOrNull { action.id == "$V2_MENU_PREFIX${it.name}" } ?: return@forEach
-                Row(
+            if (book != null) {
+                MoreSheetHeader(state)
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            sections.forEach { section ->
+                AppText(
+                    text = section.title,
+                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 6.dp),
+                    style = LegadoTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurfaceVariant,
+                )
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onAction(menuAction) }
-                        .padding(horizontal = 20.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.surfaceContainerLow,
                 ) {
-                    AppText(
-                        text = action.label,
-                        modifier = Modifier.weight(1f),
-                        style = LegadoTheme.typography.bodyLarge,
-                    )
-                    if (action.checked == true) {
-                        AppIcon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = LegadoTheme.colorScheme.primary,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        section.entries.forEachIndexed { index, item ->
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 56.dp, end = 12.dp)
+                                        .height(0.6.dp)
+                                        .background(scheme.outlineVariant.copy(alpha = 0.35f)),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (item.action !in STAY_OPEN_ACTIONS) onDismiss()
+                                        onAction(item.action)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(scheme.primary.copy(alpha = 0.10f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AppIcon(
+                                        imageVector = item.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp),
+                                        tint = scheme.primary,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    AppText(
+                                        text = item.label,
+                                        style = LegadoTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!item.subtitle.isNullOrBlank()) {
+                                        AppText(
+                                            text = item.subtitle!!,
+                                            style = LegadoTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (item.checked != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (item.checked) scheme.primary else scheme.surfaceContainerHighest
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (item.checked) {
+                                            AppIcon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "已开启",
+                                                modifier = Modifier.size(14.dp),
+                                                tint = scheme.onPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreSheetHeader(state: BookInfoUiState) {
+    val book = state.book ?: return
+    val scheme = LegadoTheme.colorScheme
+    val local = book.isLocal
+    val format = book.originName.substringAfterLast('.', '').uppercase()
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp, 60.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(scheme.primaryContainer),
+            ) {
+                CoilBookCover(
+                    name = book.name,
+                    author = book.author,
+                    path = book.coverPath,
+                    sourceOrigin = book.origin,
+                    bookUrl = book.bookUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                AppText(
+                    text = book.name,
+                    style = LegadoTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                AppText(
+                    text = book.realAuthor.ifBlank { book.author }.ifBlank { "佚名" },
+                    style = LegadoTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (local) scheme.primary else scheme.secondaryContainer,
+                    ) {
+                        AppText(
+                            text = if (local) "本地 · ${format.ifBlank { "书籍" }}" else "书源",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = LegadoTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (local) scheme.onPrimary else scheme.onSecondaryContainer,
+                            maxLines = 1,
                         )
                     }
+                    AppText(
+                        text = if (local) {
+                            "共 ${book.totalChapterNum} 章"
+                        } else {
+                            "${book.originName} · 共 ${book.totalChapterNum} 章"
+                        },
+                        style = LegadoTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -847,8 +1214,14 @@ internal fun BookInfoSummaryV2(
                     book.durChapterIndex + 1 == book.totalChapterNum && book.totalChapterNum > 0 -> "已读完"
                     else -> stringResource(R.string.read_chapter_index, book.durChapterIndex + 1)
                 }
+                val format = book.originName.substringAfterLast('.', '').uppercase()
+                val metaLine = if (book.isLocal) {
+                    "本地${if (format.isNotBlank()) " $format" else ""} · 共 ${book.totalChapterNum} 章 · $readText"
+                } else {
+                    "来源 ${book.originName} · 共 ${book.totalChapterNum} 章 · $readText"
+                }
                 AppText(
-                    text = "来源 ${book.originName} · 共 ${book.totalChapterNum} 章 · $readText",
+                    text = metaLine,
                     style = LegadoTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,

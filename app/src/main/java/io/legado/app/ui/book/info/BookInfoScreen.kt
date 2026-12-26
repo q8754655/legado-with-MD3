@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
@@ -348,6 +349,11 @@ private fun BookInfoScreenContent(
         }
     }
 
+    var showMoreSheet by rememberSaveable(state.book?.bookUrl) { mutableStateOf(false) }
+    LaunchedEffect(state.privateLocked) {
+        if (state.privateLocked) showMoreSheet = false
+    }
+
     AppScaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -356,6 +362,7 @@ private fun BookInfoScreenContent(
             BookInfoTransparentTopAppBar(
                 state = state,
                 onMenuAction = { onIntent(BookInfoIntent.MenuAction(it)) },
+                onOpenMore = { showMoreSheet = true },
                 onBackPressed = onBack,
                 scrollBehavior = scrollBehavior,
             )
@@ -447,6 +454,7 @@ private fun BookInfoScreenContent(
                                         BookInfoActionsV2(
                                             state = state,
                                             onIntent = onIntent,
+                                            onOpenMore = { showMoreSheet = true },
                                         )
                                         BookInfoSummaryV2(
                                             book = book,
@@ -628,6 +636,16 @@ private fun BookInfoScreenContent(
         )
     }
 
+    if (showMoreSheet && !state.privateLocked) {
+        BookInfoMoreSheetV2(
+            state = state,
+            onDismiss = { showMoreSheet = false },
+            onAction = { action ->
+                onIntent(BookInfoIntent.MenuAction(action))
+            },
+        )
+    }
+
     BookshelfConflictSheet(
         conflict = state.shelfConflict,
         isResolving = state.isResolvingShelfConflict,
@@ -760,6 +778,7 @@ private fun BookInfoLockedContent(
 private fun BookInfoTransparentTopAppBar(
     state: BookInfoUiState,
     onMenuAction: (BookInfoMenuAction) -> Unit,
+    onOpenMore: () -> Unit,
     onBackPressed: () -> Unit,
     scrollBehavior: GlassTopAppBarScrollBehavior,
 ) {
@@ -786,7 +805,7 @@ private fun BookInfoTransparentTopAppBar(
         val miuixBehavior = (scrollBehavior as? MiuixGlassScrollBehavior)?.miuixBehavior
         val navigationIcon: @Composable () -> Unit = { TopBarNavigationButton(onClick = onBackPressed) }
         val actions: @Composable RowScope.() -> Unit = {
-            BookInfoTopBarActions(state = state, onMenuAction = onMenuAction)
+            BookInfoTopBarActions(state = state, onMenuAction = onMenuAction, onOpenMore = onOpenMore)
         }
         MiuixNativeTopBar(
             title = "",
@@ -852,6 +871,7 @@ private fun BookInfoTransparentTopAppBar(
                         BookInfoTopBarActions(
                             state = state,
                             onMenuAction = onMenuAction,
+                            onOpenMore = onOpenMore,
                         )
                     }
                 }
@@ -934,13 +954,11 @@ private fun resolveBookInfoBackdropStyle(
     return resolveBookInfoBackdropStyle(backgroundMode, isEInkMode = isEInkMode)
 }
 
-/** 详情页更多菜单的稳定 ID 前缀：`book_` + `BookInfoMenuAction.name`。 */
-private const val MENU_PREFIX = "book_"
-
 @Composable
 private fun BookInfoTopBarActions(
     state: BookInfoUiState,
     onMenuAction: (BookInfoMenuAction) -> Unit,
+    onOpenMore: () -> Unit,
 ) {
     // 未验证时只留返回：编辑/分享/更多都会导出真实书信息
     if (state.privateLocked) return
@@ -956,183 +974,11 @@ private fun BookInfoTopBarActions(
         imageVector = Icons.Default.Share,
         contentDescription = stringResource(R.string.share)
     )
-    BookInfoOverflowAction(
-        state = state,
-        onMenuAction = onMenuAction,
-    )
-}
-
-@Composable
-private fun BookInfoOverflowAction(
-    state: BookInfoUiState,
-    onMenuAction: (BookInfoMenuAction) -> Unit,
-) {
-    val book = state.book
-    val source = state.bookSourceUi
-    // 条件项保留原有顺序与可见性；ID = 前缀 + 枚举名，分派时无歧义还原成动作。
-    TopBarActionMenu(
-        groups = persistentListOf(
-            AppActionGroup(
-                id = "book_info_menu",
-                actions = buildList {
-                    if (source?.hasCustomButton == true) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.CustomButton.name}",
-                                label = stringResource(R.string.custom_button),
-                            )
-                        )
-                    }
-                    if (state.inBookshelf) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.Edit.name}",
-                                label = stringResource(R.string.edit),
-                            )
-                        )
-                    }
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.Refresh.name}",
-                            label = stringResource(R.string.refresh),
-                        )
-                    )
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.ReadRecord.name}",
-                            label = stringResource(R.string.read_record),
-                        )
-                    )
-                    if (state.inBookshelf && book != null) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.ToggleReadRecordDisabled.name}",
-                                label = stringResource(R.string.book_disable_read_record),
-                                checked = book.disableReadRecord,
-                            )
-                        )
-                    }
-                    if (book?.isLocal == true) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.SyncRemote.name}",
-                                label = stringResource(R.string.re_sync_webdav),
-                            )
-                        )
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.Upload.name}",
-                                label = stringResource(R.string.upload_to_remote),
-                            )
-                        )
-                    }
-                    if (source?.hasLogin == true) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.Login.name}",
-                                label = stringResource(R.string.login),
-                            )
-                        )
-                    }
-                    if (source != null) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.SetSourceVariable.name}",
-                                label = stringResource(R.string.set_source_variable),
-                            )
-                        )
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.SetBookVariable.name}",
-                                label = stringResource(R.string.set_book_variable),
-                            )
-                        )
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.CopyBookUrl.name}",
-                                label = stringResource(R.string.copy_book_url),
-                            )
-                        )
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.CopyTocUrl.name}",
-                                label = stringResource(R.string.copy_toc_url),
-                            )
-                        )
-                    }
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.Top.name}",
-                            label = stringResource(R.string.to_top),
-                        )
-                    )
-                    if (book?.isLocal == false) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.ToggleCanUpdate.name}",
-                                label = stringResource(R.string.allow_update),
-                                checked = book.canUpdate,
-                            )
-                        )
-                    }
-                    if (book?.isLocal == true && book.type and BookType.text > 0) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.ToggleSplitLongChapter.name}",
-                                label = stringResource(R.string.split_long_chapter),
-                                checked = book.splitLongChapter,
-                            )
-                        )
-                    }
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.ToggleDeleteAlert.name}",
-                            label = stringResource(R.string.delete_alert),
-                            checked = state.deleteAlertEnabled,
-                        )
-                    )
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.ClearCache.name}",
-                            label = stringResource(R.string.clear_cache),
-                        )
-                    )
-                    if (book != null && io.legado.app.help.book.supportsOrphanRecovery(book.type)
-                    ) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.CacheRecovery.name}",
-                                label = stringResource(R.string.feature_orphan_recovery_book_menu),
-                            )
-                        )
-                    }
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.ShowLog.name}",
-                            label = stringResource(R.string.log),
-                        )
-                    )
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.TogglePrivate.name}",
-                            label = stringResource(
-                                if (state.bookPrivate) {
-                                    R.string.private_unmark_book
-                                } else {
-                                    R.string.private_mark_book
-                                }
-                            ),
-                            checked = state.bookPrivate,
-                        )
-                    )
-                }.toImmutableList(),
-            ),
-        ),
-        onAction = { id ->
-            BookInfoMenuAction.entries
-                .firstOrNull { id == "$MENU_PREFIX${it.name}" }
-                ?.let(onMenuAction)
-        },
+    // 顶栏「更多」与操作区「…」共用同一个分组底部弹层，不再维护第二套旧弹窗菜单
+    TopBarActionButton(
+        onClick = onOpenMore,
+        imageVector = Icons.Default.MoreVert,
+        contentDescription = stringResource(R.string.more_menu),
     )
 }
 

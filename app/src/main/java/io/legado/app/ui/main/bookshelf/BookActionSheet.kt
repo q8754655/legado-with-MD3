@@ -162,9 +162,16 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val cover = book.getDisplayCover().orEmpty()
+            val isLocal = book.isLocal
+            val format = book.originName.substringAfterLast('.', '').uppercase()
             Box(
                 Modifier.size(50.dp, 68.dp).clip(RoundedCornerShape(9.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF6B4EFF), Color(0xFFB49BFF)))),
+                    .background(
+                        Brush.linearGradient(
+                            if (isLocal) listOf(Color(0xFF0F766E), Color(0xFF34D399))
+                            else listOf(Color(0xFF6B4EFF), Color(0xFFB49BFF))
+                        )
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(book.name.take(1), color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp)
@@ -189,6 +196,17 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (isLocal) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "本地" + if (format.isNotBlank()) " · $format" else "",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F766E),
+                            modifier = Modifier.clip(RoundedCornerShape(5.dp))
+                                .background(Color(0xFFE6F7F4)).padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
                     if (book.isPinned) {
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -203,7 +221,10 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    listOf(book.author, book.originName.ifBlank { book.origin }).filter { it.isNotBlank() }.joinToString(" · "),
+                    listOf(
+                        book.author.ifBlank { "佚名" },
+                        if (isLocal) "本地 · ${format.ifBlank { "书籍" }}" else book.originName.ifBlank { book.origin }
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

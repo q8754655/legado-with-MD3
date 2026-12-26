@@ -1564,6 +1564,17 @@ class BookInfoViewModel(
             BookInfoMenuAction.Edit -> openEdit()
             BookInfoMenuAction.Share -> {
                 val bookJson = GSON.toJson(book)
+                // 本地书没有书源，也没有可还原的书籍 URL：分享书名 + 作者即可，
+                // 避免把本地文件路径 / 内部 JSON 丢给接收方。
+                val shareText = if (book.isLocal) {
+                    buildString {
+                        append("《${book.name}》")
+                        if (book.author.isNotBlank()) append(" 作者：${book.author}")
+                        append("（本地书籍）")
+                    }
+                } else {
+                    "${book.bookUrl}#$bookJson"
+                }
                 emitEffect(
                     BookInfoEffect.RunSourceCallback(
                         event = SourceCallBack.CLICK_SHARE_BOOK,
@@ -1571,7 +1582,7 @@ class BookInfoViewModel(
                         book = book.uiCopy(),
                         action = BookInfoCallbackAction.ShareText(
                             chooserTitle = book.name,
-                            text = "${book.bookUrl}#$bookJson",
+                            text = shareText,
                         )
                     )
                 )
