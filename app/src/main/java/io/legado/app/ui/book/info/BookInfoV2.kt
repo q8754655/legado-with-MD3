@@ -217,7 +217,7 @@ internal fun BookInfoHeroHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (book.isLocal) {
-                        val format = book.originName.substringAfterLast('.', '').uppercase()
+                        val format = book.originName.substringAfterLast(".", "").uppercase()
                         Surface(
                             color = Color.White.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(6.dp),
@@ -666,7 +666,7 @@ private fun buildMoreMenuSections(state: BookInfoUiState): List<MoreMenuSection>
     val sections = mutableListOf<MoreMenuSection>()
     if (book.isLocal) {
         // 本地书籍：以「文件 / 书架」为主，不出现书源、源变量、允许更新等网络书配置
-        val format = book.originName.substringAfterLast('.', '').uppercase()
+        val format = book.originName.substringAfterLast(".", "").uppercase()
         val reading = buildList {
             add(entry(BookInfoMenuAction.ReadRecord, "阅读记录", Icons.Default.Timeline, subtitle = readRecordSubtitle))
             if (state.inBookshelf) {
@@ -988,7 +988,7 @@ private fun MoreSheetHeader(state: BookInfoUiState) {
     val book = state.book ?: return
     val scheme = LegadoTheme.colorScheme
     val local = book.isLocal
-    val format = book.originName.substringAfterLast('.', '').uppercase()
+    val format = book.originName.substringAfterLast(".", "").uppercase()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1214,7 +1214,7 @@ internal fun BookInfoSummaryV2(
                     book.durChapterIndex + 1 == book.totalChapterNum && book.totalChapterNum > 0 -> "已读完"
                     else -> stringResource(R.string.read_chapter_index, book.durChapterIndex + 1)
                 }
-                val format = book.originName.substringAfterLast('.', '').uppercase()
+                val format = book.originName.substringAfterLast(".", "").uppercase()
                 val metaLine = if (book.isLocal) {
                     "本地${if (format.isNotBlank()) " $format" else ""} · 共 ${book.totalChapterNum} 章 · $readText"
                 } else {

@@ -163,7 +163,7 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val cover = book.getDisplayCover().orEmpty()
             val isLocal = book.isLocal
-            val format = book.originName.substringAfterLast('.', '').uppercase()
+            val format = book.originName.substringAfterLast(".", "").uppercase()
             Box(
                 Modifier.size(50.dp, 68.dp).clip(RoundedCornerShape(9.dp))
                     .background(

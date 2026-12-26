@@ -495,7 +495,7 @@ private fun AuthorStatCell(label: String, value: String, modifier: Modifier = Mo
 private fun AuthorBookCard(book: Book, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val local = book.isLocal
-    val format = book.originName.substringAfterLast('.', '').uppercase()
+    val format = book.originName.substringAfterLast(".", "").uppercase()
     val total = book.totalChapterNum
     val started = book.durChapterIndex > 0 || book.durChapterPos > 0 || !book.durChapterTitle.isNullOrBlank()
     val progress = if (total > 0) ((book.durChapterIndex + 1).toFloat() / total).coerceIn(0f, 1f) else 0f
