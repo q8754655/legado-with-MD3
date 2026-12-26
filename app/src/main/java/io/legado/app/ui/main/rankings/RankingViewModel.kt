@@ -90,7 +90,7 @@ class RankingViewModel(
                     repository.cachedAt(s.platform, s.chart, s.category, s.gender)
                 }.getOrDefault(0L)
                 if (at <= 0L || System.currentTimeMillis() - at < RankingRepository.CACHE_TTL_MS) continue
-                load(force = true)
+                load(force = true, silent = true)
             }
         }
     }
@@ -158,7 +158,7 @@ class RankingViewModel(
         }
     }
 
-    fun load(force: Boolean = false) {
+    fun load(force: Boolean = false, silent: Boolean = false) {
         val s = _state.value
         loadJob?.cancel()
         if (!force || _state.value.content !is RankingUiState.Content) {
@@ -189,6 +189,10 @@ class RankingViewModel(
             }.onFailure { e ->
                 _state.update { cur ->
                     if (cur.platform != s.platform || cur.chart != s.chart) return@update cur
+                    // 后台定时静默检查失败：保留当前列表，不把正在看的榜单冲成错误页
+                    if (silent && cur.content is RankingUiState.Content) {
+                        return@update cur.copy(refreshing = false)
+                    }
                     cur.copy(
                         refreshing = false,
                         content = RankingUiState.Error(
