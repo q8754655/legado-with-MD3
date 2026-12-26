@@ -53,9 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -860,7 +863,7 @@ private fun AuthorSection(
     val heroTitle = if (isAnnual && edition != null) edition.title else board.title
     val heroBadge = if (isAnnual) "年度评选 · 十二天王" else board.badgeLabel.ifBlank { board.title }
     val heroDesc = if (isAnnual) {
-        "年度 12 位最具成长潜力的网络文学作家，被誉为“白金大神预备队”。不排名次，按公布名单收录，点开看人物档案与全部作品。"
+        "年度 12 位最具成长潜力的网络文学作家，被誉为“白金大神预备队”。收录 ${editions.lastOrNull()?.year ?: 2016}–${editions.firstOrNull()?.year ?: 2026} 共 ${editions.size} 届 ${editions.sumOf { it.authors.size }} 位，上方按届切换；不排名次，点开看人物档案与全部作品。"
     } else board.description
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -883,7 +886,7 @@ private fun AuthorSection(
                     item(key = "annual_chip") {
                         AuthorBoardChip(
                             title = "十二天王",
-                            count = editions.firstOrNull()?.authors?.size ?: 12,
+                            count = editions.sumOf { it.authors.size },
                             selected = isAnnual,
                             accent = Color(0xFF9B1B30),
                         ) { onSelectKey("annual") }
@@ -1079,13 +1082,13 @@ private fun AuthorBoardCard(
     ) {
         Column(Modifier.padding(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(accent, accentEnd))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(author.name.take(1), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                }
+                AuthorAvatar(
+                    author = author,
+                    size = 44.dp,
+                    accent = accent,
+                    accentEnd = accentEnd,
+                    fontSize = 18.sp,
+                )
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -1138,7 +1141,7 @@ private fun AuthorBoardCard(
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (author.works.isNotEmpty()) "${author.works.size} 部代表作" else "资料持续补充中",
+                    text = if (author.works.isNotEmpty()) "${author.works.size} 部作品" else "资料持续补充中",
                     fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -1151,6 +1154,40 @@ private fun AuthorBoardCard(
                     color = accent,
                 )
             }
+        }
+    }
+}
+
+/**
+ * 作者头像：优先加载真人照片（阅文作家主页头像，Coil 缓存），
+ * 加载中 / 失败或暂无照片时回退为首字渐变圆。
+ */
+@Composable
+private fun AuthorAvatar(
+    author: RankingAuthor,
+    size: Dp,
+    accent: Color,
+    accentEnd: Color,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+    translucent: Boolean = false,
+) {
+    Box(
+        modifier.size(size).clip(CircleShape)
+            .background(
+                if (translucent) Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f)))
+                else Brush.linearGradient(listOf(accent, accentEnd))
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(author.name.take(1), color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Black)
+        if (author.avatar.isNotBlank()) {
+            AsyncImage(
+                model = author.avatar,
+                contentDescription = author.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().clip(CircleShape),
+            )
         }
     }
 }
@@ -1645,12 +1682,14 @@ private fun AuthorProfilePage(
                     .padding(16.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(62.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(author.name.take(1), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                    }
+                    AuthorAvatar(
+                        author = author,
+                        size = 62.dp,
+                        accent = accent,
+                        accentEnd = accentEnd,
+                        fontSize = 28.sp,
+                        translucent = true,
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(author.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)

@@ -54,6 +54,8 @@ data class RankingAuthor(
     val title: String = "",
     val year: Int? = null,
     val reason: String = "",
+    /** 真人头像 URL（阅文作家主页头像）；为空或加载失败时回退首字渐变圆。 */
+    val avatar: String = "",
 )
 
 data class RankingAuthorBoard(
