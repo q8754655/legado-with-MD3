@@ -98,41 +98,57 @@ class RankingRepository(
 
     fun charts(platform: RankingPlatform): List<RankChartSpec> = when (platform) {
         RankingPlatform.QIDIAN -> listOf(
-            RankChartSpec("yuepiao", "月票榜", "按当月月票数排序"),
-            RankChartSpec("hotsales", "畅销榜", "按销售热度排序"),
-            RankChartSpec("readindex", "阅读榜", "按阅读指数排序"),
-            RankChartSpec("recom", "推荐榜", "按读者推荐排序"),
-            RankChartSpec("collect", "收藏榜", "按收藏量排序"),
-            RankChartSpec("newbook", "新书榜", "新书人气排序"),
-            RankChartSpec("update", "更新榜", "按更新活跃度排序"),
-            RankChartSpec("newfans", "书友榜", "按新增书友排序"),
+            RankChartSpec("yuepiao", "月票榜", "官方 100 位 · 按当月月票数排序"),
+            RankChartSpec("hotsales", "畅销榜", "官方 100 位 · 按销售热度排序"),
+            RankChartSpec("readindex", "阅读榜", "官方 100 位 · 按阅读指数排序"),
+            RankChartSpec("recom", "推荐榜", "官方 100 位 · 按读者推荐排序"),
+            RankChartSpec("collect", "收藏榜", "官方 100 位 · 按收藏量排序"),
+            RankChartSpec("newbook", "新书榜", "官方 100 位 · 新书人气排序"),
+            RankChartSpec("update", "更新榜", "官方 100 位 · 按更新活跃度排序"),
+            RankChartSpec("newfans", "书友榜", "官方 100 位 · 按新增书友排序"),
         )
 
         RankingPlatform.FANQIE -> listOf(
-            RankChartSpec("peak", "巅峰榜", "番茄官方阅读榜 · 综合"),
-            RankChartSpec("reading", "阅读榜", "番茄官方阅读榜"),
-            RankChartSpec("newbook", "新书榜", "番茄官方新书榜"),
+            RankChartSpec("reading", "阅读榜", "番茄官方原创榜 · 每分类 100 位"),
+            RankChartSpec("newbook", "新书榜", "番茄官方原创榜 · 每分类 100 位"),
             RankChartSpec("million", "百万在读榜", "自建精选 · 在读≥100 万"),
         )
 
         RankingPlatform.CIWEIMIAO -> listOf(
-            RankChartSpec("no-vip-click", "点击榜", "免费点击榜"),
-            RankChartSpec("yp", "月票榜", "当月月票"),
-            RankChartSpec("recommend", "推荐榜", "编辑与读者推荐"),
-            RankChartSpec("favor", "收藏榜", "收藏量"),
-            RankChartSpec("blade", "刀片榜", "刀片数"),
-            RankChartSpec("buy", "订阅榜", "订阅热度"),
-            RankChartSpec("get-update-most-week", "更新榜", "周更新活跃"),
-            RankChartSpec("yp_new", "新书榜", "新书月票"),
+            RankChartSpec("no-vip-click", "点击榜", "官方榜前 100 · 周点击"),
+            RankChartSpec("yp", "月票榜", "官方榜前 100 · 当月月票"),
+            RankChartSpec("recommend", "推荐榜", "官方榜前 100 · 编辑与读者推荐"),
+            RankChartSpec("favor", "收藏榜", "官方榜前 100 · 收藏量"),
+            RankChartSpec("blade", "刀片榜", "官方榜前 100 · 刀片数"),
+            RankChartSpec("buy", "订阅榜", "官方榜前 100 · 订阅热度"),
+            RankChartSpec("tsukkomi", "吐槽榜", "官方榜前 100 · 吐槽热度"),
+            RankChartSpec("get-update-most-week", "更新榜", "官方榜前 100 · 周更新活跃"),
+            RankChartSpec("yp_new", "新书榜", "官方榜前 100 · 新书月票"),
         )
 
         RankingPlatform.FEILU -> listOf(
-            RankChartSpec("1", "综合榜", "飞卢小说排行榜"),
-            RankChartSpec("2", "总排行", "热门小说总榜"),
-            RankChartSpec("3", "热点榜", "各类热点小说"),
-            RankChartSpec("4", "女生榜", "女生最爱看"),
+            RankChartSpec("yuepiao", "月票榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("dashang", "打赏榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("xinshu_pk", "新书PK榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("cuigeng", "催更榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("click", "月点击榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("favor", "收藏榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("flower", "鲜花榜", "飞卢官方榜 · 前 100 位"),
+            RankChartSpec("update", "更新榜", "飞卢官方榜 · 前 100 位"),
         )
     }
+
+    /** 飞卢官方完整榜单页的路径前缀（分页格式 {base}_{page}.html，每页 30 条）。 */
+    private val feiluChartBases = mapOf(
+        "yuepiao" to "y_0_0_0_0_3_15",
+        "dashang" to "y_0_0_0_0_8_17",
+        "xinshu_pk" to "y_0_0_0_0_3_66",
+        "cuigeng" to "y_0_0_0_0_0_19",
+        "click" to "y_0_0_0_0_0_2",
+        "favor" to "y_0_0_0_0_0_7",
+        "flower" to "y_0_0_0_0_0_4",
+        "update" to "y_0_0_0_0_0_12",
+    )
 
     private val fanqieFallbackCategories = listOf(
         RankingCategory("261", "都市日常"),
@@ -195,7 +211,7 @@ class RankingRepository(
     // ---------------- 缓存 + 入口 ----------------
 
     private fun cacheKey(platform: RankingPlatform, chart: String, category: String, gender: String) =
-        "c|${platform.name}|$chart|$category|$gender"
+        "c2|${platform.name}|$chart|$category|$gender"
 
     suspend fun fetch(
         platform: RankingPlatform,
@@ -299,12 +315,13 @@ class RankingRepository(
         val endpoint = "${chart}list"
         val csrf = ensureQidianCsrf()
         val g = if (gender == "female") "female" else "male"
-        val url = "https://m.qidian.com/majax/rank/$endpoint?gender=$g&catId=-1&pageNum=1&_csrfToken=$csrf"
+        // 起点官方榜单每页 20 条，接口支持 pageSize=100：一次拉取官方完整 100 位
+        val url = "https://m.qidian.com/majax/rank/$endpoint?gender=$g&catId=-1&pageNum=1&pageSize=100&_csrfToken=$csrf"
         val body = getText(url, UA_MOBILE, referer = "https://m.qidian.com/rank/")
         val root = JsonParser.parseString(body).asJsonObject
         val data = root["data"]?.asJsonObject ?: error("起点接口无数据")
         val records = data["records"]?.asJsonArray ?: error("起点接口响应异常")
-        return records.mapNotNull { el ->
+        return records.take(100).mapNotNull { el ->
             val o = el.asJsonObject
             val bid = o.s("bid")
             if (bid.isBlank()) return@mapNotNull null
@@ -335,7 +352,8 @@ class RankingRepository(
         val mold = if (chart == "newbook") "1" else "2"
         val catId = category.ifBlank { "261" }
         val raw = mutableListOf<RankBookItem>()
-        for (offset in listOf(0, 20, 40)) {
+        // 番茄官方榜单 total_num = 100（每分类固定 100 位），按 20 条/页拉满 5 页
+        for (offset in 0 until 100 step 20) {
             val url = "https://fanqienovel.com/api/rank/category/list?app_id=1967&rank_list_type=3" +
                     "&offset=$offset&limit=20&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
             val body = getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
@@ -370,10 +388,9 @@ class RankingRepository(
         val picked = when (chart) {
             "million" -> raw.filter { it.metricValue >= 1_000_000L }
                 .sortedByDescending { it.metricValue }
-            "peak" -> raw.take(30)
             else -> raw
         }
-        return deobfuscateFanqie(picked)
+        return deobfuscateFanqie(picked.take(100))
     }
 
     private val fanqieCache by lazy {
@@ -446,71 +463,114 @@ class RankingRepository(
 
     // ---------------- 刺猬猫 ----------------
 
-    private fun fetchCiweimao(chart: String): List<RankBookItem> {
-        val url = "https://www.ciweimao.com/rank-index/$chart"
-        val html = getText(url, UA_DESKTOP, referer = "https://www.ciweimao.com/rank-index")
-        val doc = Jsoup.parse(html, url)
-        val map = LinkedHashMap<String, RankBookItem>()
-        doc.select("li").forEach { li ->
-            val a = li.selectFirst("a[href*=/book/]") ?: return@forEach
-            val href = a.absUrl("href").ifBlank { a.attr("href") }
-            val id = Regex("/book/(\\d+)").find(href)?.groupValues?.get(1) ?: return@forEach
-            if (map.containsKey(id)) return@forEach
-            // 跳过分类导航之类没有书名的条目
-            val title = li.selectFirst("h3 a")?.text()?.trim().takeUnless { it.isNullOrBlank() }
-                ?: a.attr("title").trim().takeUnless { it.isBlank() }
-                ?: return@forEach
-            if (title.length > 40) return@forEach
-            val author = li.selectFirst("a[href*=/reader/]")?.text()?.trim().orEmpty()
-            val cover = li.selectFirst("img")?.let { img ->
-                img.attr("data-original").ifBlank { img.attr("src") }
-            }.orEmpty()
-            val numText = li.selectFirst(".num")?.text()?.trim().orEmpty()
-            val metric = Regex("([\\d.]+\\s*[万亿]?)").find(numText)?.groupValues?.get(1)?.trim().orEmpty()
-            val category = li.selectFirst("b")?.text()?.trim()?.trim('[', ']').orEmpty()
-            map[id] = RankBookItem(
-                id = "ciweimao:$id",
-                platform = RankingPlatform.CIWEIMIAO,
-                name = title,
-                author = author,
-                cover = cover,
-                category = category,
-                metricText = metric,
-                metricValue = parseMetric(metric),
-                extra = if (numText.contains("点击")) "点击" else numText,
-            )
+    /** 刺猬猫官方榜单每页 10 条，按页翻满前 100 位（官方默认展示 周榜，路径带 -week）。 */
+    private suspend fun fetchCiweimao(chart: String): List<RankBookItem> = coroutineScope {
+        val base = if (chart.endsWith("-week")) chart else "$chart-week"
+        val urls = (1..10).map { page ->
+            if (page == 1) "https://www.ciweimao.com/rank-index/$chart"
+            else "https://www.ciweimao.com/rank-index/$base/$page"
         }
-        return map.values.toList().take(40)
+        val htmls = urls.chunked(5).flatMap { batch ->
+            batch.map { url ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        getText(url, UA_DESKTOP, referer = "https://www.ciweimao.com/rank-index")
+                    }.getOrNull()
+                }
+            }.awaitAll()
+        }
+        val map = LinkedHashMap<String, RankBookItem>()
+        htmls.forEach htmlLoop@{ html ->
+            if (html.isNullOrBlank()) return@htmlLoop
+            val doc = Jsoup.parse(html)
+            val nodes = doc.select("ol.rank-book-list > li[data-book-id]")
+            if (nodes.isEmpty()) return@htmlLoop
+            nodes.forEach nodeLoop@{ li ->
+                val id = li.attr("data-book-id").trim()
+                if (id.isBlank() || map.containsKey(id)) return@nodeLoop
+                val title = li.attr("data-book-name").ifBlank {
+                    li.selectFirst("h3 a")?.text().orEmpty()
+                }.trim()
+                if (title.isBlank()) return@nodeLoop
+                val author = li.selectFirst("p a[href*=/reader/]")?.text()?.trim().orEmpty()
+                val cover = li.selectFirst("a.cover img")?.let { img ->
+                    img.attr("data-original").ifBlank { img.attr("src") }
+                }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+                val yp = li.attr("data-total-yp").toLongOrNull() ?: 0L
+                val words = li.attr("data-total-word-count").toLongOrNull() ?: 0L
+                val intro = li.selectFirst("p.desc")?.text()?.trim().orEmpty()
+                map[id] = RankBookItem(
+                    id = "ciweimao:$id",
+                    platform = RankingPlatform.CIWEIMIAO,
+                    name = title,
+                    author = author,
+                    cover = cover,
+                    intro = intro,
+                    metricText = if (chart == "yp" && yp > 0) "${formatMetricNumber(yp)} 月票" else "",
+                    metricValue = if (chart == "yp") yp else 0L,
+                    extra = if (words > 0) formatWordCount(words) else "",
+                )
+            }
+        }
+        map.values.take(100).toList()
     }
 
     // ---------------- 飞卢 ----------------
 
-    private fun fetchFeilu(chart: String): List<RankBookItem> {
-        val url = "https://b.faloo.com/rank/$chart.html"
-        val html = getText(url, UA_DESKTOP, referer = "https://b.faloo.com/", charset = Charset.forName("GBK"))
-        val doc = Jsoup.parse(html, url)
-        val map = LinkedHashMap<String, RankBookItem>()
-        doc.select("div.c_de_rk_c_data").forEach { div ->
-            val a = div.selectFirst("a.c_de_rk_c_d_title") ?: div.selectFirst("a[href*=.html]") ?: return@forEach
-            val href = a.absUrl("href").ifBlank { a.attr("href") }
-            val id = Regex("(\\d+)\\.html").find(href)?.groupValues?.get(1) ?: return@forEach
-            val title = a.attr("title").ifBlank { a.text() }.trim()
-            if (title.isBlank() || map.containsKey(id)) return@forEach
-            val img = div.selectFirst("img")
-            val cover = img?.attr("src").orEmpty().let {
-                if (it.startsWith("//")) "https:$it" else it
+    /**
+     * 飞卢官方完整榜单页（/Rank_1.html 只是 5 个 6 条小榜的聚合页，不是完整榜）：
+     * 完整榜地址形如 /y_0_0_0_0_3_15_1.html，每页 30 条，取前 4 页 = 官方前 100 位。
+     */
+    private suspend fun fetchFeilu(chart: String): List<RankBookItem> = coroutineScope {
+        val base = feiluChartBases[chart] ?: error("未知飞卢榜单：$chart")
+        val pages = (1..4).map { page ->
+            async(Dispatchers.IO) {
+                runCatching {
+                    getText(
+                        "https://b.faloo.com/${base}_$page.html",
+                        UA_DESKTOP,
+                        referer = "https://b.faloo.com/",
+                        charset = Charset.forName("GBK"),
+                    )
+                }.getOrNull()
             }
-            map[id] = RankBookItem(
-                id = "feilu:$id",
-                platform = RankingPlatform.FEILU,
-                name = title,
-                author = "",
-                cover = cover,
-                metricText = "",
-                extra = "飞卢热榜",
-            )
+        }.awaitAll()
+        val map = LinkedHashMap<String, RankBookItem>()
+        pages.forEach pageLoop@{ html ->
+            if (html.isNullOrBlank()) return@pageLoop
+            val doc = Jsoup.parse(html)
+            doc.select("div.TwoBox02_02").forEach itemLoop@{ item ->
+                val a = item.selectFirst("h1 a") ?: item.selectFirst("a[href*=.html]") ?: return@itemLoop
+                val href = a.absUrl("href").ifBlank { a.attr("href") }
+                val id = Regex("/(\\d+)\\.html").find(href)?.groupValues?.get(1) ?: return@itemLoop
+                val title = a.attr("title").ifBlank { a.text() }.trim()
+                if (title.isBlank() || map.containsKey(id)) return@itemLoop
+                val author = item.selectFirst(".TwoBox02_09 a")?.text()?.trim().orEmpty()
+                val category = item.selectFirst(".TwoBox02_05 a")?.text()?.trim().orEmpty()
+                val intro = item.selectFirst(".TwoBox02_06 a")?.text()?.trim().orEmpty()
+                val cover = item.selectFirst(".TwoBox02_03 img")?.let { img ->
+                    img.attr("data-original").ifBlank { img.attr("src") }
+                }.orEmpty().let { if (it.startsWith("//")) "https:$it" else it }
+                val metric = item.select(".TwoBox02_05 span")
+                    .map { it.text().trim() }
+                    .firstOrNull { s ->
+                        s.contains("：") &&
+                            !s.startsWith("字数") && !s.startsWith("日期") && !s.startsWith("最新章节")
+                    }.orEmpty()
+                map[id] = RankBookItem(
+                    id = "feilu:$id",
+                    platform = RankingPlatform.FEILU,
+                    name = title,
+                    author = author,
+                    cover = cover,
+                    intro = intro,
+                    category = category,
+                    metricText = metric.ifBlank { "" },
+                    metricValue = parseMetric(metric.substringAfter("：", "")),
+                )
+            }
         }
-        return map.values.toList()
+        map.values.take(100).toList()
     }
 
     // ---------------- 书源发现榜兜底 / 书源榜列表 ----------------
@@ -837,6 +897,12 @@ class RankingRepository(
         count > 0 -> "$count 在读"
         else -> ""
     }.replace("在讀", "在读")
+
+    private fun formatMetricNumber(value: Long): String = when {
+        value >= 100_000_000L -> "%.1f 亿".format(value / 100_000_000.0)
+        value >= 10_000L -> "%.1f 万".format(value / 10_000.0)
+        else -> value.toString()
+    }
 
     private fun formatWordCount(words: Long): String = when {
         words >= 10_000L -> "%.1f 万字".format(words / 10_000.0)
