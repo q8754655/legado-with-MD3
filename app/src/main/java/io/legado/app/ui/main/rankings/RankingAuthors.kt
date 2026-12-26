@@ -11,7 +11,7 @@ package io.legado.app.ui.main.rankings
  */
 object RankingAuthors {
 
-    /** 作家主页共用数据：把作者榜条目与历年十二天王合并检索。 */
+    /** 作家主页共用数据：把作家榜条目与历年十二天王合并检索。 */
     fun findAuthor(name: String): RankingAuthor? {
         allBoards().asSequence().flatMap { it.authors.asSequence() }.firstOrNull { it.name == name }
             ?.let { return it }
@@ -19,12 +19,23 @@ object RankingAuthors {
             .firstOrNull { it.name == name }
     }
 
-    fun allBoards(): List<RankingAuthorBoard> = listOf(platinumBoard, masterBoard)
+    fun allBoards(): List<RankingAuthorBoard> = qidianBoards() + fanqieBoards()
+
+    fun qidianBoards(): List<RankingAuthorBoard> = listOf(platinumBoard, masterBoard)
+
+    fun fanqieBoards(): List<RankingAuthorBoard> = listOf(fanqieHallBoard, fanqieGoldBoard)
+
+    /** 按 key 查榜（作者主页用于取同榜作家）。 */
+    fun findBoard(key: String): RankingAuthorBoard? = allBoards().firstOrNull { it.key == key }
 
     private val platinumBoard = RankingAuthorBoard(
         key = "qidian_platinum",
         title = "白金作者榜",
         subtitle = "阅文签约作家最高荣誉 · 全部作品",
+        description = "阅文集团签约作家的最高荣誉身份，综合创作实力、作品影响力与读者口碑评定。不排名次，按公布名单收录，点开可看人物档案与全部作品。",
+        accent = 0xFF8E1B12,
+        accentEnd = 0xFFE8A33A,
+        badgeLabel = "阅文白金作家",
         authors = listOf(
             RankingAuthor(
                 name = "唐家三少",
@@ -173,6 +184,10 @@ object RankingAuthors {
         key = "qidian_master",
         title = "大神作者榜",
         subtitle = "阅文签约大神作家 · 全部作品",
+        description = "阅文集团签约大神作家，是白金作家之后的实力派荣誉梯队，多位作家由十二天王晋升而来。不排名次，按公布名单收录，点开可看人物档案与全部作品。",
+        accent = 0xFF7A2E1B,
+        accentEnd = 0xFFD9A24A,
+        badgeLabel = "阅文大神作家",
         authors = listOf(
             RankingAuthor(
                 name = "鹅是老五",
@@ -299,6 +314,340 @@ object RankingAuthors {
                 title = "阅文大神作家",
                 bio = "都市异能题材作家，擅长小人物成长与热血逆袭。",
                 works = listOf("极品全能学生", "我的美女公寓", "超级黄金手", "修真聊天群（参评）"),
+            ),
+        ),
+    )
+
+    /**
+     * 番茄小说「殿堂作家」：平台最高级别作家荣誉（公开资料：番茄小说官方作家荣誉页）。
+     * 2026 年新晋：天蚕土豆；其余为长期在列的殿堂作家。
+     */
+    private val fanqieHallBoard = RankingAuthorBoard(
+        key = "fanqie_hall",
+        title = "番茄殿堂作家",
+        subtitle = "番茄小说作家最高荣誉 · 全部作品",
+        description = "番茄小说授予长期深耕、作品影响力突出的签约作家的最高荣誉等级，由平台按年度评定。不排名次，按公开名单收录，点开可看人物档案与全部作品。",
+        accent = 0xFF9A3412,
+        accentEnd = 0xFFF59E0B,
+        badgeLabel = "番茄殿堂作家",
+        authors = listOf(
+            RankingAuthor(
+                name = "空留",
+                badge = "番茄殿堂作家",
+                title = "殿堂作家 · 古言代表作家",
+                bio = "番茄小说殿堂作家，代表作《惜花芷》《惹金枝》等多部作品已改编为影视剧。",
+                works = listOf("惜花芷", "惹金枝"),
+            ),
+            RankingAuthor(
+                name = "杀虫队队员",
+                badge = "番茄殿堂作家",
+                title = "殿堂作家 · 悬疑脑洞代表作家",
+                bio = "番茄小说殿堂作家，代表作《十日终焉》长期位居番茄巅峰榜前列，是悬疑脑洞品类的现象级作品。",
+                works = listOf("十日终焉"),
+            ),
+            RankingAuthor(
+                name = "三九音域",
+                badge = "番茄殿堂作家",
+                title = "殿堂作家 · 都市高武代表作家",
+                bio = "番茄小说殿堂作家，代表作《我在精神病院学斩神》为都市高武现象级作品，已进行多形态改编。",
+                works = listOf("我在精神病院学斩神"),
+            ),
+            RankingAuthor(
+                name = "天蚕土豆",
+                badge = "番茄殿堂作家",
+                title = "2026 新晋 · 殿堂作家",
+                bio = "中国作家协会第十届全国委员会委员、浙江省网络作家协会副主席，曾获第六届茅盾新人奖·网络文学奖，作品多次入选中国网络文学影响力榜。2026 年晋升番茄小说殿堂作家。",
+                works = listOf("神通者", "斗破苍穹", "武动乾坤", "大主宰", "元尊", "万相之王"),
+                year = 2026,
+                reason = "2026 年新晋殿堂作家。年度新作《神通者》上线仅五日阅读用户突破千万，蝉联阅读榜 Top1、巅峰榜 Top3。",
+            ),
+            RankingAuthor(
+                name = "燕北",
+                badge = "番茄殿堂作家",
+                title = "殿堂作家",
+                bio = "番茄小说殿堂作家，代表作《天神殿》。",
+                works = listOf("天神殿"),
+            ),
+        ),
+    )
+
+    /**
+     * 番茄小说「金番作家」：每年由平台评审晋级的人气实力作家（公开资料：番茄官方金番作家名单）。
+     * 2026 年新晋：不要大脑要小脑、奶糖酥、微微的薇、煮熟的来福鸽。
+     */
+    private val fanqieGoldBoard = RankingAuthorBoard(
+        key = "fanqie_gold",
+        title = "番茄金番作家",
+        subtitle = "年度评审晋级 · 人气实力作家",
+        description = "番茄小说金番作家由平台评审团队按作品质量、人气与变现能力年度评定晋级，是番茄作家荣誉体系的中坚力量。不排名次，按公开名单收录，点开可看人物档案与全部作品。",
+        accent = 0xFFB45309,
+        accentEnd = 0xFFFBBF24,
+        badgeLabel = "番茄金番作家",
+        authors = listOf(
+            RankingAuthor(
+                name = "不要大脑要小脑",
+                badge = "番茄金番作家",
+                title = "2026 新晋 · 年度人气作者男频 Top1",
+                bio = "90 后作家，番茄小说 2026 年度人气作者男频 Top1，擅长群像权谋与大故事背景设定。",
+                works = listOf("序列：吃神者"),
+                year = 2026,
+                reason = "2026 年新晋金番作家。代表作《序列：吃神者》累计阅读用户超千万，为番茄小说 2026 年度人气作者男频 Top1。",
+            ),
+            RankingAuthor(
+                name = "奶糖酥",
+                badge = "番茄金番作家",
+                title = "2026 新晋 · 现言作家",
+                bio = "番茄现言作家，文风细腻温暖，善于在日常生活中捕捉真实的情感脉络，始终坚信“文字总有温度”。",
+                works = listOf("溯雨信笺", "甜雾"),
+                year = 2026,
+                reason = "2026 年新晋金番作家。代表作《溯雨信笺》《甜雾》等多部作品已出版上市、改编高热度短剧，多次登上巅峰榜前列与分类榜 Top1。",
+            ),
+            RankingAuthor(
+                name = "微微的薇",
+                badge = "番茄金番作家",
+                title = "2026 新晋 · 历史作家",
+                bio = "番茄历史作家，文风细腻诙谐、干净利落，有烟火气，致力构建自己的历史题材网文宇宙。",
+                works = listOf("喜唐", "余明", "欢宋"),
+                year = 2026,
+                reason = "2026 年新晋金番作家。代表作《喜唐》《余明》《欢宋》，其中《余明》五次登上番茄小说巅峰榜。",
+            ),
+            RankingAuthor(
+                name = "煮熟的来福鸽",
+                badge = "番茄金番作家",
+                title = "2026 新晋 · 玄幻作家",
+                bio = "四川省作家协会会员，番茄小说签约玄幻作家，拥有千万字长篇创作经验，深耕东方玄幻题材。",
+                works = listOf("灵墟：剑棺，瞎剑客"),
+                year = 2026,
+                reason = "2026 年新晋金番作家。代表作《灵墟：剑棺，瞎剑客》为番茄小说巅峰榜作品，累计阅读量超千万，已出版实体书并改编漫剧《山海藏墟》。",
+            ),
+            RankingAuthor(
+                name = "阿刀",
+                badge = "番茄金番作家",
+                title = "金番作家",
+                bio = "番茄小说金番作家，擅长历史与家国叙事。",
+                works = listOf("少年行", "山河志"),
+            ),
+            RankingAuthor(
+                name = "爱哭的小十七",
+                badge = "番茄金番作家",
+                title = "金番作家 · 玄幻",
+                bio = "番茄小说金番作家，代表作《万古第一废材》。",
+                works = listOf("万古第一废材"),
+            ),
+            RankingAuthor(
+                name = "80年代的风",
+                badge = "番茄金番作家",
+                title = "金番作家 · 历史",
+                bio = "番茄小说金番作家，代表作《废物皇子：为何要逼我做皇帝？》。",
+                works = listOf("废物皇子：为何要逼我做皇帝？"),
+            ),
+            RankingAuthor(
+                name = "板面王仔",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 历史古代实力作家",
+                bio = "番茄小说金番作家，历史古代实力作家。",
+                works = listOf("皇家金牌县令"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《皇家金牌县令》连续 7 个月霸榜番茄巅峰榜，长剧已售出。",
+            ),
+            RankingAuthor(
+                name = "初点点",
+                badge = "番茄金番作家",
+                title = "金番作家 · 古言",
+                bio = "番茄小说金番作家，擅长古代言情。",
+                works = listOf("绮靡", "嫡女锦杀"),
+            ),
+            RankingAuthor(
+                name = "采薇采薇",
+                badge = "番茄金番作家",
+                title = "金番作家 · 古言",
+                bio = "番茄小说金番作家，代表作《穿成恶女后每天都在洗白》。",
+                works = listOf("穿成恶女后每天都在洗白"),
+            ),
+            RankingAuthor(
+                name = "丛月",
+                badge = "番茄金番作家",
+                title = "金番作家 · 古言",
+                bio = "番茄小说金番作家，代表作《首辅家的锦鲤妻》。",
+                works = listOf("首辅家的锦鲤妻"),
+            ),
+            RankingAuthor(
+                name = "东周公子南",
+                badge = "番茄金番作家",
+                title = "金番作家 · 历史",
+                bio = "番茄小说金番作家，代表作《冒姓琅琊》长期位居巅峰榜前列。",
+                works = listOf("冒姓琅琊"),
+            ),
+            RankingAuthor(
+                name = "恩怨各一半",
+                badge = "番茄金番作家",
+                title = "金番作家 · 都市年代",
+                bio = "番茄小说金番作家，擅长年代与都市重生题材。",
+                works = listOf("重生：回到1983当富翁"),
+            ),
+            RankingAuthor(
+                name = "房车齐全",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 年代文",
+                bio = "番茄小说金番作家，擅长现实题材创作。",
+                works = listOf("1987：今夜不眠"),
+                year = 2024,
+                reason = "2024 年度金番作家。都市年代力作《1987：今夜不眠》稳居单品类数据前列。",
+            ),
+            RankingAuthor(
+                name = "冯一病",
+                badge = "番茄金番作家",
+                title = "金番作家 · 都市",
+                bio = "番茄小说金番作家，代表作《都市：修仙十年，下山即无敌》。",
+                works = listOf("都市：修仙十年，下山即无敌"),
+            ),
+            RankingAuthor(
+                name = "枫舟问禅",
+                badge = "番茄金番作家",
+                title = "金番作家 · 仙侠",
+                bio = "番茄小说金番作家，代表作《问鼎仙途》。",
+                works = listOf("问鼎仙途"),
+            ),
+            RankingAuthor(
+                name = "公主不回家",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 00 后新锐作家",
+                bio = "00 后新锐作家，擅长爆笑修仙日常。",
+                works = listOf("一剑星河渡"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《一剑星河渡》为爆笑修仙日常，超 21 万人打出 9.6 高分。",
+            ),
+            RankingAuthor(
+                name = "霍北山",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 年代文爆款作家",
+                bio = "番茄小说金番作家，年代文爆款作家。",
+                works = listOf("昨日思念如风"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《昨日思念如风》改编短剧霸屏春节档。",
+            ),
+            RankingAuthor(
+                name = "撼动猩",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 游戏竞技",
+                bio = "番茄小说金番作家，擅长反套路技术流游戏文。",
+                works = listOf("网游：我有超神级天赋"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《网游：我有超神级天赋》累计读者已超千万。",
+            ),
+            RankingAuthor(
+                name = "京祺",
+                badge = "番茄金番作家",
+                title = "金番作家 · 超人气婚恋言情作家",
+                bio = "番茄小说金番作家，超人气婚恋言情作家，创作多部热销作品。",
+                works = listOf("野玫瑰", "我于深渊时见你"),
+            ),
+            RankingAuthor(
+                name = "君天",
+                badge = "番茄金番作家",
+                title = "金番作家",
+                bio = "番茄小说金番作家，代表作《赘婿复仇，麒麟上身，我无敌了！》。",
+                works = listOf("赘婿复仇，麒麟上身，我无敌了！"),
+            ),
+            RankingAuthor(
+                name = "家养了只肥兔",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 玄幻",
+                bio = "番茄小说金番作家，擅长腹黑反派整活日常。",
+                works = listOf("风起荒古"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《风起荒古》累计 500 万人加入书架阅读。",
+            ),
+            RankingAuthor(
+                name = "洛宝儿",
+                badge = "番茄金番作家",
+                title = "金番作家",
+                bio = "番茄小说金番作家，代表作《玫瑰锋芒》。",
+                works = listOf("玫瑰锋芒"),
+            ),
+            RankingAuthor(
+                name = "六个葫芦",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 95 后作家",
+                bio = "95 后作家，番茄小说金番作家，创作爆发力突出。",
+                works = listOf("至死方休！", "时停起手"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《至死方休！》11 万人打出 9.6 高分；新作《时停起手》登顶年度巅峰榜，作品已实现动漫、纸质书、短剧多维度改编。",
+            ),
+            RankingAuthor(
+                name = "梨花满园",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 言情",
+                bio = "番茄小说金番作家，代表作《光自冬日来》蝉联各言情阅读追更榜。",
+                works = listOf("光自冬日来"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《光自冬日来》蝉联各言情阅读追更榜，斩获数十枚勋章。",
+            ),
+            RankingAuthor(
+                name = "猫不秃",
+                badge = "番茄金番作家",
+                title = "金番作家",
+                bio = "番茄小说金番作家，代表作《游戏入侵》。",
+                works = listOf("游戏入侵"),
+            ),
+            RankingAuthor(
+                name = "喵金金",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 穿越爽文",
+                bio = "番茄小说金番作家，擅长不落俗套的穿越爽文。",
+                works = listOf("曦曦御心"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《曦曦御心》超百万在读。",
+            ),
+            RankingAuthor(
+                name = "沐潇三生",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 90 后 · 传统玄幻",
+                bio = "90 后作家，番茄小说金番作家，深耕传统玄幻赛道，创作风格成熟。",
+                works = listOf("天渊"),
+                year = 2024,
+                reason = "2024 年度金番作家、2025 年度中国网络文学影响力榜新人榜上榜作家。代表作《天渊》站内在读人数超 170 万，读者评分 9.5，长期稳居玄幻赛道榜首，动画改编已启动。",
+            ),
+            RankingAuthor(
+                name = "鸟松米",
+                badge = "番茄金番作家",
+                title = "金番作家 · 言情",
+                bio = "番茄小说金番作家，擅长细腻温暖的双向治愈爱情故事。",
+                works = listOf("深情诱引", "过分野", "盛夏芬德拉"),
+            ),
+            RankingAuthor(
+                name = "晴天白鹭",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 女频人气作家",
+                bio = "番茄小说金番作家，女频人气作家。",
+                works = listOf("另谋高嫁：这侯府夫人我不做了！"),
+                year = 2024,
+                reason = "2024 年度金番作家。代表作《另谋高嫁：这侯府夫人我不做了！》为女频人气作品。",
+            ),
+            RankingAuthor(
+                name = "宋象白",
+                badge = "番茄金番作家",
+                title = "2024 金番 · 古言",
+                bio = "番茄小说金番作家，擅长古言题材。",
+                works = listOf("十恶不赦", "野心不大，你和天下"),
+                year = 2024,
+                reason = "2024 年度金番作家。多部古言作品达 9.7 高分。",
+            ),
+            RankingAuthor(
+                name = "小盐子",
+                badge = "番茄金番作家",
+                title = "金番作家 · 言情",
+                bio = "番茄小说金番作家，擅长反套路言情。",
+                works = listOf("蓄意逐风"),
+                reason = "代表作《蓄意逐风》入选 2025 年度中国网络文学影响力榜网络小说榜，站内最高在读超 380 万，读者评分 9.8。",
+            ),
+            RankingAuthor(
+                name = "妖夜",
+                badge = "番茄金番作家",
+                title = "金番作家 · 玄幻",
+                bio = "番茄小说金番作家，擅长热血玄幻。",
+                works = listOf("武碎星河"),
+                reason = "代表作《武碎星河》入选 2025 年度中国网络文学影响力榜网络小说榜，百亿级点击量。",
             ),
         ),
     )

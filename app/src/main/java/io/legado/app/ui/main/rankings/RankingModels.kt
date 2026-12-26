@@ -61,6 +61,14 @@ data class RankingAuthorBoard(
     val title: String,
     val subtitle: String,
     val authors: List<RankingAuthor>,
+    /** 专题页主视觉简介 */
+    val description: String = "",
+    /** 主视觉渐变起始色（ARGB） */
+    val accent: Long = 0xFF8E1B12,
+    /** 主视觉渐变结束色（ARGB） */
+    val accentEnd: Long = 0xFFE8A33A,
+    /** 主视觉顶部小字标签，如「殿堂作家」「年度评选」 */
+    val badgeLabel: String = "",
 )
 
 data class AnnualEdition(

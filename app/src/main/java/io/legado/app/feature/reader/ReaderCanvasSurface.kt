@@ -94,8 +94,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
+import io.legado.app.model.ImageProvider
+import io.legado.app.help.coil.CoverFileCache
+import io.legado.app.help.coil.CoverExtras
 import io.legado.app.domain.model.TextProcessStyle
 import io.legado.app.feature.reader.components.ioscurl.IosCurlPageStack
 import io.legado.app.feature.reader.components.ioscurl.IosCurlTurn
@@ -2913,25 +2921,15 @@ private fun ReaderPageCanvas(
     val badgeImage by produceState(cachedBadgeImage, badge) {
         value = badge?.let { it to withContext(Dispatchers.IO) { ReaderBookmarkBadgeRenderer.load(it) } }
     }
-    // 章首封面：包装成临时 Image 元素，复用 controller 的加载器。
+    // 章首封面：本地文件 / 持久封面缓存 / 阅读器加载器 / Coil 网络封面依次兜底（永不显示破图）。
     val chapterHeader = page.decoration.chapterHeader.takeIf { drawDecoration }
     val chapterCoverBitmap by produceState<android.graphics.Bitmap?>(
         null, chapterHeader?.coverSource, chapterHeader?.widthPx, chapterHeader?.heightPx,
+        chapterHeader?.bookUrl,
     ) {
         val header = chapterHeader ?: return@produceState
-        if (header.coverSource.isBlank()) return@produceState
-        val coverElement = ReaderElement.Image(
-            bounds = ReaderRect(0f, 0f, header.widthPx, header.heightPx),
-            source = header.coverSource,
-            action = null,
-            useMeasuredBounds = true,
-        )
         value = withContext(Dispatchers.IO) {
-            val local = loadChapterCoverBitmapLocal(
-                header.coverSource, header.widthPx, header.heightPx,
-            )
-            (local ?: cachedImage(coverElement) ?: loadImage(coverElement))
-                ?.takeUnless(android.graphics.Bitmap::isRecycled)
+            loadChapterCoverBitmap(header, cachedImage, loadImage)
         }
     }
     val pageImages = page.elements.filterIsInstance<ReaderElement.Image>()
@@ -3353,22 +3351,12 @@ private fun ReaderPageDecorationOverlay(
     }
     val chapterHeader = page.decoration.chapterHeader
     val chapterCoverBitmap by produceState<android.graphics.Bitmap?>(
-        null, chapterHeader?.coverSource, chapterHeader?.widthPx,
+        null, chapterHeader?.coverSource, chapterHeader?.widthPx, chapterHeader?.heightPx,
+        chapterHeader?.bookUrl,
     ) {
         val header = chapterHeader ?: return@produceState
-        if (header.coverSource.isBlank()) return@produceState
-        val coverElement = ReaderElement.Image(
-            bounds = ReaderRect(0f, 0f, header.widthPx, header.heightPx),
-            source = header.coverSource,
-            action = null,
-            useMeasuredBounds = true,
-        )
         value = withContext(Dispatchers.IO) {
-            val local = loadChapterCoverBitmapLocal(
-                header.coverSource, header.widthPx, header.heightPx,
-            )
-            (local ?: cachedImage(coverElement) ?: loadImage(coverElement))
-                ?.takeUnless(android.graphics.Bitmap::isRecycled)
+            loadChapterCoverBitmap(header, cachedImage, loadImage)
         }
     }
     val tipPaints = remember(page.decoration.header, page.decoration.footer) {
@@ -3394,6 +3382,54 @@ private fun createTipPaint(row: ReaderTipRow) = Paint(Paint.ANTI_ALIAS_FLAG or P
  * 直接 decodeFile —— 阅读器图片加载器 loadImage 对该类裸路径会失败（网络书走 loadImage）。
  * 采样缩放到目标尺寸，避免大封面占内存；失败返回 null 让调用方回落。
  */
+/** 统一封面加载：本地路径 → 持久封面缓存（含本书别名）→ 阅读器图片加载器 → Coil 网络封面。 */
+private suspend fun loadChapterCoverBitmap(
+    header: ReaderChapterHeader,
+    cachedImage: (ReaderElement.Image) -> Bitmap?,
+    loadImage: suspend (ReaderElement.Image) -> Bitmap?,
+): Bitmap? {
+    val source = header.coverSource
+    if (source.isBlank()) return null
+    if (source.startsWith("/")) {
+        loadChapterCoverBitmapLocal(source, header.widthPx, header.heightPx)?.let { return it }
+    }
+    // 持久封面缓存：精确 URL 键（或本地路径）与本书别名键（书源轮换 token 时仍能命中）
+    val cacheFile = CoverFileCache.read(source)
+        ?: header.bookUrl?.takeIf { it.isNotBlank() }?.let { CoverFileCache.readByBookUrl(it) }
+    if (cacheFile != null) {
+        loadChapterCoverBitmapLocal(cacheFile.absolutePath, header.widthPx, header.heightPx)
+            ?.let { return it }
+    }
+    // 回落阅读器图片加载器：只接受真实解码结果，过滤错误占位图（否则会把破图当封面画出来）
+    val coverElement = ReaderElement.Image(
+        bounds = ReaderRect(0f, 0f, header.widthPx, header.heightPx),
+        source = source,
+        action = null,
+        useMeasuredBounds = true,
+    )
+    (cachedImage(coverElement) ?: loadImage(coverElement))
+        ?.takeUnless { it.isRecycled || ImageProvider.isErrorBitmap(it) }
+        ?.let { return it }
+    // 网络封面尚未落盘：走 Coil 完整封面链路（书源 header/解密/缓存回写）
+    if (source.startsWith("http://", true) || source.startsWith("https://", true)) {
+        return runCatching {
+            val request = coil3.request.ImageRequest.Builder(appCtx)
+                .data(source)
+                .allowHardware(false)
+                .apply {
+                    extras[CoverExtras.SourceOrigin] = header.sourceOrigin
+                    extras[CoverExtras.BookUrl] = header.bookUrl
+                    extras[CoverExtras.OriginalUrl] = source
+                    extras[CoverExtras.PreferCache] = true
+                }
+                .build()
+            val result = coil3.SingletonImageLoader.get(appCtx).execute(request)
+            (result as? coil3.request.SuccessResult)?.image?.toBitmap()
+        }.getOrNull()?.takeUnless { it.isRecycled || ImageProvider.isErrorBitmap(it) }
+    }
+    return null
+}
+
 private fun loadChapterCoverBitmapLocal(
     path: String,
     targetW: Float,

@@ -11,7 +11,10 @@ import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -79,6 +82,11 @@ class RankingRepository(
 
     companion object {
         const val CACHE_TTL_MS = 10L * 60L * 1000L
+        private const val SOURCE_TIMEOUT_MS = 6000L
+        private const val TOTAL_TIMEOUT_MS = 9000L
+        private const val EXTRA_WINDOW_MS = 600L
+        private const val MAX_RESOLVE_CANDIDATES = 8
+        private const val RESOLVE_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
         const val UA_DESKTOP =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         const val UA_MOBILE =
@@ -613,19 +621,73 @@ class RankingRepository(
         }
     }
 
-    /** 并发在所有可用书源中查这本书，按匹配度/响应耗时/书源权重选最优。 */
-    suspend fun resolveBestSource(name: String, author: String): SearchBook? {
-        if (name.isBlank()) return null
-        val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
-        if (parts.isEmpty()) return null
-        val key = name
-        // 跳过搜索规则会弹出内置浏览器做人工验证的源（如部分起点源会弹 cookie 验证），
-        // 否则自动选源会打断用户；按书源权重从高到低取前 12 个候选。
-        val candidates = parts.mapNotNull { part ->
-            val src = runCatching { part.getBookSource() }.getOrNull() ?: return@mapNotNull null
+    private data class ResolvedEntry(
+        val name: String = "",
+        val author: String = "",
+        val bookUrl: String = "",
+        val origin: String = "",
+        val originName: String = "",
+        val coverUrl: String = "",
+        val tocUrl: String = "",
+        val intro: String = "",
+        val savedAt: Long = 0L,
+    )
+
+    private fun resolveCacheKey(name: String, author: String): String =
+        "rsv|${normalizeTitle(name)}|${normalizeTitle(author)}"
+
+    private fun readResolved(name: String, author: String): ResolvedEntry? = runCatching {
+        val raw = prefs.getString(resolveCacheKey(name, author), null)
+        if (raw.isNullOrBlank()) return@runCatching null
+        val entry = gson.fromJson(raw, ResolvedEntry::class.java)
+        if (entry == null || entry.bookUrl.isBlank() || entry.origin.isBlank()) return@runCatching null
+        if (System.currentTimeMillis() - entry.savedAt > RESOLVE_CACHE_TTL_MS) return@runCatching null
+        entry
+    }.getOrNull()
+
+    private fun saveResolved(name: String, author: String, book: SearchBook) {
+        runCatching {
+            val entry = ResolvedEntry(
+                name = book.name,
+                author = book.author,
+                bookUrl = book.bookUrl,
+                origin = book.origin,
+                originName = book.originName,
+                coverUrl = book.coverUrl.orEmpty(),
+                tocUrl = book.tocUrl,
+                intro = book.intro.orEmpty(),
+                savedAt = System.currentTimeMillis(),
+            )
+            prefs.edit().putString(resolveCacheKey(name, author), gson.toJson(entry)).apply()
+        }
+    }
+
+    private fun ResolvedEntry.toSearchBook(): SearchBook = SearchBook(
+        bookUrl = bookUrl,
+        origin = origin,
+        originName = originName,
+        name = name,
+        author = author,
+        coverUrl = coverUrl.ifBlank { null },
+        tocUrl = tocUrl,
+        intro = intro.ifBlank { null },
+    )
+
+    private fun readHealth(sourceUrl: String): Pair<Int, Int> = runCatching {
+        val raw = healthPrefs.getString(sourceUrl, null)
+        if (raw.isNullOrBlank()) return@runCatching (0 to 0)
+        val o = JsonParser.parseString(raw).asJsonObject
+        (o.get("ok")?.asInt ?: 0) to (o.get("calls")?.asInt ?: 0)
+    }.getOrDefault(0 to 0)
+
+    private fun resolveCandidates(sources: List<BookSource>): List<BookSource> {
+        val scored = ArrayList<Pair<BookSource, Float>>(sources.size)
+        sources.forEach { src ->
             val searchUrl = src.searchUrl.orEmpty()
             val searchRule = src.ruleSearch?.toString().orEmpty()
             val contentRule = src.ruleContent?.toString().orEmpty()
+            // 跳过搜索规则会弹出内置浏览器做人工验证的源（如部分起点源会弹 cookie 验证），
+            // 否则自动选源会打断用户。
             val needsBrowser = runCatching {
                 searchRule.contains("startBrowser", ignoreCase = true) ||
                     searchUrl.contains("startBrowser", ignoreCase = true)
@@ -636,28 +698,75 @@ class RankingRepository(
                 contentRule.isBlank() || contentRule == "{}" ||
                 searchUrl.contains("space.bilibili.com", ignoreCase = true) ||
                 searchUrl.contains("qm.qq.com", ignoreCase = true)
-            if (needsBrowser || isShellOrNav) null else src
-        }.sortedByDescending { it.weight }.take(12)
-        val results = supervisorScope {
-            candidates.map { source ->
-                async(Dispatchers.IO) {
+            if (needsBrowser || isShellOrNav) return@forEach
+            val (ok, calls) = readHealth(src.bookSourceUrl)
+            val rate = if (calls > 0) ok.toFloat() / calls else 0.5f
+            scored.add(src to (rate * 100f + src.weight.coerceIn(-50, 50) * 0.2f))
+        }
+        return scored.sortedByDescending { it.second }.map { it.first }.take(MAX_RESOLVE_CANDIDATES)
+    }
+
+    /**
+     * 并发在所有可用书源中查这本书，按匹配度/响应耗时/书源权重选最优。
+     *
+     * 速度优化：
+     * 1. 同一本书（书名+作者归一化）的解析结果缓存 7 天，二次点击直接命中，不再全源搜索；
+     * 2. 候选按「书源健康度（选源成功率）→ 权重」排序，只并发前 8 个；
+     * 3. 流式返回：任一源「书名+作者双命中」立刻返回并取消其余请求，不等最慢源；
+     *    若只有弱命中，则在 600ms 窗口内收集更高分结果后取最优。
+     */
+    suspend fun resolveBestSource(name: String, author: String): SearchBook? {
+        if (name.isBlank()) return null
+        val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
+        if (parts.isEmpty()) return null
+        val sources = parts.mapNotNull { part -> runCatching { part.getBookSource() }.getOrNull() }
+        if (sources.isEmpty()) return null
+        // 1. 解析缓存命中（确认书源仍启用，否则重搜）
+        val enabledOrigins = sources.mapTo(HashSet()) { it.bookSourceUrl }
+        readResolved(name, author)?.takeIf { it.origin in enabledOrigins }?.let { entry ->
+            return entry.toSearchBook()
+        }
+        val candidates = resolveCandidates(sources)
+        if (candidates.isEmpty()) return null
+        val channel = Channel<Pair<SearchBook, Int>>(Channel.UNLIMITED)
+        val fullMatchScore = if (author.isBlank()) 100 else 130
+        return supervisorScope {
+            val jobs = candidates.map { source ->
+                launch(Dispatchers.IO) {
                     val start = System.currentTimeMillis()
                     val books = runCatching {
-                        withTimeoutOrNull(8000L) { WebBook.searchBookAwait(source, key) }
+                        withTimeoutOrNull(SOURCE_TIMEOUT_MS) { WebBook.searchBookAwait(source, name) }
                     }.getOrNull()
+                    if (!isActive) return@launch
                     val cost = System.currentTimeMillis() - start
                     recordHealth(source.bookSourceUrl, !books.isNullOrEmpty(), cost)
-                    if (books.isNullOrEmpty()) return@async null
-                    val best = books.maxByOrNull { scoreMatch(it.name, it.author, name, author, source.weight) }
-                    if (best == null) return@async null
+                    if (books.isNullOrEmpty()) return@launch
+                    val best = books.maxByOrNull { scoreMatch(it.name, it.author, name, author, source.weight) } ?: return@launch
                     val bestScore = scoreMatch(best.name, best.author, name, author, source.weight)
-                    // 书名必须真正命中（完全一致或互相包含），否则宁可返回 null 也不加错书
-                    if (bestScore <= 0) return@async null
-                    Triple(best, bestScore, cost)
+                    if (bestScore <= 0) return@launch
+                    channel.trySend(best to bestScore)
                 }
-            }.awaitAll().filterNotNull()
+            }
+            try {
+                val first = withTimeoutOrNull(TOTAL_TIMEOUT_MS) { channel.receive() } ?: return@supervisorScope null
+                var best = first
+                if (best.second < fullMatchScore) {
+                    val deadline = System.currentTimeMillis() + EXTRA_WINDOW_MS
+                    while (true) {
+                        val remain = deadline - System.currentTimeMillis()
+                        if (remain <= 0) break
+                        val next = withTimeoutOrNull(remain) { channel.receive() } ?: break
+                        if (next.second > best.second) best = next
+                        if (best.second >= fullMatchScore) break
+                    }
+                }
+                saveResolved(name, author, best.first)
+                best.first
+            } finally {
+                jobs.forEach { it.cancel() }
+                channel.close()
+            }
         }
-        return results.maxWithOrNull(compareBy<Triple<SearchBook, Int, Long>> { it.second }.thenBy { -it.third })?.first
     }
 
     private fun normalizeTitle(raw: String): String = raw

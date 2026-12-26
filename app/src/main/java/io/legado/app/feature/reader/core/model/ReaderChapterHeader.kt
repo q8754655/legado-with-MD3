@@ -39,6 +39,10 @@ data class ReaderChapterHeader(
     val coverRadiusRatio: Float = 0.06f,
     /** 标题字号缩放 */
     val titleScale: Float = 1f,
+    /** 所属书籍 bookUrl（用于封面持久缓存的本书别名键） */
+    val bookUrl: String? = null,
+    /** 所属书籍书源 origin（网络封面走书源规则解析时用） */
+    val sourceOrigin: String? = null,
 ) {
     companion object {
         /** 封面宽度占正文区宽度的比例。 */

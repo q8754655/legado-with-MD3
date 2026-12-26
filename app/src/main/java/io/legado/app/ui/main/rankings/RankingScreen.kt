@@ -188,6 +188,7 @@ fun RankingScreen(
         BackHandler { profileAuthor = null }
         AuthorProfilePage(
             author = author,
+            board = authorBoard,
             onBack = { profileAuthor = null },
             onOpenWork = onOpenWork,
         )
@@ -701,7 +702,7 @@ private fun RankingList(
             }
         }
 
-        // 起点专属：作者榜入口
+        // 起点：作者榜入口（白金 / 大神 / 十二天王）
         if (platform == RankingPlatform.QIDIAN) {
             item(key = "author_entry") {
                 Column(Modifier.padding(top = 12.dp)) {
@@ -717,11 +718,11 @@ private fun RankingList(
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AuthorEntryCard("白金作者榜", "TOP 作家\n全部作品", Color(0xFFB42318), Modifier.weight(1f)) {
-                            onOpenAuthorBoard(RankingAuthors.allBoards()[0])
+                        AuthorEntryCard("白金作者榜", "最高荣誉\n专题 · 人物档案", Color(0xFFB42318), Modifier.weight(1f)) {
+                            onOpenAuthorBoard(RankingAuthors.qidianBoards()[0])
                         }
-                        AuthorEntryCard("大神作者榜", "签约大神\n作品档案", Color(0xFF8C2D19), Modifier.weight(1f)) {
-                            onOpenAuthorBoard(RankingAuthors.allBoards()[1])
+                        AuthorEntryCard("大神作者榜", "签约大神\n专题 · 人物档案", Color(0xFF8C2D19), Modifier.weight(1f)) {
+                            onOpenAuthorBoard(RankingAuthors.qidianBoards()[1])
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -731,6 +732,32 @@ private fun RankingList(
                         }
                         AuthorEntryCard("历届总览", "2026 · 2025 · 2024\n年鉴回顾", Color(0xFF39415A), Modifier.weight(1f)) {
                             onOpenAnnual()
+                        }
+                    }
+                }
+            }
+        }
+        // 番茄：作家荣誉榜入口（殿堂作家 / 金番作家）
+        if (platform == RankingPlatform.FANQIE) {
+            item(key = "author_entry") {
+                Column(Modifier.padding(top = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.width(3.dp).height(14.dp).clip(RoundedCornerShape(2.dp))
+                                .background(platform.accentColor())
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("作家榜", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                        Spacer(Modifier.width(6.dp))
+                        Text("番茄官方作家荣誉 · 年度晋级", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AuthorEntryCard("殿堂作家", "平台最高荣誉\n专题 · 人物档案", Color(0xFF9A3412), Modifier.weight(1f)) {
+                            onOpenAuthorBoard(RankingAuthors.fanqieBoards()[0])
+                        }
+                        AuthorEntryCard("金番作家", "年度评审晋级\n专题 · 人物档案", Color(0xFFB45309), Modifier.weight(1f)) {
+                            onOpenAuthorBoard(RankingAuthors.fanqieBoards()[1])
                         }
                     }
                 }
@@ -989,22 +1016,66 @@ private fun AuthorEntryCard(
 
 // ---------------- 作者榜 / 年度专题 / 作者主页 ----------------
 
+/**
+ * 作者榜专题页（起点白金/大神、番茄殿堂/金番共用）：
+ * 十二天王同款结构 —— 渐变主视觉卡 + 双列人物卡 + 点开人物档案（含称号、理由、全部作品）。
+ */
 @Composable
 private fun AuthorBoardPage(
     board: RankingAuthorBoard,
     onBack: () -> Unit,
     onAuthorClick: (RankingAuthor) -> Unit,
 ) {
+    val accent = Color(board.accent)
+    val accentEnd = Color(board.accentEnd)
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
     ) {
         OverlayTopBar(title = board.title, subtitle = board.subtitle, onBack = onBack)
-        LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(board.authors, key = { it.name }) { author ->
-                AuthorCard(author = author, onClick = { onAuthorClick(author) })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Column(
+                Modifier
+                    .padding(horizontal = 14.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(accent, accentEnd)))
+                    .padding(16.dp)
+            ) {
+                Text(
+                    board.badgeLabel.ifBlank { board.title },
+                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(board.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                if (board.description.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        board.description,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "收录 ${board.authors.size} 位 · 不排名次 · 点开看人物档案与全部作品",
+                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 10.5.sp,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            board.authors.chunked(2).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { author ->
+                        AnnualAuthorCard(author, accent, accentEnd, Modifier.weight(1f)) { onAuthorClick(author) }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
         }
     }
@@ -1084,7 +1155,7 @@ private fun AnnualPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     row.forEach { author ->
-                        AnnualAuthorCard(author, Modifier.weight(1f)) { onAuthorClick(author) }
+                        AnnualAuthorCard(author, modifier = Modifier.weight(1f)) { onAuthorClick(author) }
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -1096,6 +1167,8 @@ private fun AnnualPage(
 @Composable
 private fun AnnualAuthorCard(
     author: RankingAuthor,
+    accent: Color = Color(0xFF8E1B12),
+    accentEnd: Color = Color(0xFFE8A33A),
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -1109,7 +1182,7 @@ private fun AnnualAuthorCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF8E1B12), Color(0xFFE8A33A)))),
+                        .background(Brush.linearGradient(listOf(accent, accentEnd))),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(author.name.take(1), color = Color.White, fontWeight = FontWeight.Black, fontSize = 19.sp)
@@ -1121,7 +1194,7 @@ private fun AnnualAuthorCard(
                         Text(
                             author.title,
                             fontSize = 9.5.sp,
-                            color = Color(0xFFD97706),
+                            color = accent,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1139,7 +1212,7 @@ private fun AnnualAuthorCard(
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                author.reason,
+                author.reason.ifBlank { author.bio },
                 fontSize = 9.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 3,
@@ -1153,12 +1226,17 @@ private fun AnnualAuthorCard(
 @Composable
 private fun AuthorProfilePage(
     author: RankingAuthor,
+    board: RankingAuthorBoard? = null,
     onBack: () -> Unit,
     onOpenWork: (String, String) -> Unit,
 ) {
-    val edition = remember(author.year) {
-        author.year?.let { y -> RankingAuthors.annualEditions().firstOrNull { it.year == y } }
+    val edition = remember(author.year, author.badge) {
+        author.year?.takeIf { author.badge.contains("十二天王") }
+            ?.let { y -> RankingAuthors.annualEditions().firstOrNull { it.year == y } }
     }
+    val accent = board?.let { Color(it.accent) } ?: Color(0xFF7A2E1B)
+    val accentEnd = board?.let { Color(it.accentEnd) } ?: Color(0xFFC2954A)
+    val isAnnual = author.badge.contains("十二天王")
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
     ) {
@@ -1172,7 +1250,7 @@ private fun AuthorProfilePage(
                     .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF2B1B16), Color(0xFF7A2E1B), Color(0xFFC2954A))
+                            listOf(Color(0xFF2B1B16), accent, accentEnd)
                         )
                     )
                     .padding(16.dp)
@@ -1217,14 +1295,19 @@ private fun AuthorProfilePage(
                 if (author.year != null) StatCell("入选年份", "${author.year}", Modifier.weight(1f))
             }
 
-            if (author.year != null && author.reason.isNotBlank()) {
+            if (author.reason.isNotBlank() && (author.year != null || !isAnnual)) {
+                val reasonTitle = when {
+                    isAnnual && author.year != null -> "${author.year} 届十二天王 · 入榜理由"
+                    author.year != null -> "${author.year} 年晋级 · 人物档案"
+                    else -> "人物档案 · 代表作与评价"
+                }
                 Column(
                     Modifier.padding(horizontal = 14.dp).fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFFFDF3E6))
                         .padding(12.dp)
                 ) {
-                    Text("${author.year} 届十二天王 · 入榜理由", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A4A00))
+                    Text(reasonTitle, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A4A00))
                     Spacer(Modifier.height(4.dp))
                     Text(author.reason, fontSize = 11.5.sp, color = Color(0xFF6B4A1F), lineHeight = 17.sp)
                 }
@@ -1277,10 +1360,16 @@ private fun AuthorProfilePage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (edition != null && edition.authors.size > 1) {
+            val siblings = edition?.authors ?: board?.authors
+            val siblingsTitle = when {
+                edition != null -> "${edition.year} 届同榜作家"
+                board != null -> "${board.title}同榜作家"
+                else -> ""
+            }
+            if (siblings != null && siblings.size > 1 && siblingsTitle.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "${edition.year} 届同榜作家",
+                    siblingsTitle,
                     modifier = Modifier.padding(horizontal = 14.dp),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1290,7 +1379,7 @@ private fun AuthorProfilePage(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(edition.authors.filter { it.name != author.name }, key = { it.name }) { other ->
+                    items(siblings.filter { it.name != author.name }, key = { it.name }) { other ->
                         Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             Text(other.name, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
                         }

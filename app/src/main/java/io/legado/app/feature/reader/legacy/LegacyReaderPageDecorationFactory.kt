@@ -110,8 +110,11 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
      */
     private fun chapterHeaderIfFirstPage(page: ReaderPage): ReaderChapterHeader? {
         if (page.id.pageIndex != 0) return null
-        val cover = ReadBook.book?.getDisplayCover().orEmpty()
+        val book = ReadBook.book
+        val cover = book?.getDisplayCover().orEmpty()
         if (cover.isBlank()) return null
+        val bookUrl = book?.bookUrl
+        val sourceOrigin = book?.origin
         // 全书首页：整屏铺满封面（无右上角小卡、无圆角），视觉上只有一个封面。
         if (page.id.chapterIndex == 0) {
             return ReaderChapterHeader(
@@ -123,6 +126,8 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 fullScreen = true,
                 fullScreenBackdropColorArgb = ReaderCoverTitleColor.resolveRaw(cover)
                     ?: 0xFF1A1A1A.toInt(),
+                bookUrl = bookUrl,
+                sourceOrigin = sourceOrigin,
             )
         }
         // 其余章首：保留掌阅右上角小卡；其他阅读主题改为整幅页眉带（几何仍落在同一预留区内）。
@@ -150,6 +155,8 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 coverAlpha = theme.coverAlpha,
                 coverRadiusRatio = theme.coverRadius,
                 titleScale = theme.titleScale,
+                bookUrl = bookUrl,
+                sourceOrigin = sourceOrigin,
             )
         }
         return ReaderChapterHeader(
@@ -167,6 +174,8 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
             coverAlpha = theme.coverAlpha,
             coverRadiusRatio = theme.coverRadius,
             titleScale = theme.titleScale,
+            bookUrl = bookUrl,
+            sourceOrigin = sourceOrigin,
         )
     }
 
