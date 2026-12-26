@@ -87,6 +87,7 @@ class RankingRepository(
         private const val EXTRA_WINDOW_MS = 600L
         private const val MAX_RESOLVE_CANDIDATES = 8
         private const val RESOLVE_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
+        private const val MIN_MATCH_SCORE = 70
         const val UA_DESKTOP =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         const val UA_MOBILE =
@@ -634,7 +635,7 @@ class RankingRepository(
     )
 
     private fun resolveCacheKey(name: String, author: String): String =
-        "rsv|${normalizeTitle(name)}|${normalizeTitle(author)}"
+        "rsv2|${normalizeTitle(name)}|${normalizeTitle(author)}"
 
     private fun readResolved(name: String, author: String): ResolvedEntry? = runCatching {
         val raw = prefs.getString(resolveCacheKey(name, author), null)
@@ -642,6 +643,8 @@ class RankingRepository(
         val entry = gson.fromJson(raw, ResolvedEntry::class.java)
         if (entry == null || entry.bookUrl.isBlank() || entry.origin.isBlank()) return@runCatching null
         if (System.currentTimeMillis() - entry.savedAt > RESOLVE_CACHE_TTL_MS) return@runCatching null
+        // 缓存条目也必须通过书名/作者匹配校验，避免历史误匹配被反复复用
+        if (scoreMatch(entry.name, entry.author, name, author, 0) < MIN_MATCH_SCORE) return@runCatching null
         entry
     }.getOrNull()
 
@@ -743,7 +746,8 @@ class RankingRepository(
                     if (books.isNullOrEmpty()) return@launch
                     val best = books.maxByOrNull { scoreMatch(it.name, it.author, name, author, source.weight) } ?: return@launch
                     val bestScore = scoreMatch(best.name, best.author, name, author, source.weight)
-                    if (bestScore <= 0) return@launch
+                    // 仅靠包含匹配且作者完全对不上（<70）不算命中，宁可不进详情也不进错书
+                    if (bestScore < MIN_MATCH_SCORE) return@launch
                     channel.trySend(best to bestScore)
                 }
             }
@@ -769,9 +773,14 @@ class RankingRepository(
         }
     }
 
-    private fun normalizeTitle(raw: String): String = raw
-        .lowercase()
-        .replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}·・，。！？、；：“”‘’（）()【】\\[\\]《》〈〉—\\-…~]"), "")
+    private fun normalizeTitle(raw: String): String {
+        val lowered = raw.lowercase()
+        // 去掉「（校对版）/（全本）/(1)/【精校】」这类括号备注，避免影响书名比对
+        val stripped = lowered
+            .replace(Regex("[（(\\[【][^）)\\]】]*[）)\\]】]"), "")
+            .ifBlank { lowered }
+        return stripped.replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}·・，。！？、；：“”‘’（）()【】\\[\\]《》〈〉—\\-…~]"), "")
+    }
 
     private fun scoreMatch(
         gotName: String,
@@ -785,7 +794,12 @@ class RankingRepository(
         if (n.isEmpty() || g.isEmpty()) return 0
         val titleScore = when {
             g == n -> 100
-            g.contains(n) || n.contains(g) -> 70
+            g.contains(n) || n.contains(g) -> {
+                // 包含匹配要求长度接近：「神通者」不能匹配到「火影：忍界的法术神通者」
+                val short = minOf(g.length, n.length)
+                val long = maxOf(g.length, n.length)
+                if (short * 10 >= long * 6) 70 else return 0
+            }
             else -> return 0
         }
         var score = titleScore
