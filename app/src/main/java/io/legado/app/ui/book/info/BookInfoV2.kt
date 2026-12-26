@@ -675,9 +675,10 @@ private fun buildMoreMenuSections(state: BookInfoUiState): List<MoreMenuSection>
                 add(
                     entry(
                         BookInfoMenuAction.ToggleReadRecordDisabled,
-                        stringResource(R.string.book_disable_read_record),
+                        "不记录阅读时长",
                         Icons.Default.VisibilityOff,
                         checked = book.disableReadRecord,
+                        subtitle = "开启后本书不计入阅读时长与统计",
                     )
                 )
             }
@@ -811,9 +812,10 @@ private fun buildMoreMenuSections(state: BookInfoUiState): List<MoreMenuSection>
                 add(
                     entry(
                         BookInfoMenuAction.ToggleReadRecordDisabled,
-                        stringResource(R.string.book_disable_read_record),
+                        "不记录阅读时长",
                         Icons.Default.VisibilityOff,
                         checked = book.disableReadRecord,
+                        subtitle = "开启后本书不计入阅读时长与统计",
                     )
                 )
             }

@@ -223,7 +223,7 @@ private fun SheetHeaderCard(book: Book, onClick: () -> Unit) {
                 Text(
                     listOf(
                         book.author.ifBlank { "佚名" },
-                        if (isLocal) "本地 · ${format.ifBlank { "书籍" }}" else book.originName.ifBlank { book.origin }
+                        if (isLocal) "" else book.originName.ifBlank { book.origin }
                     ).filter { it.isNotBlank() }.joinToString(" · "),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
