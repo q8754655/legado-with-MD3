@@ -95,11 +95,14 @@ object RankingAuthors {
             JSONObject(text)
         }.getOrNull() ?: return empty
 
-        val platinumEntries = parseQidian(root.optJSONArray("platinum"))
-        val masterEntries = parseQidian(root.optJSONArray("masters"))
-        val qidianByName = (platinumEntries + masterEntries).associateBy { it.name }
+        // extra：十二天王中暂未进入白金 / 大神名单的作家（官方头像、简介与全部作品来自其起点作家页）
+        val qidianByName = buildMap {
+            parseQidian(root.optJSONArray("extra")).forEach { put(it.name, it) }
+            parseQidian(root.optJSONArray("platinum")).forEach { put(it.name, it) }
+            parseQidian(root.optJSONArray("masters")).forEach { put(it.name, it) }
+        }
 
-        val platinumAuthors = platinumEntries.map { e ->
+        val platinumAuthors = parseQidian(root.optJSONArray("platinum")).map { e ->
             RankingAuthor(
                 name = e.name,
                 badge = "白金作家",
@@ -114,7 +117,7 @@ object RankingAuthors {
                 year = e.year.takeIf { it > 0 },
             )
         }
-        val masterAuthors = masterEntries.map { e ->
+        val masterAuthors = parseQidian(root.optJSONArray("masters")).map { e ->
             RankingAuthor(
                 name = e.name,
                 badge = "大神作家",
@@ -155,8 +158,9 @@ object RankingAuthors {
                                 works = works,
                                 year = year,
                                 reason = curatedReason.ifBlank {
-                                    if (title.isNotBlank() && work.isNotBlank()) {
-                                        "获评 $year 届「$title」称号，代表作《$work》。"
+                                    val shortTitle = title.removePrefix(year.toString()).trim().ifBlank { title }
+                                    if (shortTitle.isNotBlank() && work.isNotBlank()) {
+                                        "获评 $year 届「$shortTitle」称号，代表作《$work》。"
                                     } else {
                                         ""
                                     }
