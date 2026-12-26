@@ -1266,14 +1266,15 @@ class BookshelfViewModel(
         execute {
             var removed = 0
             for (g in groups) {
-                val kept = bookRepository.getBook(g.keep.bookUrl)
-                if (kept == null) {
+                val keptOrNull = bookRepository.getBook(g.keep.bookUrl)
+                if (keptOrNull == null) {
                     removed += deleteBooksUseCase.execute(
                         g.duplicates.map { it.bookUrl }.toSet(), false
                     ).size
                     continue
                 }
-                var merged = kept
+                val kept: Book = keptOrNull
+                var merged: Book = kept
                 val dupUrls = mutableListOf<String>()
                 for (dup in g.duplicates) {
                     dupUrls += dup.bookUrl
