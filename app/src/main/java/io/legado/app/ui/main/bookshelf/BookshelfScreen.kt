@@ -823,8 +823,6 @@ fun BookshelfScreen(
     val hostBottomOverlayPadding = LocalBottomOverlayPadding.current
     val density = LocalDensity.current
     var selectionOverlayHeight by remember { mutableStateOf(0.dp) }
-    // 打开分组管理时带上的频道：null=一级频道总览；起点/番茄等=直接进入该频道的二级题材管理
-    var groupManageChannel by remember { mutableStateOf<String?>(null) }
     val bookshelfGroupTabs: @Composable () -> Unit = {
         if (bookGroupStyle == 0 && channelTabs.isNotEmpty()) {
             val channelCounts = remember(
@@ -949,8 +947,7 @@ fun BookshelfScreen(
                 ) {
                     Surface(
                         onClick = {
-                            groupManageChannel = null
-                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet()))
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1068,8 +1065,7 @@ fun BookshelfScreen(
                                     )
                                     "layout" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.ConfigSheet))
                                     "group_manage" -> {
-                                        groupManageChannel = null
-                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet()))
                                     }
                                     "duplicate_cleanup" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.DuplicateCleanupSheet))
                                     "add_url" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.AddUrlDialog))
@@ -1503,8 +1499,13 @@ fun BookshelfScreen(
                                     Surface(
                                         onClick = {
                                             // 在某个频道（起点/番茄/…）点管理：直接进入该频道的二级题材管理
-                                            groupManageChannel = tabChannel?.takeIf { it != allChannelLabel }
-                                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                                            onIntent(
+                                                BookshelfIntent.ShowOverlay(
+                                                    BookshelfOverlay.GroupManageSheet(
+                                                        tabChannel?.takeIf { it != allChannelLabel }
+                                                    )
+                                                )
+                                            )
                                         },
                                         shape = RoundedCornerShape(999.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2100,10 +2101,11 @@ private fun BookshelfOverlays(
         onDismissRequest = { onIntent(BookshelfIntent.DismissOverlay) }
     )
 
+    val groupManageOverlay = activeOverlay as? BookshelfOverlay.GroupManageSheet
     GroupManageSheet(
-        show = activeOverlay == BookshelfOverlay.GroupManageSheet,
+        show = groupManageOverlay != null,
         onDismissRequest = { onIntent(BookshelfIntent.DismissOverlay) },
-        initialChannel = groupManageChannel,
+        initialChannel = groupManageOverlay?.channel,
     )
 
     DuplicateCleanupSheet(

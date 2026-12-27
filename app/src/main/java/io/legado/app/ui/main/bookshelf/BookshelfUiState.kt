@@ -42,7 +42,8 @@ sealed interface BookshelfOverlay {
     data object ImportSheet : BookshelfOverlay
     data object ExportSheet : BookshelfOverlay
     data object ConfigSheet : BookshelfOverlay
-    data object GroupManageSheet : BookshelfOverlay
+    /** 分组管理：channel 非空表示直接进入该频道的二级题材管理，空表示一级频道总览 */
+    data class GroupManageSheet(val channel: String? = null) : BookshelfOverlay
     data object DuplicateCleanupSheet : BookshelfOverlay
     data object LogSheet : BookshelfOverlay
     data object GroupMenu : BookshelfOverlay
