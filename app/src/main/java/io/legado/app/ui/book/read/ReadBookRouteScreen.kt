@@ -1017,6 +1017,15 @@ fun ReadBookRouteScreen(
                     )
                 }
             }
+            // 阅读页常驻角色卡：菜单/弹层打开时让位，其余时候贴在底部
+            val characterDockBookUrl = state.book?.bookUrl.orEmpty()
+            if (characterDockBookUrl.isNotEmpty() &&
+                !state.menuVisible &&
+                state.activeSheet == null &&
+                state.activeDialog == null
+            ) {
+                ReaderCharacterDock(bookUrl = characterDockBookUrl)
+            }
             ReaderPerfTrace.marker("compose.selection.begin")
             CompositionLocalProvider(
                 LocalReaderSelectionBackdrop provides selectionBackdrop.takeIf { hasReadablePage },

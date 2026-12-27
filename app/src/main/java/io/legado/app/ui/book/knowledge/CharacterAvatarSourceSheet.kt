@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +48,7 @@ fun CharacterAvatarSourceSheet(
     onUrl: (String) -> Unit,
     hasAvatar: Boolean = false,
     onEditAvatar: () -> Unit = {},
+    onAiGenerate: (() -> Unit)? = null,
 ) {
     var editUrl by remember(show) { mutableStateOf(false) }
     var url by remember(show) { mutableStateOf("") }
@@ -83,6 +85,13 @@ fun CharacterAvatarSourceSheet(
                     text = stringResource(R.string.character_avatar_url),
                     onClick = { editUrl = true },
                 )
+                if (onAiGenerate != null) {
+                    AvatarSourceRow(
+                        icon = Icons.Default.AutoAwesome,
+                        text = "AI 生成头像",
+                        onClick = onAiGenerate,
+                    )
+                }
                 if (hasAvatar) {
                     AvatarSourceRow(
                         icon = AppIcons.Edit,
