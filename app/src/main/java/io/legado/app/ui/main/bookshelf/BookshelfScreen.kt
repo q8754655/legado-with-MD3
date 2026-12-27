@@ -664,7 +664,8 @@ fun BookshelfScreen(
     val currentPageChannel by remember(uiState.groups) {
         derivedStateOf {
             uiState.groups.getOrNull(pagerState.settledPage)?.groupName
-                ?.substringBefore('·', "")
+                ?.substringBefore('·')
+                .orEmpty()
         }
     }
     val searchGroupExists =

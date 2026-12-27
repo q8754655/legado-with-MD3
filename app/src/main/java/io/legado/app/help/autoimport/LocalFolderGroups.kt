@@ -28,6 +28,14 @@ object LocalFolderGroups {
     private const val PREFS = "auto_import_state"
     private const val KEY_IGNORED_PREFIX = "ignored_cat_folders_v1|"
 
+    /**
+     * 是否属于文件夹驱动的频道：五个固定频道根组（起点/番茄/刺猬猫/飞卢/非起点）
+     * 或它们的「频道·题材」分类组。
+     * 这些分组始终在书架频道条/题材层展示，不能被「隐藏空分组」过滤掉。
+     */
+    fun isManagedGroupName(name: String): Boolean =
+        name in CHANNELS || CHANNELS.any { name.startsWith("$it·") }
+
     private fun prefs() = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun channelDir(channel: String): File = File(SCAN_ROOT, channel)

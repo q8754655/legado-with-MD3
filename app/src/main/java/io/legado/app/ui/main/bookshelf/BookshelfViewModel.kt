@@ -37,6 +37,7 @@ import io.legado.app.domain.usecase.ImportBookshelfUseCase
 import io.legado.app.domain.usecase.RefreshTocUseCase
 import io.legado.app.domain.usecase.UpdateBooksGroupUseCase
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.autoimport.LocalFolderGroups
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.CacheBook
 import io.legado.app.model.SourceCallBack
@@ -293,6 +294,10 @@ class BookshelfViewModel(
         userCounts: Map<Long, Int>
     ): Set<Long> = groups.mapNotNullTo(hashSetOf()) { group ->
         if (group.groupId == BookGroup.IdAll) return@mapNotNullTo null
+        // 文件夹驱动的固定频道及其题材分类：即使 0 本书也常驻展示（频道条/分组管理必须始终有 6 项）
+        if (group.groupId > 0 && LocalFolderGroups.isManagedGroupName(group.groupName)) {
+            return@mapNotNullTo null
+        }
         val count = if (group.groupId > 0) {
             userCounts[group.groupId] ?: 0
         } else {
