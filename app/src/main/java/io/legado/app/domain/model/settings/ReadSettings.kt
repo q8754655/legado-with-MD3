@@ -55,6 +55,12 @@ data class ReadSettings(
     val optimizeRender: Boolean = false,
     val disableReturnKey: Boolean = false,
     val expandTextMenu: Boolean = false,
+    /** 正文人名直接点击弹角色卡（默认关；关时长按选中人名，再从选区菜单看角色卡）。 */
+    val characterNameTap: Boolean = false,
+    /** 正文人名标注样式：0 下划线 / 1 淡色底 / 2 主题强调色。 */
+    val characterNameStyle: Int = 0,
+    /** 正文人名标注/点击只作用于男主女主。 */
+    val characterNameLeadOnly: Boolean = false,
     val showSelectMenuIcon: Boolean = true,
     val textSelectMenuConfig: String = "",
     val lastMarkingStyle: String = "",

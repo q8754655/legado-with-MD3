@@ -127,6 +127,21 @@ fun MoreConfigSheet(
                 },
             )
 
+            // 角色卡：正文人名点击
+            SectionTitle("角色卡")
+            CharacterNameTapSettings(
+                preferences = preferences,
+                onCharacterNameTapChange = {
+                    onIntent(ReadBookIntent.SetCharacterNameTap(it))
+                },
+                onCharacterNameStyleChange = { value ->
+                    onIntent(ReadBookIntent.SetCharacterNameStyle(value.toIntOrNull() ?: 0))
+                },
+                onCharacterNameLeadOnlyChange = {
+                    onIntent(ReadBookIntent.SetCharacterNameLeadOnly(it))
+                },
+            )
+
             // Other
             SectionTitle(stringResource(R.string.other))
             OtherSettings(
@@ -187,6 +202,36 @@ fun MoreConfigSheet(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun CharacterNameTapSettings(
+    preferences: ReadPreferences,
+    onCharacterNameTapChange: (Boolean) -> Unit,
+    onCharacterNameStyleChange: (String) -> Unit,
+    onCharacterNameLeadOnlyChange: (Boolean) -> Unit,
+) {
+    TinySwitchSettingItem(
+        title = "点人名弹角色卡",
+        description = "开启后正文里的角色名/别名可直接点击弹出角色卡；关闭时仍可长按选中人名，再在选区菜单里点「角色卡」查看。",
+        checked = preferences.characterNameTap,
+        onCheckedChange = onCharacterNameTapChange,
+    )
+    if (preferences.characterNameTap) {
+        TinyDropdownSettingItem(
+            title = "人名标注样式",
+            selectedValue = preferences.characterNameStyle.coerceIn(0, 2).toString(),
+            displayEntries = arrayOf("细下划线", "淡色底", "主题强调色"),
+            entryValues = arrayOf("0", "1", "2"),
+            onValueChange = onCharacterNameStyleChange,
+        )
+        TinySwitchSettingItem(
+            title = "仅男主女主可点",
+            description = "只标注并响应男主、女主的名字；其他角色仍可长按选中后查看。",
+            checked = preferences.characterNameLeadOnly,
+            onCheckedChange = onCharacterNameLeadOnlyChange,
+        )
     }
 }
 

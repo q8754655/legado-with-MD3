@@ -644,7 +644,7 @@ private fun ReaderCharacterCard(
 }
 
 @Composable
-private fun ReaderCharacterDetailDialog(
+internal fun ReaderCharacterDetailDialog(
     bookUrl: String,
     characterId: String?,
     onClose: () -> Unit,

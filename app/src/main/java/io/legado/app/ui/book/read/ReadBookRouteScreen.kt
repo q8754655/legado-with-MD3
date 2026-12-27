@@ -593,6 +593,17 @@ fun ReadBookRouteScreen(
     LaunchedEffect(state.msg) {
         controller.onReaderMessageChanged()
     }
+    // 正文角色名标注：书切换、开关/样式/仅男女主变化、弹层栈变化（档案可能被编辑）时
+    // 重读角色档案并重发页面。
+    LaunchedEffect(
+        state.book?.bookUrl,
+        readPreferences.characterNameTap,
+        readPreferences.characterNameStyle,
+        readPreferences.characterNameLeadOnly,
+        state.sheetStack,
+    ) {
+        controller.reloadCharacterNameMarks()
+    }
     val readerSnackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(controller) {
         controller.composeBoundaryMessages.collect { message ->

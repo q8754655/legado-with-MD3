@@ -166,6 +166,15 @@ class ReadSettingsRepository(
     suspend fun setShowSelectMenuIcon(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.showSelectMenuIcon, value)
 
+    suspend fun setCharacterNameTap(value: Boolean) =
+        settingsRepository.putBoolean(PreferKey.characterNameTap, value)
+
+    suspend fun setCharacterNameStyle(value: Int) =
+        settingsRepository.putInt(PreferKey.characterNameStyle, value)
+
+    suspend fun setCharacterNameLeadOnly(value: Boolean) =
+        settingsRepository.putBoolean(PreferKey.characterNameLeadOnly, value)
+
     suspend fun setShowReadTitleAddition(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.showReadTitleAddition, value)
 
@@ -419,6 +428,9 @@ class ReadSettingsRepository(
             optimizeRender = compatDsValue(Keys.OptimizeRender, false),
             disableReturnKey = compatDsValue(Keys.DisableReturnKey, false),
             expandTextMenu = compatDsValue(Keys.ExpandTextMenu, false),
+            characterNameTap = compatDsValue(Keys.CharacterNameTap, false),
+            characterNameStyle = compatDsValue(Keys.CharacterNameStyle, 0).coerceIn(0, 2),
+            characterNameLeadOnly = compatDsValue(Keys.CharacterNameLeadOnly, false),
             showSelectMenuIcon = compatDsValue(Keys.ShowSelectMenuIcon, true),
             textSelectMenuConfig = compatDsValue(Keys.TextSelectMenuConfig, ""),
             lastMarkingStyle = compatDsValue(Keys.LastMarkingStyle, ""),
@@ -553,6 +565,9 @@ class ReadSettingsRepository(
         val OptimizeRender = booleanPreferencesKey(PreferKey.optimizeRender)
         val DisableReturnKey = booleanPreferencesKey(PreferKey.disableReturnKey)
         val ExpandTextMenu = booleanPreferencesKey(PreferKey.expandTextMenu)
+        val CharacterNameTap = booleanPreferencesKey(PreferKey.characterNameTap)
+        val CharacterNameStyle = intPreferencesKey(PreferKey.characterNameStyle)
+        val CharacterNameLeadOnly = booleanPreferencesKey(PreferKey.characterNameLeadOnly)
         val ShowSelectMenuIcon = booleanPreferencesKey(PreferKey.showSelectMenuIcon)
         val TextSelectMenuConfig = stringPreferencesKey(PreferKey.textSelectMenuConfig)
         val LastMarkingStyle = stringPreferencesKey(PreferKey.lastMarkingStyle)
@@ -698,6 +713,9 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.optimizeRender to optimizeRender,
     PreferKey.disableReturnKey to disableReturnKey,
     PreferKey.expandTextMenu to expandTextMenu,
+    PreferKey.characterNameTap to characterNameTap,
+    PreferKey.characterNameStyle to characterNameStyle,
+    PreferKey.characterNameLeadOnly to characterNameLeadOnly,
     PreferKey.showSelectMenuIcon to showSelectMenuIcon,
     PreferKey.textSelectMenuConfig to textSelectMenuConfig,
     PreferKey.lastMarkingStyle to lastMarkingStyle,

@@ -28,6 +28,7 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.repository.HighlightRuleRepository
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
+import io.legado.app.feature.reader.core.model.ReaderCharacterMark
 import io.legado.app.feature.reader.core.model.ReaderElement
 import io.legado.app.feature.reader.core.model.ReaderImageCachePolicy
 import io.legado.app.feature.reader.core.model.ReaderPage
@@ -539,6 +540,12 @@ class ReadBookController(
     @Volatile
     private var cachedActionMenuItems: List<ActionMenuItem>? = null
 
+    // ── 正文角色名标注：当前书的角色名/别名条目 + 刷新任务 ──
+    @Volatile
+    private var characterNameEntries: List<ReaderCharacterNameEntry> = emptyList()
+    private var characterNameJob: Job? = null
+    private var lastCharacterMarkSignature: Triple<Boolean, Int, Boolean>? = null
+
     init {
         readerSessionViewModel.submitBackground(_readerBackground.value)
         // 背景图解码要等首个实测阅读视口：用 display metrics 抢先解一次，通常会被
@@ -550,6 +557,67 @@ class ReadBookController(
         _textMenuState.value = null
         viewModel.onIntent(ReadBookIntent.DismissQuickMarking)
     }
+    /**
+     * 重新加载当前书的角色名/别名，并重发当前页窗口以刷新正文里的角色名标注。
+     * 开关/样式/仅男女主变化、书切换、角色档案面板/详情关闭后都会调用。
+     */
+    fun reloadCharacterNameMarks() {
+        val bookUrl = ReadBook.book?.bookUrl
+        characterNameJob?.cancel()
+        if (bookUrl.isNullOrEmpty()) {
+            lastCharacterMarkSignature = null
+            if (characterNameEntries.isNotEmpty()) {
+                characterNameEntries = emptyList()
+                publishReaderPageWindow()
+            }
+            return
+        }
+        characterNameJob = activity.lifecycleScope.launch {
+            val profiles = withContext(IO) {
+                runCatching { appDb.bookKnowledgeDao.getCharacterProfiles(bookUrl, 200) }
+                    .getOrDefault(emptyList())
+            }
+            if (ReadBook.book?.bookUrl != bookUrl) return@launch
+            val next = buildCharacterNameEntries(profiles)
+            val cfg = readSettingsGateway.currentSettings
+            val signature = Triple(cfg.characterNameTap, cfg.characterNameStyle, cfg.characterNameLeadOnly)
+            val changed = next != characterNameEntries || signature != lastCharacterMarkSignature
+            characterNameEntries = next
+            lastCharacterMarkSignature = signature
+            if (changed) publishReaderPageWindow()
+        }
+    }
+
+    private fun findCharacterMark(element: ReaderElement.Text): ReaderCharacterMark? {
+        if (element.emphasized) return null
+        val window = _readerPageWindow.value
+        val pages = listOfNotNull(window.current, window.previous, window.next, window.nextPlus)
+        if (pages.isEmpty()) return null
+        val page = pages.firstOrNull { p -> p.elements.any { it === element } }
+            ?: pages.firstOrNull { p -> p.characterMarks.any { element.chapterPosition in it.start..it.end } }
+            ?: return null
+        if (page.characterMarks.isEmpty()) return null
+        val pos = element.chapterPosition
+        return page.characterMarks.firstOrNull { pos >= it.start && pos <= it.end }
+    }
+
+    private fun openCharacterCardForSelection(): Boolean {
+        val cleanText = selectedText.trim().trim { it.isWhitespace() || it in "「」『』“”\"'《》〈〉()（）[]【】，。！？、；：…—" }
+        val entry = findCharacterForSelection(characterNameEntries, selectedText)
+        val key = entry?.id ?: cleanText
+        if (key.isEmpty()) {
+            activity.toastOnUi("没有选中文字")
+            return true
+        }
+        if (entry == null) {
+            activity.toastOnUi("没有匹配到角色档案，可先在「角色卡」里识别或新建")
+        }
+        viewModel.onIntent(
+            ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCard(key, entry?.name ?: cleanText))
+        )
+        return true
+    }
+
     private val popupAction by lazy { PopupAction(activity) }
     private var screenTimeOut: Long = 0
     private var appliedDarkTheme: Boolean? = null
@@ -575,6 +643,8 @@ class ReadBookController(
         readerChapterPaginationJobs.clear()
         readerImageLoads.values.forEach { it.cancel() }
         readerImageLoads.clear()
+        characterNameJob?.cancel()
+        characterNameJob = null
         readerImageCache.evictAll()
         tts?.clearTts()
         tts = null
@@ -690,7 +760,16 @@ class ReadBookController(
                 handleComposeLinkClick(element.link)
                 true
             }
-            else -> false
+            else -> {
+                val mark = findCharacterMark(element)
+                if (mark != null) {
+                    val name = characterNameEntries.firstOrNull { it.id == mark.characterId }?.name.orEmpty()
+                    viewModel.onIntent(
+                        ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCard(mark.characterId, name))
+                    )
+                    true
+                } else false
+            }
         }
         is ReaderElement.RoleCast -> {
             // 多角色分配：点击胶囊打开分配弹层（确认/取消后重排当前章）
@@ -983,6 +1062,13 @@ class ReadBookController(
         val aloudParagraphIndex = aloudPosition?.let { (chapterIndex, chapterPosition) ->
             ReaderPageNavigator.bodyParagraphAt(directReaderPages, chapterIndex, chapterPosition)
         }
+        val markSettings = readSettingsGateway.currentSettings
+        val markStyle = markSettings.characterNameStyle.coerceIn(0, 2)
+        val markEntries = if (markSettings.characterNameLeadOnly) {
+            characterNameEntries.filter { it.isLead }
+        } else {
+            characterNameEntries
+        }
         fun highlight(page: io.legado.app.feature.reader.core.model.ReaderPage?, pageIndex: Int) = page?.let { source ->
             val chapterPageCount = directReaderChapterPageCounts[source.id.chapterIndex] ?: 0
             val contentPadding = layoutController.viewport.value?.contentPadding ?: ReaderPadding()
@@ -1004,6 +1090,13 @@ class ReadBookController(
             val pageHasSearchSelection = selection?.chapterIndex == source.id.chapterIndex
             val pageHasAloudParagraph = aloudPosition?.chapterIndex == source.id.chapterIndex &&
                 aloudParagraphIndex != null
+            val marks = if (markSettings.characterNameTap && markEntries.isNotEmpty()) {
+                computeCharacterMarks(source, markEntries)
+            } else {
+                emptyList()
+            }
+            val marksRevision = (marks.hashCode().toLong() * 31L) xor
+                    (markStyle.toLong() shl 20) xor (if (markSettings.characterNameTap) 1L else 0L)
             decorated.copy(
                 // Search/read-aloud state must not clone every glyph in the visible window:
                 // scroll draw data is keyed by the immutable layout element list.  The Canvas
@@ -1012,8 +1105,10 @@ class ReadBookController(
                 searchEndInclusive = selection?.focus?.takeIf { pageHasSearchSelection },
                 searchIsTitle = selection?.anchorIsTitle == true,
                 readAloudParagraphIndex = aloudParagraphIndex.takeIf { pageHasAloudParagraph },
+                characterMarks = marks,
+                characterMarkStyle = markStyle,
                 revision = decorated.revision xor (selection?.hashCode()?.toLong() ?: 0L) xor
-                        (aloudPosition?.hashCode()?.toLong() ?: 0L),
+                        (aloudPosition?.hashCode()?.toLong() ?: 0L) xor marksRevision,
             )
         }
         val nextPlus = if (streamingChapter != null && nextPlusPage == null) {
@@ -2257,6 +2352,10 @@ class ReadBookController(
                 return true
             }
 
+            R.id.menu_character_card -> {
+                return openCharacterCardForSelection()
+            }
+
             R.id.menu_search_content -> {
                 viewModel.onIntent(ReadBookIntent.TextActionSearchContent(selectedText))
                 return true
@@ -2330,6 +2429,7 @@ class ReadBookController(
             items.add(ActionMenuItem(R.id.menu_edit, activity.getString(R.string.edit)))
             items.add(ActionMenuItem(R.id.menu_ai_clean, activity.getString(R.string.ai_text_clean)))
             items.add(ActionMenuItem(R.id.menu_ai_rewrite, activity.getString(R.string.ai_text_rewrite)))
+            items.add(ActionMenuItem(R.id.menu_character_card, "角色卡"))
             items.add(
                 ActionMenuItem(
                     R.id.menu_extend_selection,
@@ -2404,7 +2504,11 @@ class ReadBookController(
 
     private fun List<ActionMenuItem>.forSelection(includesTitle: Boolean): List<ActionMenuItem> =
         if (includesTitle) {
-            filterNot { it.id in setOf(R.id.menu_mark, R.id.menu_ai_clean, R.id.menu_ai_rewrite) }
+            filterNot {
+                it.id in setOf(
+                    R.id.menu_mark, R.id.menu_ai_clean, R.id.menu_ai_rewrite, R.id.menu_character_card
+                )
+            }
         } else {
             this
         }
@@ -3546,6 +3650,7 @@ data class ActionMenuItem(
                 R.id.menu_edit -> "menu_edit"
                 R.id.menu_ai_clean -> "menu_ai_clean"
                 R.id.menu_ai_rewrite -> "menu_ai_rewrite"
+                R.id.menu_character_card -> "menu_character_card"
                 R.id.menu_extend_selection -> "menu_extend_selection"
                 R.id.menu_search_content -> "menu_search_content"
                 R.id.menu_insert_bgm_before -> "menu_insert_bgm_before"

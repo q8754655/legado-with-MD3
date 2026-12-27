@@ -117,6 +117,7 @@ import io.legado.app.feature.reader.core.gesture.ReaderMainAxisPolicy
 import io.legado.app.feature.reader.core.gesture.ReaderPageViewportLayout
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
+import io.legado.app.feature.reader.core.model.ReaderCharacterMarkStyle
 import io.legado.app.feature.reader.core.model.ReaderElement
 import io.legado.app.feature.reader.core.model.ReaderChapterHeader
 import io.legado.app.feature.reader.core.model.ReaderEmphasisUnderlineRun
@@ -2244,10 +2245,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     }
     drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = true)
     visibleDecorationCache.halfHighlights.forEach { it.draw(native) }
+    drawCharacterMarkBackgrounds(page, data.textElements, readAloud)
     val foregroundOverrides = bookForegroundOverrides(data.paints.keys, solidBackground)
-    // 搜索命中和样式预览要按元素改颜色，这两段时间退回逐字绘制。
+    // 搜索命中、角色名标注和样式预览要按元素改颜色，这几段时间退回逐字绘制。
     val mergedTextRuns =
-        if (previewing || page.searchStart != null) {
+        if (previewing || page.searchStart != null || page.characterMarks.isNotEmpty()) {
             emptyMap<ReaderElement.Text, ReaderTextDrawRun>()
         } else {
             data.textDrawRuns
@@ -2321,6 +2323,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
         }
         is ReaderElement.Rule -> Unit
     } }
+    drawCharacterMarkUnderlines(page, data.textElements, readAloud)
     // 旧 `TextColumn.draw`：先画字，再把 39% 灰的选区块压上去（字形被冲淡），不是先铺色块。
     selectedBounds.forEach { rect ->
         drawRect(legacySelectionFill, Offset(rect.left, rect.top), Size(rect.width, rect.height))
@@ -3051,9 +3054,10 @@ private fun ReaderPageCanvas(
         }
         drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = true)
         decorationDrawCache.halfHighlights.forEach { it.draw(native) }
-        // 搜索命中和样式预览要按元素改颜色，这两段时间退回逐字绘制。
+        drawCharacterMarkBackgrounds(page, textElements, readAloud)
+        // 搜索命中、角色名标注和样式预览要按元素改颜色，这几段时间退回逐字绘制。
         val mergedTextRuns =
-            if (previewing || page.searchStart != null) {
+            if (previewing || page.searchStart != null || page.characterMarks.isNotEmpty()) {
                 emptyMap<ReaderElement.Text, ReaderTextDrawRun>()
             } else {
                 textDrawRuns
@@ -3127,6 +3131,7 @@ private fun ReaderPageCanvas(
             }
             is ReaderElement.Rule -> Unit
         } }
+        drawCharacterMarkUnderlines(page, textElements, readAloud)
         // 同旧 `TextColumn.draw`：先画字，再把选区块压上去。
         selectedTextBounds.forEach { rect ->
             drawRect(
@@ -3279,8 +3284,56 @@ private fun ReaderPage.isReadAloud(text: ReaderElement.Text): Boolean =
     readAloudParagraphIndex != null && text.paragraphIndex == readAloudParagraphIndex
 
 private fun ReaderPage.resolvedColorArgb(text: ReaderElement.Text, accentColorArgb: Int, bookOverrideArgb: Int?): Int =
-    if (text.link != null || isSearchResult(text) || isReadAloud(text)) accentColorArgb
+    if (text.link != null || isSearchResult(text) || isReadAloud(text) ||
+        (characterMarkStyle == ReaderCharacterMarkStyle.ACCENT && hasCharacterMark(text))
+    ) accentColorArgb
     else bookOverrideArgb ?: text.style.colorArgb
+
+/** 该字形是否落在某个角色名/别名区间里（标题不算）。 */
+private fun ReaderPage.hasCharacterMark(text: ReaderElement.Text): Boolean {
+    if (characterMarks.isEmpty() || text.emphasized) return false
+    val start = text.chapterPosition
+    val end = start + text.value.length - 1
+    return characterMarks.any { start <= it.end && end >= it.start }
+}
+
+/** 角色名标注·淡色底：画在字下面，不压字形。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCharacterMarkBackgrounds(
+    page: ReaderPage,
+    elements: List<ReaderElement.Text>,
+    accent: Color,
+) {
+    if (page.characterMarks.isEmpty() || page.characterMarkStyle != ReaderCharacterMarkStyle.BACKGROUND) return
+    val fill = accent.copy(alpha = 0.14f)
+    elements.forEach { e ->
+        if (page.hasCharacterMark(e)) {
+            drawRect(fill, Offset(e.bounds.left, e.bounds.top), Size(e.bounds.width, e.bounds.height))
+        }
+    }
+}
+
+/** 角色名标注·细下划线：画在字之后，贴着基线下方一点。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCharacterMarkUnderlines(
+    page: ReaderPage,
+    elements: List<ReaderElement.Text>,
+    accent: Color,
+) {
+    if (page.characterMarks.isEmpty() || page.characterMarkStyle != ReaderCharacterMarkStyle.UNDERLINE) return
+    val stroke = 1.2.dp.toPx()
+    val color = accent.copy(alpha = 0.78f)
+    elements.forEach { e ->
+        if (page.hasCharacterMark(e)) {
+            val y = e.baselinePx + e.style.fontSizePx * 0.16f + stroke / 2f
+            drawLine(
+                color = color,
+                start = Offset(e.bounds.left + e.glyphOffsetX, y),
+                end = Offset(e.bounds.right + e.glyphOffsetX, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
 
 private fun solidPageBackground(base: Color, overlay: Drawable?, overlayAlpha: Float): Color? {
     if (overlay == null || overlayAlpha <= 0f) return base

@@ -660,6 +660,22 @@ private fun ReadBookSheetContent(
             )
         }
     }
+    if (state.activeSheet is ReadBookSheet.CharacterCard) {
+        val cardSheet = visibleState.findSheet<ReadBookSheet.CharacterCard>()
+        val cardBookUrl = state.book?.bookUrl.orEmpty()
+        if (cardSheet != null && cardBookUrl.isNotEmpty()) {
+            ReaderCharacterQuickCard(
+                bookUrl = cardBookUrl,
+                cardKey = cardSheet.key,
+                displayName = cardSheet.displayName,
+                onDismiss = dismissSheet(visibleState.findSheet<ReadBookSheet.CharacterCard>()),
+                onOpenAll = {
+                    onIntent(ReadBookIntent.DismissSheet)
+                    onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCards))
+                },
+            )
+        }
+    }
     if (state.activeSheet is ReadBookSheet.AiTextClean) {
         AiTextCleanSheet(
             show = visibleState.findSheet<ReadBookSheet.AiTextClean>() != null,

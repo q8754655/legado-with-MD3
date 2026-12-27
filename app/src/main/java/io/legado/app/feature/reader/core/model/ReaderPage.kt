@@ -362,6 +362,22 @@ sealed interface ReaderElement {
     ) : ReaderElement
 }
 
+/** 正文里命中的角色名区间（章节字符位置闭区间），由控制器按当前开关/样式动态注入。 */
+data class ReaderCharacterMark(
+    val start: Int,
+    val end: Int,
+    val characterId: String,
+)
+
+object ReaderCharacterMarkStyle {
+    /** 名字下方细下划线。 */
+    const val UNDERLINE = 0
+    /** 名字底部淡色高亮。 */
+    const val BACKGROUND = 1
+    /** 名字改用主题强调色。 */
+    const val ACCENT = 2
+}
+
 data class ReaderPage(
     val id: ReaderPageId,
     val chapterTitle: String,
@@ -394,6 +410,9 @@ data class ReaderPage(
      */
     val contentLeftPx: Float = 0f,
     val contentRightPx: Float = widthPx.toFloat(),
+    /** 动态角色名标注：不参与排版缓存键，随页副本一起下发。 */
+    val characterMarks: List<ReaderCharacterMark> = emptyList(),
+    val characterMarkStyle: Int = ReaderCharacterMarkStyle.UNDERLINE,
 ) {
     fun elementAt(x: Float, y: Float): ReaderElement? =
         elements.firstOrNull {

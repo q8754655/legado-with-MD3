@@ -719,6 +719,11 @@ sealed interface ReadBookIntent {
     // Text selection
     data object CancelSelect : ReadBookIntent
 
+    // 角色卡：正文人名点击 / 标注样式
+    data class SetCharacterNameTap(val enabled: Boolean) : ReadBookIntent
+    data class SetCharacterNameStyle(val style: Int) : ReadBookIntent
+    data class SetCharacterNameLeadOnly(val leadOnly: Boolean) : ReadBookIntent
+
     // System UI
     data object UpSystemUiVisibility : ReadBookIntent
     data object UpContent : ReadBookIntent
@@ -1358,6 +1363,8 @@ sealed interface ReadBookSheet {
     data object ChapterSummary : ReadBookSheet
     /** 角色卡：从阅读菜单（轻触弹出的按钮栏）打开，不再常驻在正文上。 */
     data object CharacterCards : ReadBookSheet
+    /** 正文点人名（或选中文字点「角色卡」）时弹出的单个角色小卡。 */
+    data class CharacterCard(val key: String, val displayName: String = "") : ReadBookSheet
     data object AiTextClean : ReadBookSheet
     data object AiTextRewrite : ReadBookSheet
     data object AiRewritePresetConfig : ReadBookSheet

@@ -1003,6 +1003,15 @@ class ReadBookViewModel(
             is ReadBookIntent.SaveBookmark -> bookmarkDelegate.save(intent.bookmark)
             is ReadBookIntent.DeleteBookmark -> bookmarkDelegate.delete(intent.bookmark)
             is ReadBookIntent.CancelSelect -> _effects.tryEmit(ReadBookEffect.CancelSelect)
+            is ReadBookIntent.SetCharacterNameTap -> viewModelScope.launch {
+                readSettingsRepository.setCharacterNameTap(intent.enabled)
+            }
+            is ReadBookIntent.SetCharacterNameStyle -> viewModelScope.launch {
+                readSettingsRepository.setCharacterNameStyle(intent.style.coerceIn(0, 2))
+            }
+            is ReadBookIntent.SetCharacterNameLeadOnly -> viewModelScope.launch {
+                readSettingsRepository.setCharacterNameLeadOnly(intent.leadOnly)
+            }
             is ReadBookIntent.UpSystemUiVisibility -> _effects.tryEmit(ReadBookEffect.UpSystemUiVisibility)
             is ReadBookIntent.UpContent -> ReadBook.loadOrUpContent()
             is ReadBookIntent.SetBrightness -> {
