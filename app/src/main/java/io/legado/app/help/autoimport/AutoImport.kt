@@ -29,7 +29,7 @@ import java.io.File
  */
 object AutoImport {
 
-    private const val SCAN_ROOT = "/storage/emulated/0/小说"
+    private const val SCAN_ROOT = LocalFolderGroups.SCAN_ROOT
     private const val FIRST_DELAY_MS = 15_000L
     private const val INTERVAL_MS = 10 * 60 * 1000L
     private const val PREFS = "auto_import_state"
@@ -85,7 +85,8 @@ object AutoImport {
         // canonicalPath -> 「一级·二级」组名；同一个真实文件只会出现一次（/sdcard 与 /storage/emulated/0 是同一目录）
         val pathGroup = LinkedHashMap<String, String>()
         val channelNames = LinkedHashSet<String>()
-        val channels = root.listFiles()?.filter { it.isDirectory } ?: return@withContext
+        // 只认固定的五个频道目录：起点 / 番茄 / 刺猬猫 / 飞卢 / 非起点
+        val channels = LocalFolderGroups.CHANNELS.map { File(root, it) }.filter { it.isDirectory }
         for (channel in channels) {
             val cats = channel.listFiles()?.filter { it.isDirectory } ?: continue
             for (cat in cats) {
@@ -137,43 +138,9 @@ object AutoImport {
             }
         }
 
-        runCatching {
-            val groupDao = appDb.bookGroupDao
-            // 内置「本地」组只在第一次扫描时隐藏一次，用户之后再打开就尊重用户
-            if (!p.getBoolean(KEY_LOCAL_HIDDEN, false)) {
-                groupDao.getByID(BookGroup.IdLocal)?.let { local ->
-                    if (local.show) {
-                        local.show = false
-                        groupDao.update(local)
-                    }
-                }
-                p.edit().putBoolean(KEY_LOCAL_HIDDEN, true).apply()
-            }
-            var idx = 0
-            // 建一级频道组（只在新建时设置属性）
-            for (channel in channelNames) {
-                val exists = groupDao.getByName(channel)
-                if (exists == null && groupDao.canAddGroup) {
-                    val gid = groupDao.getUnusedId()
-                    groupDao.insert(
-                        BookGroup(groupId = gid, groupName = channel, order = -20 + idx, bookSort = 3, show = true)
-                    )
-                    AppLog.put("AutoImport 建频道组: $channel id=$gid")
-                }
-                idx++
-            }
-            // 建二级分类组（只在新建时设置属性）
-            for (name in pathGroup.values.distinct()) {
-                val exists = groupDao.getByName(name)
-                if (exists == null && groupDao.canAddGroup) {
-                    val gid = groupDao.getUnusedId()
-                    groupDao.insert(
-                        BookGroup(groupId = gid, groupName = name, order = groupDao.maxOrder + 1, bookSort = 3, show = true)
-                    )
-                    AppLog.put("AutoImport 建分类组: $name id=$gid")
-                }
-            }
-        }.onFailure { AppLog.put("AutoImport 建组异常: ${it.javaClass.simpleName} ${it.localizedMessage}") }
+        // 频道根组 / 题材分类组统一由 LocalFolderGroups 按文件夹结构同步（固定五个频道 + 全部子文件夹）
+        runCatching { LocalFolderGroups.sync() }
+            .onFailure { AppLog.put("AutoImport 同步分组异常: ${it.javaClass.simpleName} ${it.localizedMessage}") }
 
         // 逐本打组：只处理还没被自动打过组的书，避免覆盖用户「移至分组」的结果
         runCatching {

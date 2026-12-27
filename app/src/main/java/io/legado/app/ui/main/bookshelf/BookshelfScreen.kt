@@ -823,6 +823,8 @@ fun BookshelfScreen(
     val hostBottomOverlayPadding = LocalBottomOverlayPadding.current
     val density = LocalDensity.current
     var selectionOverlayHeight by remember { mutableStateOf(0.dp) }
+    // 打开分组管理时带上的频道：null=一级频道总览；起点/番茄等=直接进入该频道的二级题材管理
+    var groupManageChannel by remember { mutableStateOf<String?>(null) }
     val bookshelfGroupTabs: @Composable () -> Unit = {
         if (bookGroupStyle == 0 && channelTabs.isNotEmpty()) {
             val channelCounts = remember(
@@ -835,6 +837,7 @@ fun BookshelfScreen(
                         else list.sumOf { uiState.groupBookCounts[it.groupId] ?: 0 }
                     }
             }
+            Column(Modifier.fillMaxWidth()) {
             ShelfChannelBar(
                 channels = channelTabs,
                 selected = currentPageChannel ?: tabChannel,
@@ -936,6 +939,32 @@ fun BookshelfScreen(
                     }
                 } else null,
             )
+            val activeChannel = currentPageChannel ?: tabChannel
+            // 「全部」没有题材分类层：在频道条下方单独给一个「管理分组 ›」入口，点它打开一级频道总览
+            if (activeChannel == allChannelLabel) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            groupManageChannel = null
+                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        AppText(
+                            text = "管理分组 ›",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            fontSize = 12.composeSp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            }
         }
     }
     // 旧顶栏模式仍把分组页签挂在顶栏下方；横划模式改由页面底部承载。
@@ -1038,7 +1067,10 @@ fun BookshelfScreen(
                                         }
                                     )
                                     "layout" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.ConfigSheet))
-                                    "group_manage" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                                    "group_manage" -> {
+                                        groupManageChannel = null
+                                        onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
+                                    }
                                     "duplicate_cleanup" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.DuplicateCleanupSheet))
                                     "add_url" -> onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.AddUrlDialog))
                                     "selection_mode" -> toggleEditMode()
@@ -1470,6 +1502,8 @@ fun BookshelfScreen(
                                 item(key = "cat_manage") {
                                     Surface(
                                         onClick = {
+                                            // 在某个频道（起点/番茄/…）点管理：直接进入该频道的二级题材管理
+                                            groupManageChannel = tabChannel?.takeIf { it != allChannelLabel }
                                             onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet))
                                         },
                                         shape = RoundedCornerShape(999.dp),
@@ -2068,7 +2102,8 @@ private fun BookshelfOverlays(
 
     GroupManageSheet(
         show = activeOverlay == BookshelfOverlay.GroupManageSheet,
-        onDismissRequest = { onIntent(BookshelfIntent.DismissOverlay) }
+        onDismissRequest = { onIntent(BookshelfIntent.DismissOverlay) },
+        initialChannel = groupManageChannel,
     )
 
     DuplicateCleanupSheet(

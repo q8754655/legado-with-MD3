@@ -223,6 +223,12 @@ class App : Application(), SingletonImageLoader.Factory {
             LogUtils.init(this@App)
             LogUtils.d("App", "onCreate")
             launch { AutoImport.startLoop() }
+            // 启动即按 /sdcard/小说/<频道>/<题材> 文件夹同步一次书架频道与分类（不等 15 秒后的完整扫描）
+            launch {
+                runCatching {
+                    io.legado.app.help.autoimport.LocalFolderGroups.sync()
+                }
+            }
             LogUtils.logDeviceInfo()
             //预下载Cronet so
             Cronet.preDownload()

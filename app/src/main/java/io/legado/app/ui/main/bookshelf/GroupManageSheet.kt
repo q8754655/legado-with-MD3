@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import io.legado.app.R
 import io.legado.app.data.entities.BookGroup
+import io.legado.app.help.autoimport.LocalFolderGroups
 import io.legado.app.ui.book.group.GroupDeleteConfirmDialog
 import io.legado.app.ui.book.group.GroupEditContent
 import io.legado.app.ui.book.group.groupDeleteAction
@@ -78,6 +79,7 @@ import io.legado.app.ui.widget.components.reorderAccessibility
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.move
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.ReorderableLazyGridState
@@ -128,6 +130,8 @@ private data class ManageRow(
 fun GroupManageSheet(
     show: Boolean,
     onDismissRequest: () -> Unit,
+    /** 打开时直接进入的频道名（null=频道总览一级；起点/番茄等=直接看该频道的二级题材） */
+    initialChannel: String? = null,
     viewModel: GroupViewModel = koinViewModel(),
     bookshelfViewModel: BookshelfViewModel = koinViewModel(),
     tagGroupRuleViewModel: TagGroupRuleViewModel = koinViewModel()
@@ -161,9 +165,17 @@ fun GroupManageSheet(
         }
     }
 
-    // 关闭面板时回到「频道总览」，下次打开不残留在某个平台里
+    // 打开面板时：按入口决定落在「一级频道总览」还是某频道的「二级题材」；
+    // 同时重新扫描 /sdcard/小说/<频道>/<子文件夹>，新建的子文件夹立即成为题材分类
     LaunchedEffect(show) {
-        if (!show) {
+        if (show) {
+            editingGroup = null
+            isEditing = false
+            editNamePrefix = ""
+            showBuiltin = false
+            navChannel = initialChannel?.takeIf { it in LocalFolderGroups.CHANNELS }
+            runCatching { LocalFolderGroups.sync() }
+        } else {
             navChannel = null
             showBuiltin = false
             editingGroup = null
@@ -176,22 +188,25 @@ fun GroupManageSheet(
         groups.firstOrNull { it.groupId == BookGroup.IdAll }?.groupName?.substringBefore('·') ?: "全部"
     }
 
-    // 频道层：只收敛「无 · 的频道根分组」及其「频道·分类」子分组；内置智能分组单独归类
+    // 一级固定为「全部 + 起点 / 番茄 / 刺猬猫 / 飞卢 / 非起点」（「本地」不再作为频道出现）；
+    // 全部置顶，其余五个按各自频道根分组的 order 排（可长按拖动调整）。
     val channelEntries: List<ChannelEntry> = remember(groups, allChannelLabel) {
         val nonBuiltin = groups.filter { it.groupId !in BuiltinGroupIds }
         val roots = nonBuiltin.filter { !it.groupName.contains('·') }
-        val catsByChannel = nonBuiltin
-            .filter { it.groupName.contains('·') }
-            .groupBy { it.groupName.substringBefore('·') }
-        val names = LinkedHashSet<String>()
-        roots.forEach { names.add(it.groupName) }
-        catsByChannel.keys.forEach { names.add(it) }
-        names.map { name ->
-            val root = roots.firstOrNull { it.groupName == name }
-            val children = catsByChannel[name].orEmpty().sortedBy { it.order }
-            val order = root?.order ?: children.minOfOrNull { it.order } ?: Int.MAX_VALUE
-            ChannelEntry(name, root, children, order)
-        }.sortedWith(compareBy({ it.name != allChannelLabel }, { it.order }))
+        val allRoot = groups.firstOrNull { it.groupId == BookGroup.IdAll }
+        val entries = ArrayList<ChannelEntry>()
+        entries.add(ChannelEntry(allChannelLabel, allRoot, emptyList(), allRoot?.order ?: Int.MIN_VALUE))
+        LocalFolderGroups.CHANNELS
+            .mapIndexed { index, name ->
+                val root = roots.firstOrNull { it.groupName == name }
+                val children = nonBuiltin
+                    .filter { it.groupId > 0 && it.groupName.startsWith("$name·") }
+                    .sortedBy { it.order }
+                ChannelEntry(name, root, children, root?.order ?: (100000 + index))
+            }
+            .sortedBy { it.order }
+            .forEach { entries.add(it) }
+        entries
     }
     val builtinGroups = remember(groups) {
         groups.filter { it.groupId in BuiltinGroupIds }.sortedBy { it.order }
@@ -226,20 +241,31 @@ fun GroupManageSheet(
             else -> channelEntries.map { entry ->
                 val root = entry.root
                 val isAll = root?.groupId == BookGroup.IdAll || entry.name == allChannelLabel
-                ManageRow(
-                    key = root?.groupId ?: "channel:${entry.name}",
-                    title = entry.name,
-                    subtitle = when {
-                        isAll -> "书架汇总入口 · 点进入查看分组"
-                        root?.groupId == BookGroup.IdLocal && entry.children.isEmpty() -> "系统内置本地书籍分组 · 不可删除"
-                        entry.children.isNotEmpty() -> "${entry.children.size} 个分类 · 点进入管理"
-                        else -> "还没有分类 · 点进入新建"
-                    },
-                    show = root?.show ?: true,
-                    group = root,
-                    pinned = isAll,
-                    entersChannel = true,
-                )
+                if (isAll) {
+                    ManageRow(
+                        key = root?.groupId ?: "channel:all",
+                        title = allChannelLabel,
+                        subtitle = "书架汇总入口 · 全部书籍都在这",
+                        show = root?.show ?: true,
+                        group = root,
+                        pinned = true,
+                        entersChannel = false,
+                    )
+                } else {
+                    ManageRow(
+                        key = root?.groupId ?: "channel:${entry.name}",
+                        title = entry.name,
+                        subtitle = if (entry.children.isNotEmpty()) {
+                            "${entry.children.size} 个分类 · 点进入管理"
+                        } else {
+                            "还没有分类 · 点进入新建"
+                        },
+                        show = root?.show ?: true,
+                        group = root,
+                        pinned = false,
+                        entersChannel = true,
+                    )
+                }
             }
         }
     }
@@ -332,42 +358,53 @@ fun GroupManageSheet(
             SheetAction(
                 icon = Icons.Default.Add,
                 contentDescription = stringResource(R.string.add),
-                menu = persistentListOf(
-                    SheetMenuAction(
-                        id = "group_add",
-                        label = stringResource(R.string.group_add),
-                        icon = Icons.Default.Add,
-                        onClick = {
-                            openGroupEditor(null, navChannel?.let { "$it·" } ?: "")
-                        },
-                    ),
-                    SheetMenuAction(
-                        id = "ai_auto_group",
-                        label = stringResource(R.string.ai_auto_group),
-                        icon = Icons.Default.AutoAwesome,
-                        onClick = {
-                            aiAutoGroupSessionKey += 1L
-                            showAiAutoGroup = true
-                        },
-                    ),
-                    SheetMenuAction(
-                        id = "tag_group_add_rule",
-                        label = stringResource(R.string.tag_group_add_rule),
-                        icon = Icons.Default.Add,
-                        onClick = {
-                            editingTagRule = null
-                            showTagRuleEdit = true
-                        },
-                    ),
-                    SheetMenuAction(
-                        id = "tag_group_sync",
-                        label = stringResource(R.string.tag_group_sync),
-                        icon = Icons.Default.Sync,
-                        onClick = {
-                            tagGroupRuleViewModel.onIntent(TagGroupRuleIntent.SyncGroups)
-                        },
-                    ),
-                ),
+                menu = buildList {
+                    // 新建分类只在某个频道层里出现：会自动在 /sdcard/小说/<频道>/ 下建同名题材文件夹
+                    if (navChannel != null) {
+                        add(
+                            SheetMenuAction(
+                                id = "group_add",
+                                label = stringResource(R.string.group_add),
+                                icon = Icons.Default.Add,
+                                onClick = {
+                                    openGroupEditor(null, "${navChannel}·")
+                                },
+                            )
+                        )
+                    }
+                    add(
+                        SheetMenuAction(
+                            id = "ai_auto_group",
+                            label = stringResource(R.string.ai_auto_group),
+                            icon = Icons.Default.AutoAwesome,
+                            onClick = {
+                                aiAutoGroupSessionKey += 1L
+                                showAiAutoGroup = true
+                            },
+                        )
+                    )
+                    add(
+                        SheetMenuAction(
+                            id = "tag_group_add_rule",
+                            label = stringResource(R.string.tag_group_add_rule),
+                            icon = Icons.Default.Add,
+                            onClick = {
+                                editingTagRule = null
+                                showTagRuleEdit = true
+                            },
+                        )
+                    )
+                    add(
+                        SheetMenuAction(
+                            id = "tag_group_sync",
+                            label = stringResource(R.string.tag_group_sync),
+                            icon = Icons.Default.Sync,
+                            onClick = {
+                                tagGroupRuleViewModel.onIntent(TagGroupRuleIntent.SyncGroups)
+                            },
+                        )
+                    )
+                }.toPersistentList(),
             )
         } else {
             groupResetCoverAction(
@@ -396,6 +433,25 @@ fun GroupManageSheet(
                     onCoverPathChange = { coverPath = it },
                     tagGroupRule = editingGroupTagRule,
                     namePrefix = editNamePrefix,
+                    onBeforeSave = { shortName ->
+                        val channel = editNamePrefix.trimEnd('·')
+                        if (channel.isEmpty()) {
+                            null
+                        } else {
+                            val oldShort = editingGroup?.groupName
+                                ?.substringAfter('·', "")
+                                ?.takeIf { it.isNotBlank() }
+                            when {
+                                oldShort == null -> {
+                                    if (LocalFolderGroups.createCategoryFolder(channel, shortName)) null
+                                    else "无法在本地新建「$channel/$shortName」文件夹，请检查存储权限或同名文件"
+                                }
+                                oldShort == shortName -> null
+                                LocalFolderGroups.renameCategoryFolder(channel, oldShort, shortName) -> null
+                                else -> "无法把文件夹「$channel/$oldShort」改名为「$shortName」：目标已存在或重命名失败"
+                            }
+                        }
+                    },
                     viewModel = viewModel
                 )
             } else {
@@ -420,7 +476,7 @@ fun GroupManageSheet(
                         )
 
                         else -> OverviewHeader(
-                            channelCount = layerRows.size,
+                            channelCount = (layerRows.size - 1).coerceAtLeast(0),
                             builtinCount = builtinGroups.size,
                             onOpenBuiltin = { showBuiltin = true }
                         )
@@ -428,7 +484,7 @@ fun GroupManageSheet(
                     if (rowsDisplay.isEmpty()) {
                         AppText(
                             text = if (navChannel != null) {
-                                "「$navChannel」下还没有分类，点上方「新建分类」创建第一个"
+                                "「$navChannel」文件夹下还没有子文件夹\n在 /sdcard/小说/$navChannel/ 里新建题材文件夹就会自动出现在这里，也可以点上方「新建分类」"
                             } else "暂无可管理的分组",
                             modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
                             style = LegadoTheme.typography.bodyMedium,
@@ -522,6 +578,15 @@ fun GroupManageSheet(
             isEditing = false
             editNamePrefix = ""
         },
+        onBeforeDelete = { g ->
+            // 文件夹驱动的题材分类：删除只移出书架分类并记忽略，不删本地文件夹，下次同步不再自动建回
+            if (g.groupName.contains('·')) {
+                val ch = g.groupName.substringBefore('·')
+                if (ch in LocalFolderGroups.CHANNELS) {
+                    LocalFolderGroups.ignoreCategory(ch, g.groupName.substringAfter('·'))
+                }
+            }
+        },
         viewModel = viewModel,
     )
 }
@@ -559,7 +624,7 @@ private fun OverviewHeader(
                 )
             }
             AppText(
-                text = "长按卡片拖动排序 · 右侧开关控制频道是否显示在书架频道条",
+                text = "自动识别本地文件夹：/sdcard/小说/<频道>/<题材> · 长按卡片可拖动排序",
                 style = LegadoTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -646,10 +711,12 @@ private fun ChannelDetailHeader(
         Spacer(Modifier.padding(vertical = 3.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             AppText(
-                text = "长按卡片拖动排序 · 点卡片编辑 · 开关控制显示",
+                text = "自动识别 /sdcard/小说/$channelName 下的子文件夹 · 长按拖动排序 · 点卡片可改名",
                 style = LegadoTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (root != null) {
                 AppText(

@@ -102,6 +102,8 @@ fun GroupEditContent(
     tagGroupRule: TagGroupRule? = null,
     /** 非空时：名称输入框只显示/输入去掉该前缀的短名，保存时自动拼回「频道·」前缀 */
     namePrefix: String = "",
+    /** 保存前回调（参数为短名）：返回非空错误文案则中止保存，用于同步本地文件夹 */
+    onBeforeSave: ((String) -> String?)? = null,
     viewModel: GroupViewModel = koinViewModel()
 ) {
     val context = LocalContext.current
@@ -259,6 +261,8 @@ fun GroupEditContent(
                 val fullName = if (namePrefix.isNotEmpty()) namePrefix + shortName else shortName
                 if (shortName.isEmpty()) {
                     appCtx.toastOnUi("分组名称不能为空")
+                } else if (onBeforeSave?.invoke(shortName).also { if (it != null) appCtx.toastOnUi(it) } != null) {
+                    // 文件夹同步失败（如存储权限不足 / 同名文件夹已存在）：不保存分组
                 } else {
                     isSaving = true
                     if (group != null) {
@@ -359,6 +363,7 @@ fun GroupDeleteConfirmDialog(
     group: BookGroup?,
     onDismiss: () -> Unit,
     onDeleted: () -> Unit,
+    onBeforeDelete: ((BookGroup) -> Unit)? = null,
     viewModel: GroupViewModel = koinViewModel()
 ) {
     AppAlertDialog(
@@ -370,6 +375,7 @@ fun GroupDeleteConfirmDialog(
         ),
         confirmText = stringResource(android.R.string.ok),
         onConfirm = { target ->
+            onBeforeDelete?.invoke(target)
             viewModel.delGroup(target) {
                 onDeleted()
             }
