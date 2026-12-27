@@ -96,6 +96,10 @@ private val BuiltinGroupIds = setOf(
     BookGroup.IdText,
     BookGroup.IdManga,
     BookGroup.IdVideo,
+    BookGroup.IdAudio,
+    BookGroup.IdNetNone,
+    BookGroup.IdLocalNone,
+    BookGroup.IdError,
 )
 
 /** 一个「频道」：频道根分组（如「起点」）+ 其下「起点·分类」子分组。 */
@@ -227,6 +231,7 @@ fun GroupManageSheet(
                     title = entry.name,
                     subtitle = when {
                         isAll -> "书架汇总入口 · 点进入查看分组"
+                        root?.groupId == BookGroup.IdLocal && entry.children.isEmpty() -> "系统内置本地书籍分组 · 不可删除"
                         entry.children.isNotEmpty() -> "${entry.children.size} 个分类 · 点进入管理"
                         else -> "还没有分类 · 点进入新建"
                     },
