@@ -136,40 +136,46 @@ object LocalFolderGroups {
                 }
             }
             // 3) 频道目录下的子文件夹 -> 题材分类
-            for (channel in CHANNELS) {
-                val dir = channelDir(channel)
-                if (!dir.exists() || !dir.isDirectory) continue // 频道文件夹不存在：保留该频道已有分类不动
-                val folders = categoryFolders(channel)
-                val ignored = ignoredOf(channel)
-                val staleIgnored = ignored.filter { it !in folders }
-                if (staleIgnored.isNotEmpty()) {
-                    ignored.removeAll(staleIgnored.toSet())
-                    saveIgnored(channel, ignored)
-                }
-                val wanted = folders.filter { it !in ignored }
-                val existing = groupDao.all.filter {
-                    it.groupId > 0 && it.groupName.startsWith("$channel·")
-                }
-                val existingCats = existing.map { it.groupName.removePrefix("$channel·") }.toSet()
-                for (cat in wanted) {
-                    if (cat !in existingCats && groupDao.canAddGroup) {
-                        val gid = groupDao.getUnusedId()
-                        groupDao.insert(
-                            BookGroup(
-                                groupId = gid,
-                                groupName = "$channel·$cat",
-                                order = orderCursor++,
-                                bookSort = 3,
-                                show = true,
-                            )
-                        )
-                        AppLog.put("LocalFolderGroups 建分类组: $channel·$cat id=$gid")
+            val scanRoot = File(SCAN_ROOT)
+            if (!scanRoot.isDirectory) {
+                // 根目录本身不可用（未挂载/无权限）：整体跳过，避免误删所有分类
+                AppLog.put("LocalFolderGroups 跳过分类同步: 根目录不可用")
+            } else {
+                for (channel in CHANNELS) {
+                    val dir = channelDir(channel)
+                    // 根目录正常但频道文件夹不存在（被删掉/还没建）：视为 0 个子文件夹，清理该频道旧分类
+                    val folders = if (dir.isDirectory && dir.canRead()) categoryFolders(channel) else emptyList()
+                    val ignored = ignoredOf(channel)
+                    val staleIgnored = ignored.filter { it !in folders }
+                    if (staleIgnored.isNotEmpty()) {
+                        ignored.removeAll(staleIgnored.toSet())
+                        saveIgnored(channel, ignored)
                     }
-                }
-                val stale = existing.filter { it.groupName.removePrefix("$channel·") !in wanted }
-                if (stale.isNotEmpty()) {
-                    groupDao.delete(*stale.toTypedArray())
-                    AppLog.put("LocalFolderGroups 清理分类组: ${stale.joinToString { it.groupName }}")
+                    val wanted = folders.filter { it !in ignored }
+                    val existing = groupDao.all.filter {
+                        it.groupId > 0 && it.groupName.startsWith("$channel·")
+                    }
+                    val existingCats = existing.map { it.groupName.removePrefix("$channel·") }.toSet()
+                    for (cat in wanted) {
+                        if (cat !in existingCats && groupDao.canAddGroup) {
+                            val gid = groupDao.getUnusedId()
+                            groupDao.insert(
+                                BookGroup(
+                                    groupId = gid,
+                                    groupName = "$channel·$cat",
+                                    order = orderCursor++,
+                                    bookSort = 3,
+                                    show = true,
+                                )
+                            )
+                            AppLog.put("LocalFolderGroups 建分类组: $channel·$cat id=$gid")
+                        }
+                    }
+                    val stale = existing.filter { it.groupName.removePrefix("$channel·") !in wanted }
+                    if (stale.isNotEmpty()) {
+                        groupDao.delete(*stale.toTypedArray())
+                        AppLog.put("LocalFolderGroups 清理分类组: ${stale.joinToString { it.groupName }}")
+                    }
                 }
             }
         }.onFailure {
