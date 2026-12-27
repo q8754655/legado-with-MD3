@@ -215,6 +215,7 @@ internal val DEFAULT_ENABLED_READ_BUTTON_IDS = setOf(
     "auto_page",
     "catalog",
     "read_aloud",
+    "characters",
     "setting",
 )
 
@@ -251,7 +252,8 @@ internal fun normalizeReadButtonConfig(
     }.toMutableList()
     ids.forEach { id ->
         if (seen.add(id)) {
-            normalized.add(ReadBookButtonConfigItem(id, false))
+            // 后加的新按钮（角色卡）对已有配置默认开启；用户手动关掉后它会留在 items 里，不会再加回来
+            normalized.add(ReadBookButtonConfigItem(id, id == "characters"))
         }
     }
     return normalized

@@ -267,6 +267,11 @@ internal fun readMenuButtonInfos(context: Context): List<ReadMenuButtonInfo> = l
         context.getString(R.string.ai_chapter_summary),
     ),
     ReadMenuButtonInfo(
+        "characters",
+        Icons.Default.Groups,
+        "角色卡",
+    ),
+    ReadMenuButtonInfo(
         "ai_rewrite",
         Icons.Default.Edit,
         context.getString(R.string.ai_text_rewrite),
@@ -492,6 +497,9 @@ internal fun buildReadMenuActionDefs(
         },
         def("ai_summary") {
             onIntent(ReadBookIntent.OpenChapterSummary)
+        },
+        def("characters") {
+            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCards))
         },
         def("ai_rewrite") {
             onIntent(ReadBookIntent.OpenAiCurrentChapterRewrite)

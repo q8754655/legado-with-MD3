@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
@@ -436,8 +437,7 @@ internal fun BookInfoActionsV2(
 
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 6.dp),
+                .fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             QuickBlockCard(
@@ -447,6 +447,24 @@ internal fun BookInfoActionsV2(
                 subtitle = if (book.totalChapterNum > 0) "共 ${book.totalChapterNum} 章" else "查看章节",
                 onClick = { onIntent(BookInfoIntent.TocClick) },
             )
+            QuickBlockCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.Groups,
+                title = "角色",
+                subtitle = if (state.characters.isNotEmpty()) {
+                    "${state.characters.size} 位角色"
+                } else {
+                    "AI 识别 / 新建"
+                },
+                onClick = { onIntent(BookInfoIntent.CharacterListClick) },
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (book.isLocal) {
                 QuickBlockCard(
                     modifier = Modifier.weight(1f),

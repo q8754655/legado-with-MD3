@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,6 +119,9 @@ private fun roleNameOf(role: String): String = when (role) {
 fun ReaderCharacterDock(
     bookUrl: String,
     modifier: Modifier = Modifier,
+    /** true = 作为阅读菜单里的弹层打开（不显示常驻胶囊，整块角色卡贴在底部并带半透明遮罩）。 */
+    sheetMode: Boolean = false,
+    onDismissSheet: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -129,7 +133,7 @@ fun ReaderCharacterDock(
     var profiles by remember(bookUrl) { mutableStateOf<List<BookCharacterProfile>>(emptyList()) }
     var loaded by remember(bookUrl) { mutableStateOf(false) }
     var reloadKey by remember(bookUrl) { mutableIntStateOf(0) }
-    var expanded by rememberSaveable(bookUrl) { mutableStateOf(false) }
+    var expanded by rememberSaveable(bookUrl) { mutableStateOf(sheetMode) }
     var identifying by remember(bookUrl) { mutableStateOf(false) }
     var generatingFor by remember(bookUrl) { mutableStateOf<String?>(null) }
 
@@ -260,13 +264,21 @@ fun ReaderCharacterDock(
         }
     }
 
+    if (sheetMode) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.32f))
+                .clickable { onDismissSheet?.invoke() }
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
             .navigationBarsPadding()
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        if (!expanded) {
+        if (!expanded && !sheetMode) {
             Surface(
                 onClick = { expanded = true },
                 modifier = Modifier.align(Alignment.BottomStart),
@@ -333,7 +345,12 @@ fun ReaderCharacterDock(
                                 onClick = { detailTarget = ReaderCharacterDetailTarget(null) },
                             )
                         }
-                        DockActionPill(text = "收起", onClick = { expanded = false })
+                        DockActionPill(
+                            text = "收起",
+                            onClick = {
+                                if (sheetMode) onDismissSheet?.invoke() else expanded = false
+                            },
+                        )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     when {

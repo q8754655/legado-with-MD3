@@ -1017,15 +1017,7 @@ fun ReadBookRouteScreen(
                     )
                 }
             }
-            // 阅读页常驻角色卡：菜单/弹层打开时让位，其余时候贴在底部
-            val characterDockBookUrl = state.book?.bookUrl.orEmpty()
-            if (characterDockBookUrl.isNotEmpty() &&
-                !state.menuVisible &&
-                state.activeSheet == null &&
-                state.activeDialog == null
-            ) {
-                ReaderCharacterDock(bookUrl = characterDockBookUrl)
-            }
+            // 角色卡不再常驻正文（会挡住最后一行字）：改由阅读菜单（轻触屏幕弹出）里的「角色卡」按钮打开
             ReaderPerfTrace.marker("compose.selection.begin")
             CompositionLocalProvider(
                 LocalReaderSelectionBackdrop provides selectionBackdrop.takeIf { hasReadablePage },

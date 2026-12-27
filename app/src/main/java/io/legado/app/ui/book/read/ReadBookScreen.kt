@@ -650,6 +650,16 @@ private fun ReadBookSheetContent(
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ChapterSummary>()),
         )
     }
+    if (state.activeSheet is ReadBookSheet.CharacterCards) {
+        val cardsBookUrl = state.book?.bookUrl.orEmpty()
+        if (cardsBookUrl.isNotEmpty()) {
+            ReaderCharacterDock(
+                bookUrl = cardsBookUrl,
+                sheetMode = true,
+                onDismissSheet = dismissSheet(visibleState.findSheet<ReadBookSheet.CharacterCards>()),
+            )
+        }
+    }
     if (state.activeSheet is ReadBookSheet.AiTextClean) {
         AiTextCleanSheet(
             show = visibleState.findSheet<ReadBookSheet.AiTextClean>() != null,

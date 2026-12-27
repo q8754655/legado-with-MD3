@@ -553,6 +553,7 @@ internal val ReadBookButtonIds = listOf(
     "ai_chat",
     "ai_summary",
     "ai_rewrite",
+    "characters",
     "more_actions",
     "search",
     "auto_page",
@@ -1355,6 +1356,8 @@ sealed interface ReadBookSheet {
     data object TextProcessing : ReadBookSheet
     data object ContentEdit : ReadBookSheet
     data object ChapterSummary : ReadBookSheet
+    /** 角色卡：从阅读菜单（轻触弹出的按钮栏）打开，不再常驻在正文上。 */
+    data object CharacterCards : ReadBookSheet
     data object AiTextClean : ReadBookSheet
     data object AiTextRewrite : ReadBookSheet
     data object AiRewritePresetConfig : ReadBookSheet
