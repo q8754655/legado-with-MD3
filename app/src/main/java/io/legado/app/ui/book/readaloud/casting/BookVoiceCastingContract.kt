@@ -78,6 +78,9 @@ sealed interface BookVoiceCastingIntent {
 
     /** 卡片菜单里直接换头像：写进人物档案，空串 = 不用头像。 */
     data class SetAvatar(val characterId: String, val avatarUri: String) : BookVoiceCastingIntent
+
+    /** 按角色名匹配同名音色（克隆音色包导入后，音色名与角色名一致的一键绑定）。 */
+    data object AutoMatchByName : BookVoiceCastingIntent
 }
 
 sealed interface BookVoiceCastingEffect {

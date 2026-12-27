@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
@@ -122,6 +123,11 @@ fun BookVoiceCastingScreen(
                         imageVector = Icons.Default.RecordVoiceOver,
                         contentDescription = stringResource(R.string.read_aloud_engines_and_voices),
                         onClick = onManageCloudTts,
+                    )
+                    TopBarActionButton(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "按角色名匹配同名音色",
+                        onClick = { onIntent(BookVoiceCastingIntent.AutoMatchByName) },
                     )
                     TopBarActionButton(
                         imageVector = Icons.Default.Refresh,

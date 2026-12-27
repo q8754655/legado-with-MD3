@@ -61,6 +61,77 @@ class BookVoiceCastingViewModel(
             is BookVoiceCastingIntent.SetNarratorVoice -> setNarratorVoice(intent.voiceId)
             is BookVoiceCastingIntent.SaveCharacterOrder -> saveCharacterOrder(intent.characterIds)
             is BookVoiceCastingIntent.SetAvatar -> setAvatar(intent.characterId, intent.avatarUri)
+            BookVoiceCastingIntent.AutoMatchByName -> autoMatchVoicesByName()
+        }
+    }
+
+    /**
+     * 按角色名把同名音色绑定到角色。克隆音色包（HTTP TTS speakersJson）里的音色名就是角色名时，
+     * 导入后点一下就能全部配好；已经手动锁定的绑定只有音色 id 相同才跳过，避免覆盖用户的选择。
+     */
+    private fun autoMatchVoicesByName() {
+        viewModelScope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val usable = voices.filter { it.available && it.enabled && !it.excluded }
+                    val now = System.currentTimeMillis()
+                    var matched = 0
+                    profiles.forEach { profile ->
+                        val name = profile.name.trim()
+                        if (name.length < 2) return@forEach
+                        val voice = usable.firstOrNull { it.displayName.trim() == name }
+                            ?: usable.firstOrNull {
+                                it.displayName.trim().startsWith(name) || it.speakerId.trim() == name
+                            }
+                            ?: return@forEach
+                        val row = castRows[profile.id]?.takeIf { it.name == profile.name }
+                            ?: castRows.values.firstOrNull { it.name == profile.name }
+                        val subjects = listOfNotNull(profile.id, row?.id).distinct()
+                        subjects.forEach { sid ->
+                            val existing = bindings.firstOrNull {
+                                it.subjectType == BookVoiceBinding.SUBJECT_CHARACTER && it.subjectId == sid
+                            }
+                            if (existing?.voiceId == voice.id && existing.locked) return@forEach
+                            voiceGateway.upsertBinding(
+                                BookVoiceBinding(
+                                    bookUrl = bookUrl,
+                                    subjectType = BookVoiceBinding.SUBJECT_CHARACTER,
+                                    subjectId = sid,
+                                    voiceId = voice.id,
+                                    locked = true,
+                                    source = BookVoiceBinding.SOURCE_USER,
+                                    confidence = 1f,
+                                    createdAt = existing?.createdAt ?: now,
+                                    updatedAt = now,
+                                )
+                            )
+                        }
+                        if (row != null && row.voiceId != voice.id) {
+                            runCatching {
+                                BookCastStore.updateCharacter(
+                                    bookUrl = bookUrl,
+                                    characterId = row.id,
+                                    name = row.name,
+                                    poolLabel = row.poolLabel,
+                                    voiceId = voice.id,
+                                    voiceEffect = row.voiceEffect,
+                                )
+                            }
+                        }
+                        matched++
+                    }
+                    matched
+                }
+                _effects.tryEmit(
+                    BookVoiceCastingEffect.ShowToast(
+                        if (count == 0) "没有找到与角色同名的音色" else "已为 $count 个角色匹配同名音色"
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                showSaveError(e)
+            }
         }
     }
 
