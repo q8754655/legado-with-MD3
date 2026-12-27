@@ -82,6 +82,7 @@ fun BookInfoRouteScreen(
     onOpenEventList: (bookUrl: String) -> Unit = {},
     /** 私密功能需要本地密码，未设置时引导去设置页（与书架同一条路径） */
     onOpenSettings: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
@@ -283,6 +284,7 @@ fun BookInfoRouteScreen(
             }
         },
         onOpenAuthor = onOpenAuthor,
+        onOpenAiSettings = onOpenAiSettings,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         sharedCoverKey = sharedCoverKey,

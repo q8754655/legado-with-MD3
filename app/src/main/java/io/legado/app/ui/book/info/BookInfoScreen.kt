@@ -185,8 +185,13 @@ import io.legado.app.ui.widget.components.menu.AppActionMenu
 import io.legado.app.ui.widget.components.topbar.TopBarActionMenu
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import io.legado.app.domain.gateway.BookKnowledgeGateway
+import io.legado.app.domain.usecase.IdentifyBookCharactersUseCase
+import io.legado.app.utils.toastOnUi
 import org.koin.compose.koinInject
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import kotlin.math.abs
@@ -202,6 +207,7 @@ fun BookInfoScreen(
     onBack: () -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit = { _, _ -> },
     onOpenAuthor: (String) -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
@@ -271,6 +277,7 @@ fun BookInfoScreen(
             isEInkTheme = isEInkTheme,
             onOpenExplore = onOpenExplore,
             onOpenAuthor = onOpenAuthor,
+            onOpenAiSettings = onOpenAiSettings,
             onNetworkCoverLoadError = { failedCoverPath ->
                 if (failedCoverPath == state.book?.coverPath) {
                     usesDefaultCover = true
@@ -319,6 +326,7 @@ private fun BookInfoScreenContent(
     onNetworkCoverLoadError: (String?) -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit,
     onOpenAuthor: (String) -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
 ) {
     val isMiuix = LegadoTheme.composeEngine == ComposeEngine.Miuix
     val intro = state.book?.intro
@@ -476,26 +484,32 @@ private fun BookInfoScreenContent(
                                                 onIntent(BookInfoIntent.IntroImageLongClick(source))
                                             },
                                         )
-                                        if (state.characters.isNotEmpty()) {
-                                            BookInfoCharacters(
-                                                characters = state.characters,
-                                                onCharacterClick = {
-                                                    onIntent(BookInfoIntent.CharacterClick(it))
-                                                },
-                                                onNetworkClick = {
-                                                    onIntent(BookInfoIntent.CharacterNetworkClick)
-                                                },
-                                                onViewAllClick = {
-                                                    onIntent(BookInfoIntent.CharacterListClick)
-                                                },
-                                                onKnowledgeClick = {
-                                                    onIntent(BookInfoIntent.KnowledgeListClick)
-                                                },
-                                                onEventsClick = {
-                                                    onIntent(BookInfoIntent.EventListClick)
-                                                },
-                                            )
-                                        }
+                                        BookInfoCharacters(
+                                            bookUrl = state.book?.bookUrl.orEmpty(),
+                                            characters = state.characters,
+                                            onCharacterClick = {
+                                                onIntent(BookInfoIntent.CharacterClick(it))
+                                            },
+                                            onNetworkClick = {
+                                                onIntent(BookInfoIntent.CharacterNetworkClick)
+                                            },
+                                            onViewAllClick = {
+                                                onIntent(BookInfoIntent.CharacterListClick)
+                                            },
+                                            onKnowledgeClick = {
+                                                onIntent(BookInfoIntent.KnowledgeListClick)
+                                            },
+                                            onEventsClick = {
+                                                onIntent(BookInfoIntent.EventListClick)
+                                            },
+                                            onAddClick = {
+                                                onIntent(BookInfoIntent.AddCharacterClick)
+                                            },
+                                            onRefreshCharacters = {
+                                                onIntent(BookInfoIntent.RefreshCharacters)
+                                            },
+                                            onOpenAiSettings = onOpenAiSettings,
+                                        )
                                         BookInfoEventsTimeline(
                                             events = state.recentEvents,
                                             onViewAllClick = {
@@ -2201,13 +2215,53 @@ private fun RelatedBooksBanner(
 
 @Composable
 private fun BookInfoCharacters(
+    bookUrl: String,
     characters: ImmutableList<BookInfoCharacterUi>,
     onCharacterClick: (String) -> Unit,
     onNetworkClick: () -> Unit,
     onViewAllClick: () -> Unit,
     onKnowledgeClick: () -> Unit,
     onEventsClick: () -> Unit,
+    onAddClick: () -> Unit,
+    onRefreshCharacters: () -> Unit,
+    onOpenAiSettings: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val identifyUseCase: IdentifyBookCharactersUseCase = koinInject()
+    var identifying by remember { mutableStateOf(false) }
+
+    fun runIdentify() {
+        if (identifying || bookUrl.isBlank()) return
+        identifying = true
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val candidates = identifyUseCase.identify(bookUrl)
+                    identifyUseCase.save(bookUrl, candidates)
+                    candidates.size
+                }
+            }
+            identifying = false
+            result.onSuccess { count ->
+                onRefreshCharacters()
+                if (count == 0) {
+                    context.toastOnUi("没有识别到角色")
+                } else {
+                    context.toastOnUi("已识别 $count 个角色")
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage.orEmpty()
+                if (msg.contains("No AI model configured", ignoreCase = true)) {
+                    context.toastOnUi("还没配置 AI 模型：先在 AI 设置里添加文本模型")
+                    onOpenAiSettings()
+                } else {
+                    context.toastOnUi(msg.ifBlank { "AI 识别失败" })
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2222,48 +2276,116 @@ private fun BookInfoCharacters(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppText(
-                text = stringResource(R.string.book_info_knowledge),
+                text = "角色卡",
                 style = LegadoTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            SmallTonalButton(
-                onClick = onViewAllClick,
-                icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
-                contentDescription = stringResource(R.string.book_characters),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            SmallTonalButton(
-                onClick = onNetworkClick,
-                icon = Icons.Default.Group,
-                contentDescription = stringResource(R.string.character_network),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            SmallTonalButton(
-                onClick = onKnowledgeClick,
-                icon = Icons.Default.Book,
-                contentDescription = stringResource(R.string.book_knowledge),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            SmallTonalButton(
-                onClick = onEventsClick,
-                icon = Icons.Default.Timeline,
-                contentDescription = stringResource(R.string.plot_events),
-            )
-        }
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(
-                items = characters,
-                key = { it.id },
-            ) { character ->
-                CharacterEntryCard(
-                    character = character,
-                    onClick = { onCharacterClick(character.id) },
+            if (characters.isNotEmpty()) {
+                SmallTonalButton(
+                    onClick = onViewAllClick,
+                    icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                    contentDescription = stringResource(R.string.book_characters),
                 )
+                Spacer(modifier = Modifier.width(4.dp))
+                SmallTonalButton(
+                    onClick = onNetworkClick,
+                    icon = Icons.Default.Group,
+                    contentDescription = stringResource(R.string.character_network),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                SmallTonalButton(
+                    onClick = onKnowledgeClick,
+                    icon = Icons.Default.Book,
+                    contentDescription = stringResource(R.string.book_knowledge),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                SmallTonalButton(
+                    onClick = onEventsClick,
+                    icon = Icons.Default.Timeline,
+                    contentDescription = stringResource(R.string.plot_events),
+                )
+            }
+        }
+        if (characters.isEmpty()) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppText(
+                        text = "还没有角色档案",
+                        style = LegadoTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LegadoTheme.colorScheme.onSurface,
+                    )
+                    AppText(
+                        text = "让 AI 从这本书里识别主要人物，或手动新建一个。AI 识别需要先在 AI 设置里添加文本模型。",
+                        style = LegadoTheme.typography.bodySmall,
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SmallTonalButton(
+                            onClick = ::runIdentify,
+                            enabled = !identifying && bookUrl.isNotBlank(),
+                            icon = Icons.Default.Person,
+                            text = if (identifying) "识别中…" else "AI 识别",
+                        )
+                        SmallTonalButton(
+                            onClick = onAddClick,
+                            icon = Icons.Default.Edit,
+                            text = "＋ 新建",
+                        )
+                        SmallTonalButton(
+                            onClick = onOpenAiSettings,
+                            text = "AI 设置",
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = characters,
+                    key = { it.id },
+                ) { character ->
+                    CharacterEntryCard(
+                        character = character,
+                        onClick = { onCharacterClick(character.id) },
+                    )
+                }
+                item(key = "__add_character__") {
+                    GlassCard(
+                        modifier = Modifier.width(92.dp),
+                        onClick = onAddClick,
+                        containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(72.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppText(
+                                text = "＋ 新建",
+                                style = LegadoTheme.typography.labelMedium,
+                                color = LegadoTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

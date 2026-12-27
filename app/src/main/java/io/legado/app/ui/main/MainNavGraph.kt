@@ -1600,6 +1600,9 @@ fun MainActivity.mainEntryProvider(
             onOpenSettings = {
                 onNavigateToRoute(MainRouteSettingsPrivate)
             },
+            onOpenAiSettings = {
+                onNavigateToRoute(MainRouteSettingsAi)
+            },
             onOpenReader = { bookUrl, inBookshelf, chapterChanged ->
                 onNavigateToRoute(
                     MainRouteReadBook(

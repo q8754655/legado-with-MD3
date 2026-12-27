@@ -165,6 +165,12 @@ object MainIntent {
         }
     }
 
+    fun createAiSettingsIntent(context: Context): Intent {
+        return createLauncherIntent(context).apply {
+            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_SETTINGS_AI)
+        }
+    }
+
     fun createRssSortIntent(
         context: Context,
         sourceUrl: String,

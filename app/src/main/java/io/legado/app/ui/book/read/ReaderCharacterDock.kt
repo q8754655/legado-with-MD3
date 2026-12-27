@@ -69,7 +69,9 @@ import io.legado.app.ui.book.knowledge.CharacterAvatarSourceSheet
 import io.legado.app.ui.book.knowledge.CharacterDetailIntent
 import io.legado.app.ui.book.knowledge.deleteCharacterAvatar
 import io.legado.app.ui.book.knowledge.saveCharacterAvatar
+import io.legado.app.ui.main.MainIntent
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonArray
@@ -135,6 +137,7 @@ fun ReaderCharacterDock(
     var avatarActionTarget by remember { mutableStateOf<BookCharacterProfile?>(null) }
     var pendingAvatarUri by remember { mutableStateOf<Uri?>(null) }
     var detailTarget by remember { mutableStateOf<ReaderCharacterDetailTarget?>(null) }
+    var showNoAiDialog by remember { mutableStateOf(false) }
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -247,7 +250,12 @@ fun ReaderCharacterDock(
                     context.toastOnUi("已识别 $count 个角色")
                 }
             }.onFailure {
-                context.toastOnUi(it.localizedMessage ?: "AI 识别失败")
+                val msg = it.localizedMessage.orEmpty()
+                if (msg.contains("No AI model configured", ignoreCase = true)) {
+                    showNoAiDialog = true
+                } else {
+                    context.toastOnUi(msg.ifBlank { "AI 识别失败" })
+                }
             }
         }
     }
@@ -393,6 +401,22 @@ fun ReaderCharacterDock(
                 }
             }
         }
+    }
+
+    if (showNoAiDialog) {
+        AppAlertDialog(
+            show = true,
+            onDismissRequest = { showNoAiDialog = false },
+            title = "还没配置 AI 模型",
+            text = "AI 识别需要先在「设置 → AI」里添加模型提供商和文本模型（比如 OpenAI 兼容接口）。",
+            confirmText = "去 AI 设置",
+            onConfirm = {
+                showNoAiDialog = false
+                context.startActivity(MainIntent.createAiSettingsIntent(context))
+            },
+            dismissText = "取消",
+            onDismiss = { showNoAiDialog = false },
+        )
     }
 
     val sheetProfile = sorted.firstOrNull { it.id == avatarSheetFor }

@@ -550,6 +550,7 @@ class BookInfoViewModel(
             is BookInfoIntent.RelatedBooksMore -> onRelatedBooksMore(intent.title, intent.url)
             is BookInfoIntent.CharacterClick -> openCharacterDetail(intent.characterId)
             BookInfoIntent.AddCharacterClick -> openCharacterDetail(null)
+            BookInfoIntent.RefreshCharacters -> currentBook?.bookUrl?.let { loadBookCharacters(it) }
             BookInfoIntent.CharacterNetworkClick -> openCharacterNetwork()
             BookInfoIntent.CharacterListClick -> openCharacterList()
             BookInfoIntent.KnowledgeListClick -> openKnowledgeList()

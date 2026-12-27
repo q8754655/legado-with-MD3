@@ -269,6 +269,7 @@ sealed interface BookInfoIntent {
     data class RelatedBooksMore(val title: String, val url: String) : BookInfoIntent
     data class CharacterClick(val characterId: String) : BookInfoIntent
     data object AddCharacterClick : BookInfoIntent
+    data object RefreshCharacters : BookInfoIntent
     data object CharacterNetworkClick : BookInfoIntent
     data object CharacterListClick : BookInfoIntent
     data object KnowledgeListClick : BookInfoIntent
