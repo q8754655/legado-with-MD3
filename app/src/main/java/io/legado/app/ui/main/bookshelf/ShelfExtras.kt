@@ -55,11 +55,12 @@ import java.io.File
 
 /** 频道配色：起点红金 / 番茄橙 / 刺猬猫紫粉 / 飞卢黑金 / 非起点蓝灰 */
 private fun channelColors(name: String): Pair<Color, Color> = when {
+    // 「非起点」必须放在「起点」前面判断，否则 contains("起点") 会把非起点也染成起点红
+    name.contains("非起点") -> Color(0xFF4B5563) to Color(0xFFF1F3F6)
     name.contains("起点") -> Color(0xFFB42318) to Color(0xFFFFF1EF)
     name.contains("番茄") -> Color(0xFFE86A17) to Color(0xFFFFF3E8)
     name.contains("刺猬猫") -> Color(0xFFC0267C) to Color(0xFFFCEBF4)
     name.contains("飞卢") -> Color(0xFF1D2433) to Color(0xFFEEF0F5)
-    name.contains("非起点") -> Color(0xFF4B5563) to Color(0xFFF1F3F6)
     else -> Color(0xFF3B5BDB) to Color(0xFFEDF1FF)
 }
 
