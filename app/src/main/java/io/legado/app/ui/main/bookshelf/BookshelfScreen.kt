@@ -524,6 +524,12 @@ fun BookshelfScreen(
                 }
             }
         }
+    // 当前是否正显示「题材文件夹层」（Tab 样式 + 分类层 + 该频道有分类）：
+    // 这时 pager 不在组合树里，任何 settledPage 变化都不是用户切页造成的，必须忽略，
+    // 否则切频道时被中断的滚动动画会让 settledPage 停在中间页，把 tabChannel 带偏。
+    val inCategoryLayer by rememberUpdatedState(
+        bookGroupStyle == 0 && tabShowCategories && tabCategoryGroups.isNotEmpty()
+    )
     // 文件夹卡片层拖动排序的本地镜像；order 槽位在拖动前固定，拖完按槽位写回数据库
     var folderDisplayGroups by remember { mutableStateOf(folderGroups) }
     var folderSlotOrders by remember { mutableStateOf(folderGroups.map { it.second.order }) }
@@ -635,6 +641,8 @@ fun BookshelfScreen(
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
+                // 题材文件夹层可见时 pager 已离开组合树：忽略残留/中断的 settledPage 事件
+                if (inCategoryLayer) return@collect
                 val groups = latestGroups
                 if (groups.isNotEmpty() && page in groups.indices) {
                     val targetGroupId = groups[page].groupId
@@ -839,7 +847,7 @@ fun BookshelfScreen(
             Column(Modifier.fillMaxWidth()) {
             ShelfChannelBar(
                 channels = channelTabs,
-                selected = currentPageChannel ?: tabChannel,
+                selected = if (inCategoryLayer) tabChannel else (currentPageChannel ?: tabChannel),
                 counts = channelCounts,
                 pinnedLeading = allChannelLabel,
                 onReorder = { ordered ->
@@ -863,6 +871,9 @@ fun BookshelfScreen(
                     rememberCatLayer(tabChannel, tabShowCategories)
                     tabChannel = newChannel
                     restoreCatLayer(newChannel)
+                    // 目标频道显示题材文件夹层时 pager 不会参与组合，跳过滚动；
+                    // 否则动画会被中断并停在中间页，settledPage 回调会把 tabChannel 带到别的频道。
+                    val folderLayerShown = bookGroupStyle == 0 && tabShowCategories
                     // 真正把 pager 切到这个频道：优先落到频道根分组（groupName == 频道名），
                     // 没有根分组时落到该频道第一个分组；只改 tabChannel 页面是不会动的。
                     val targetIndex = if (newChannel == allChannelLabel) {
@@ -874,7 +885,7 @@ fun BookshelfScreen(
                     it.groupName.substringBefore('·', it.groupName) == newChannel
                     }
                     }
-                    if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
+                    if (!folderLayerShown && targetIndex >= 0 && pagerState.currentPage != targetIndex) {
                     scope.launch { pagerState.animateScrollToPage(targetIndex) }
                     }
                     }
@@ -938,7 +949,7 @@ fun BookshelfScreen(
                     }
                 } else null,
             )
-            val activeChannel = currentPageChannel ?: tabChannel
+            val activeChannel = if (inCategoryLayer) tabChannel else (currentPageChannel ?: tabChannel)
             // 「全部」没有题材分类层：在频道条下方单独给一个「管理分组 ›」入口，点它打开一级频道总览。
             // 没有任何题材文件夹的频道（如飞卢/非起点）同样在这里给「管理分类 ›」，直接进该频道二级管理新建分类。
             val showOverviewManage = activeChannel == allChannelLabel
