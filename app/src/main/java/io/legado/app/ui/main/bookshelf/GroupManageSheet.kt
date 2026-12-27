@@ -834,6 +834,7 @@ private fun LazyGridItemScope.GroupManageGridItem(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(onClick = onClickEdit)
                     .padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -861,7 +862,6 @@ private fun LazyGridItemScope.GroupManageGridItem(
                 Spacer(Modifier.padding(horizontal = 4.dp))
                 Column(Modifier.weight(1f)) {
                     Row(
-                        modifier = Modifier.clickable(onClick = onClickEdit),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {

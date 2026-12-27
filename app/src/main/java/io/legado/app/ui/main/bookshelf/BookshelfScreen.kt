@@ -939,8 +939,12 @@ fun BookshelfScreen(
                 } else null,
             )
             val activeChannel = currentPageChannel ?: tabChannel
-            // 「全部」没有题材分类层：在频道条下方单独给一个「管理分组 ›」入口，点它打开一级频道总览
-            if (activeChannel == allChannelLabel) {
+            // 「全部」没有题材分类层：在频道条下方单独给一个「管理分组 ›」入口，点它打开一级频道总览。
+            // 没有任何题材文件夹的频道（如飞卢/非起点）同样在这里给「管理分类 ›」，直接进该频道二级管理新建分类。
+            val showOverviewManage = activeChannel == allChannelLabel
+            val showChannelManage = !showOverviewManage &&
+                    !activeChannel.isNullOrEmpty() && !channelHasCategories(activeChannel)
+            if (showOverviewManage || showChannelManage) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -948,13 +952,19 @@ fun BookshelfScreen(
                 ) {
                     Surface(
                         onClick = {
-                            onIntent(BookshelfIntent.ShowOverlay(BookshelfOverlay.GroupManageSheet()))
+                            onIntent(
+                                BookshelfIntent.ShowOverlay(
+                                    BookshelfOverlay.GroupManageSheet(
+                                        if (showOverviewManage) null else activeChannel
+                                    )
+                                )
+                            )
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         AppText(
-                            text = "管理分组 ›",
+                            text = if (showOverviewManage) "管理分组 ›" else "管理分类 ›",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                             fontSize = 12.composeSp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
