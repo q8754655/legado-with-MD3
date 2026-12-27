@@ -42,6 +42,7 @@ import io.legado.app.feature.reader.core.navigation.ReaderPageContext
 import io.legado.app.feature.reader.core.navigation.ReaderPageNavigator
 import io.legado.app.feature.reader.core.navigation.ReaderPartialPagePolicy
 import io.legado.app.feature.reader.core.readaloud.ReaderVisibleTextPosition
+import io.legado.app.domain.gateway.BookKnowledgeGateway
 import io.legado.app.domain.model.readaloud.ReadAloudProgress
 import io.legado.app.feature.reader.core.selection.ReaderSearchMatcher
 import io.legado.app.feature.reader.core.selection.ReaderSearchRequest
@@ -146,6 +147,7 @@ class ReadBookController(
 
     private val readSettingsGateway get() = org.koin.core.context.GlobalContext.get().get<io.legado.app.domain.gateway.ReadSettingsGateway>()
     private val aloudSettingsGateway get() = org.koin.core.context.GlobalContext.get().get<io.legado.app.domain.gateway.ReadAloudSettingsGateway>()
+    private val bookKnowledgeGateway get() = org.koin.core.context.GlobalContext.get().get<BookKnowledgeGateway>()
 
     internal val layoutController = ReaderLayoutCoordinator(
         updateLayoutSize = { _, _ -> },
@@ -574,7 +576,7 @@ class ReadBookController(
         }
         characterNameJob = activity.lifecycleScope.launch {
             val profiles = withContext(IO) {
-                runCatching { appDb.bookKnowledgeDao.getCharacterProfiles(bookUrl, 200) }
+                runCatching { bookKnowledgeGateway.getCharacterProfiles(bookUrl, 200) }
                     .getOrDefault(emptyList())
             }
             if (ReadBook.book?.bookUrl != bookUrl) return@launch
