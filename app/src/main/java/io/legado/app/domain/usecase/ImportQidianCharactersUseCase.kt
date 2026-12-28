@@ -345,6 +345,19 @@ class ImportQidianCharactersUseCase(
     }
 
     companion object {
+        /**
+         * 只有起点系书源的书才展示「起点角色」按钮并自动读取；
+         * 番茄、飞卢、刺猬猫等其他平台的书不显示。
+         */
+        fun isQidianBook(originName: String?, originUrl: String?, bookUrl: String?): Boolean {
+            val name = originName.orEmpty()
+            val url = originUrl.orEmpty().lowercase()
+            val bUrl = bookUrl.orEmpty().lowercase()
+            if (bUrl.contains("qidian.com")) return true
+            if (name.contains("起点") || url.contains("qidian") || url.contains("yuewen")) return true
+            return false
+        }
+
         private const val UA_MOBILE =
             "Mozilla/5.0 (Linux; Android 12; BVL-AN16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Mobile Safari/537.36"
         private val PAGE_CONTEXT =

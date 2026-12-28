@@ -1838,6 +1838,7 @@ class BookInfoViewModel(
                 inBookshelf = inBookshelf,
                 bookSource = bookSource,
                 bookSourceUi = bookSource?.toBookInfoSourceUi(),
+                qidianRoleImportAvailable = currentBookIsQidian(),
                 isTocLoading = isTocLoading,
                 shelfDuplicates = shelfDuplicates.toImmutableList(),
                 deleteAlertEnabled = LocalConfig.bookInfoDeleteAlert,
@@ -1934,8 +1935,18 @@ class BookInfoViewModel(
      * 打开详情页发现这本书还没有角色卡时，自动尝试读一次起点官方角色卡（同一本书只自动试一次）。
      * 自动模式静默失败，不打扰用户；成功则刷新列表并轻提示。
      */
+    private fun currentBookIsQidian(): Boolean {
+        val book = currentBook ?: return false
+        return io.legado.app.domain.usecase.ImportQidianCharactersUseCase.isQidianBook(
+            originName = book.originName.ifBlank { bookSource?.bookSourceName.orEmpty() },
+            originUrl = bookSource?.bookSourceUrl ?: book.origin,
+            bookUrl = book.bookUrl,
+        )
+    }
+
     private fun maybeAutoImportQidianCharacters(book: Book) {
         if (book.bookUrl.isBlank() || book.name.isBlank()) return
+        if (!currentBookIsQidian()) return
         if (_screenState.value.qidianCharactersLoading) return
         if (_screenState.value.characters.isNotEmpty()) return
         qidianImportJob?.cancel()

@@ -505,6 +505,7 @@ private fun BookInfoScreenContent(
                                                     onAddClick = {
                                                         onIntent(BookInfoIntent.AddCharacterClick)
                                                     },
+                                                    qidianAvailable = state.qidianRoleImportAvailable,
                                                     qidianLoading = state.qidianCharactersLoading,
                                                     onImportQidian = {
                                                         onIntent(BookInfoIntent.ImportQidianCharacters)
@@ -2229,6 +2230,7 @@ private fun BookInfoCharacters(
     onKnowledgeClick: () -> Unit,
     onEventsClick: () -> Unit,
     onAddClick: () -> Unit,
+    qidianAvailable: Boolean,
     qidianLoading: Boolean,
     onImportQidian: () -> Unit,
     onRefreshCharacters: () -> Unit,
@@ -2289,12 +2291,14 @@ private fun BookInfoCharacters(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            SmallTonalButton(
-                onClick = onImportQidian,
-                enabled = !qidianLoading && bookUrl.isNotBlank(),
-                text = if (qidianLoading) "读取中…" else "起点角色",
-            )
-            Spacer(modifier = Modifier.width(4.dp))
+            if (qidianAvailable) {
+                SmallTonalButton(
+                    onClick = onImportQidian,
+                    enabled = !qidianLoading && bookUrl.isNotBlank(),
+                    text = if (qidianLoading) "读取中…" else "起点角色",
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
             if (characters.isNotEmpty()) {
                 SmallTonalButton(
                     onClick = onViewAllClick,

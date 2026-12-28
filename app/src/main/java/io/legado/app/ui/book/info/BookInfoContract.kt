@@ -39,6 +39,8 @@ data class BookInfoUiState(
     val relatedBooks: ImmutableList<RelatedBooksUi> = persistentListOf(),
     val characters: ImmutableList<BookInfoCharacterUi> = persistentListOf(),
     val qidianCharactersLoading: Boolean = false,
+    /** 当前书是否为起点系书源（只有起点书才展示「起点角色」按钮、才自动读取起点角色卡）。 */
+    val qidianRoleImportAvailable: Boolean = false,
     val knowledgeEntries: ImmutableList<BookInfoKnowledgeUi> = persistentListOf(),
     val recentEvents: ImmutableList<BookInfoEventUi> = persistentListOf(),
     val isTocLoading: Boolean = false,
