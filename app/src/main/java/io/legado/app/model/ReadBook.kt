@@ -1824,7 +1824,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }
         if (allowGenerate) {
             val taskFlow = CondenseChapterManager.stateFlow(book.bookUrl, chapter.index, ratioPercent)
-            if (taskFlow != null && taskFlow.value.status == CondenseTaskState.Status.RUNNING) {
+            if (taskFlow != null && taskFlow.value.status == CondenseChapterManager.Status.RUNNING) {
                 startCondenseObserver(taskFlow, book, chapter, themeGeneration)
             }
         }
@@ -1841,9 +1841,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         condenseObserverJobs[chapterIndex]?.cancel()
         val job = launch {
             try {
-                taskFlow.takeWhile { it.status == CondenseTaskState.Status.RUNNING }.collect {}
+                taskFlow.takeWhile { it.status == CondenseChapterManager.Status.RUNNING }.collect {}
                 val finalState = taskFlow.value
-                if (finalState.status == CondenseTaskState.Status.SUCCESS) {
+                if (finalState.status == CondenseChapterManager.Status.SUCCESS) {
                     val text = finalState.text
                     if (!text.isNullOrBlank() && book.getCondenseRatio() == finalState.ratioPercent) {
                         contentLoadFinish(
@@ -1856,7 +1856,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                             resetPageOffset = false,
                         )
                     }
-                } else if (finalState.status == CondenseTaskState.Status.FAILED) {
+                } else if (finalState.status == CondenseChapterManager.Status.FAILED) {
                     withContext(Main) {
                         upMsg("AI 浓缩失败：${finalState.error ?: "未知错误"}")
                     }
