@@ -334,6 +334,62 @@ public class Resources implements Serializable {
     }
 
     /**
+     * 容错查找目录引用的资源。部分 epub 的 nav/ncx 中 href 已经带上了完整根目录前缀
+     * （如 OEBPS/text/c0000.xhtml），再按目录文件所在目录拼接后变成 OEBPS/OEBPS/text/...，
+     * 直接查不到任何资源，整本书的章节会退化成无正文的标题页。
+     * 先按拼接结果查，失败后依次尝试：原始 href、折叠重复路径段、按路径后缀唯一匹配。
+     *
+     * @param href    按目录文件位置拼接后的 href
+     * @param rawHref 目录文件中书写的原始 href
+     * @return 找到的资源，找不到返回 null
+     */
+    public Resource getByHrefLenient(String href, String rawHref) {
+        Resource resource = getByHref(href);
+        if (resource != null) {
+            return resource;
+        }
+        resource = getByHref(rawHref);
+        if (resource != null) {
+            return resource;
+        }
+        if (StringUtil.isBlank(href)) {
+            return null;
+        }
+        String normalized = StringUtil.substringBefore(href, Constants.FRAGMENT_SEPARATOR_CHAR);
+        // 折叠连续重复的路径段：OEBPS/OEBPS/text/c0000.xhtml -> OEBPS/text/c0000.xhtml
+        String[] parts = normalized.split("/");
+        StringBuilder collapsed = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].isEmpty()) {
+                continue;
+            }
+            if (i > 0 && parts[i].equals(parts[i - 1])) {
+                continue;
+            }
+            if (collapsed.length() > 0) {
+                collapsed.append('/');
+            }
+            collapsed.append(parts[i]);
+        }
+        resource = getByHref(collapsed.toString());
+        if (resource != null) {
+            return resource;
+        }
+        // 后缀唯一匹配：目录 href 与资源 href 一方是另一方的路径尾部
+        Resource matched = null;
+        for (Map.Entry<String, Resource> entry : resources.entrySet()) {
+            String key = entry.getKey();
+            if (key.equals(normalized) || key.endsWith("/" + normalized) || normalized.endsWith("/" + key)) {
+                if (matched != null && matched != entry.getValue()) {
+                    return null; // 不唯一，放弃猜测
+                }
+                matched = entry.getValue();
+            }
+        }
+        return matched;
+    }
+
+    /**
      * Gets the first resource (random order) with the give mediatype.
      * <p>
      * Useful for looking up the table of contents as it's supposed to be the only resource with NCX mediatype.

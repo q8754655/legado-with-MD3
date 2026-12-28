@@ -138,13 +138,14 @@ public class NCXDocumentV2 {
         } else {
             tocResourceRoot = tocResourceRoot + "/";
         }
+        String rawNavReference = readNavReference(navpointElement);
         String reference = StringUtil
-                .collapsePathDots(tocResourceRoot + readNavReference(navpointElement));
+                .collapsePathDots(tocResourceRoot + rawNavReference);
         String href = StringUtil
                 .substringBefore(reference, Constants.FRAGMENT_SEPARATOR_CHAR);
         String fragmentId = StringUtil
                 .substringAfter(reference, Constants.FRAGMENT_SEPARATOR_CHAR);
-        Resource resource = book.getResources().getByHref(href);
+        Resource resource = book.getResources().getByHrefLenient(href, rawNavReference);
         if (resource == null) {
             Log.e(TAG, "Resource with href " + href + " in NCX document not found");
         }
