@@ -76,4 +76,10 @@ interface BookKnowledgeGateway {
 
     /** 记下该本书已自动尝试过读取起点角色卡。 */
     suspend fun markQidianAutoImportTried(bookUrl: String) {}
+
+    /** 本书匹配到的起点书号缓存：null=未检查过，""=检查过但起点没有这本书，非空=起点书号。 */
+    suspend fun getQidianBookId(bookUrl: String): String? = null
+
+    /** 缓存本书匹配到的起点书号（无匹配时传空字符串）。 */
+    suspend fun putQidianBookId(bookUrl: String, bookId: String) {}
 }

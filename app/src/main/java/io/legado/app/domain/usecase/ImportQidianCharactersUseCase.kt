@@ -52,11 +52,31 @@ class ImportQidianCharactersUseCase(
         .followRedirects(true)
         .build()
 
-    suspend fun import(bookUrl: String, bookName: String, author: String): ImportResult =
+    suspend fun import(bookUrl: String, bookName: String, author: String): ImportResult {
+        val bookId = resolveBookId(bookUrl, bookName, author)
+            ?: error("起点没有搜到《$bookName》，可检查书名、作者是否与起点一致")
+        return importByBookId(bookUrl, bookId)
+    }
+
+    /**
+     * 解析本书对应的起点书号：先看书号/书源地址里有没有，再用书名+作者去起点搜书页匹配。
+     * 结果会缓存（匹配不到缓存空串，网络异常不缓存直接抛出），方便详情页决定是否展示「起点角色」。
+     */
+    suspend fun resolveBookId(bookUrl: String, bookName: String, author: String): String? =
         withContext(Dispatchers.IO) {
-            val bookId = extractQidianBookId(bookUrl)
-                ?: searchQidianBookId(bookName, author)
-                ?: error("起点没有搜到《$bookName》，可检查书名、作者是否与起点一致")
+            val fromUrl = extractQidianBookId(bookUrl)
+            if (!fromUrl.isNullOrBlank()) {
+                bookKnowledgeGateway.putQidianBookId(bookUrl, fromUrl)
+                return@withContext fromUrl
+            }
+            val found = searchQidianBookId(bookName, author)
+            bookKnowledgeGateway.putQidianBookId(bookUrl, found.orEmpty())
+            found
+        }
+
+    /** 已知起点书号时直接读取并保存角色卡（不再重复搜索书号）。 */
+    suspend fun importByBookId(bookUrl: String, bookId: String): ImportResult =
+        withContext(Dispatchers.IO) {
             val bookHtml = httpGet("https://m.qidian.com/book/$bookId/")
             val bookData = pageData(bookHtml)
                 ?: error("起点书籍页解析失败，可能被风控或页面改版")
@@ -66,29 +86,6 @@ class ImportQidianCharactersUseCase(
             if (roles.isEmpty()) error("起点这本书还没有公开角色卡")
             val dossiers = fetchDossiers(bookId, roles.firstOrNull()?.roleId)
             saveRoles(bookUrl, roles, dossiers, gender)
-        }
-
-    /**
-     * 自动导入：同一本书只自动尝试一次，失败不抛异常。
-     * 网络/HTTP 异常不记「已尝试」，下次打开还会再试；
-     * 起点搜不到这本书、书没有公开角色卡等确定结果则记下，避免每次进详情页都请求起点。
-     */
-    suspend fun autoImportOnce(bookUrl: String, bookName: String, author: String): ImportResult? =
-        withContext(Dispatchers.IO) {
-            if (bookUrl.isBlank()) return@withContext null
-            if (bookKnowledgeGateway.hasQidianAutoImportTried(bookUrl)) return@withContext null
-            try {
-                val result = import(bookUrl, bookName, author)
-                if (result.total > 0) bookKnowledgeGateway.markQidianAutoImportTried(bookUrl)
-                result
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                null
-            } catch (e: Throwable) {
-                bookKnowledgeGateway.markQidianAutoImportTried(bookUrl)
-                null
-            }
         }
 
     private suspend fun saveRoles(
@@ -285,18 +282,27 @@ class ImportQidianCharactersUseCase(
             else Candidate(bid, name, o.string("bAuth").trim())
         }
         val targetName = normalizeName(bookName)
-        val targetAuthor = author.trim()
-        return candidates.firstOrNull {
-            normalizeName(it.name) == targetName &&
-                (targetAuthor.isBlank() || it.author == targetAuthor)
-        }?.bid ?: candidates.firstOrNull {
-            normalizeName(it.name) == targetName
-        }?.bid ?: candidates.firstOrNull {
-            normalizeName(it.name).contains(targetName) || targetName.contains(normalizeName(it.name))
-        }?.bid
+        val targetAuthor = normalizeAuthor(author)
+        fun authorMatches(c: Candidate) =
+            targetAuthor.isBlank() || normalizeAuthor(c.author) == targetAuthor
+        // 1) 书名一致 + 作者一致
+        candidates.firstOrNull { normalizeName(it.name) == targetName && authorMatches(it) }?.let { return it.bid }
+        // 2) 书名一致且作者未知
+        if (targetAuthor.isBlank()) {
+            candidates.firstOrNull { normalizeName(it.name) == targetName }?.let { return it.bid }
+        }
+        // 3) 作者一致且书名互相包含（处理副标题/标点差异），避免同名不同书误匹配
+        candidates.firstOrNull {
+            authorMatches(it) &&
+                (normalizeName(it.name).contains(targetName) || targetName.contains(normalizeName(it.name)))
+        }?.let { return it.bid }
+        return null
     }
 
     private fun normalizeName(raw: String): String =
+        raw.lowercase().replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}]"), "")
+
+    private fun normalizeAuthor(raw: String): String =
         raw.lowercase().replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}]"), "")
 
     private fun httpGet(url: String): String {
@@ -345,19 +351,6 @@ class ImportQidianCharactersUseCase(
     }
 
     companion object {
-        /**
-         * 只有起点系书源的书才展示「起点角色」按钮并自动读取；
-         * 番茄、飞卢、刺猬猫等其他平台的书不显示。
-         */
-        fun isQidianBook(originName: String?, originUrl: String?, bookUrl: String?): Boolean {
-            val name = originName.orEmpty()
-            val url = originUrl.orEmpty().lowercase()
-            val bUrl = bookUrl.orEmpty().lowercase()
-            if (bUrl.contains("qidian.com")) return true
-            if (name.contains("起点") || url.contains("qidian") || url.contains("yuewen")) return true
-            return false
-        }
-
         private const val UA_MOBILE =
             "Mozilla/5.0 (Linux; Android 12; BVL-AN16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Mobile Safari/537.36"
         private val PAGE_CONTEXT =

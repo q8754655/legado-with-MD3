@@ -134,6 +134,29 @@ class BookKnowledgeRepository(
         }
     }
 
+    override suspend fun getQidianBookId(bookUrl: String): String? =
+        withContext(Dispatchers.IO) {
+            val key = bookUrl.trim()
+            if (key.isEmpty()) return@withContext null
+            val prefix = "$key\u0000"
+            AppConfigStore.getStringSet(KEY_QIDIAN_BOOK_IDS).orEmpty()
+                .firstOrNull { it.startsWith(prefix) }
+                ?.substring(prefix.length)
+        }
+
+    override suspend fun putQidianBookId(bookUrl: String, bookId: String) {
+        withContext(Dispatchers.IO) {
+            val key = bookUrl.trim()
+            if (key.isEmpty()) return@withContext
+            val prefix = "$key\u0000"
+            val old = AppConfigStore.getStringSet(KEY_QIDIAN_BOOK_IDS).orEmpty()
+            val next = (old.filterNot { it.startsWith(prefix) } + (prefix + bookId.trim()))
+                .takeLast(MAX_QIDIAN_BOOK_ID_RECORDS)
+                .toSet()
+            AppConfigStore.putStringSet(KEY_QIDIAN_BOOK_IDS, next)
+        }
+    }
+
     override suspend fun deleteCharacterProfile(
         bookUrl: String,
         characterId: String,
@@ -158,5 +181,7 @@ class BookKnowledgeRepository(
         const val MAX_CHARACTER_PROFILES = 500
         private const val KEY_QIDIAN_AUTO_TRY = "qidian_role_auto_try"
         private const val MAX_QIDIAN_AUTO_TRY_RECORDS = 400
+        private const val KEY_QIDIAN_BOOK_IDS = "qidian_role_book_ids"
+        private const val MAX_QIDIAN_BOOK_ID_RECORDS = 400
     }
 }

@@ -1222,6 +1222,7 @@ class BookInfoViewModel(
             currentChapterList = toc
             currentRelatedBooks = emptyList()
             currentCharacters = emptyList()
+            qidianRoleAvailable = false
             currentGroupNames = null
             currentHasCustomGroup = false
             currentKindLabels = emptyList()
@@ -1240,6 +1241,7 @@ class BookInfoViewModel(
         currentWebFiles = emptyList()
         currentRelatedBooks = emptyList()
         currentCharacters = emptyList()
+        qidianRoleAvailable = false
         currentKindLabels = emptyList()
         currentGroupNames = null
         currentHasCustomGroup = false
@@ -1838,7 +1840,7 @@ class BookInfoViewModel(
                 inBookshelf = inBookshelf,
                 bookSource = bookSource,
                 bookSourceUi = bookSource?.toBookInfoSourceUi(),
-                qidianRoleImportAvailable = currentBookIsQidian(),
+                qidianRoleImportAvailable = qidianRoleAvailable,
                 isTocLoading = isTocLoading,
                 shelfDuplicates = shelfDuplicates.toImmutableList(),
                 deleteAlertEnabled = LocalConfig.bookInfoDeleteAlert,
@@ -1904,64 +1906,26 @@ class BookInfoViewModel(
 
     private var qidianImportJob: Job? = null
 
+    private var qidianRoleAvailable = false
+
+    private fun setQidianRoleAvailable(bookUrl: String, value: Boolean) {
+        if (currentBook?.bookUrl != bookUrl) return
+        qidianRoleAvailable = value
+        if (_screenState.value.qidianRoleImportAvailable != value) {
+            _screenState.update { it.copy(qidianRoleImportAvailable = value) }
+        }
+    }
+
     private fun runImportQidianCharacters() {
         val book = currentBook ?: return
         if (_screenState.value.qidianCharactersLoading) return
         qidianImportJob?.cancel()
         _screenState.update { it.copy(qidianCharactersLoading = true) }
         qidianImportJob = viewModelScope.launch {
-            val result = runCatching {
-                withContext(IO) {
-                    importQidianCharactersUseCase.import(
-                        bookUrl = book.bookUrl,
-                        bookName = book.name,
-                        author = book.author,
-                    )
-                }
-            }
-            _screenState.update { it.copy(qidianCharactersLoading = false) }
-            result.onSuccess { imported ->
-                // 手动读过一次后，即使以后把角色删光也不再自动重新导入
-                runCatching { bookKnowledgeGateway.markQidianAutoImportTried(book.bookUrl) }
-                showMessage("已读取起点角色卡 ${imported.total} 位（新增 ${imported.added}，更新 ${imported.updated}）")
-                loadBookCharacters(book.bookUrl)
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "读取起点角色卡失败")
-            }
-        }
-    }
-
-    /**
-     * 打开详情页发现这本书还没有角色卡时，自动尝试读一次起点官方角色卡（同一本书只自动试一次）。
-     * 自动模式静默失败，不打扰用户；成功则刷新列表并轻提示。
-     */
-    private fun currentBookIsQidian(): Boolean {
-        val book = currentBook ?: return false
-        return io.legado.app.domain.usecase.ImportQidianCharactersUseCase.isQidianBook(
-            originName = book.originName.ifBlank { bookSource?.bookSourceName.orEmpty() },
-            originUrl = bookSource?.bookSourceUrl ?: book.origin,
-            bookUrl = book.bookUrl,
-        )
-    }
-
-    private fun maybeAutoImportQidianCharacters(book: Book) {
-        if (book.bookUrl.isBlank() || book.name.isBlank()) return
-        if (!currentBookIsQidian()) return
-        if (_screenState.value.qidianCharactersLoading) return
-        if (_screenState.value.characters.isNotEmpty()) return
-        qidianImportJob?.cancel()
-        qidianImportJob = viewModelScope.launch {
             try {
-                val tried = withContext(IO) {
-                    runCatching { bookKnowledgeGateway.hasQidianAutoImportTried(book.bookUrl) }
-                        .getOrDefault(false)
-                }
-                if (tried || currentBook?.bookUrl != book.bookUrl) return@launch
-                if (_screenState.value.characters.isNotEmpty()) return@launch
-                _screenState.update { it.copy(qidianCharactersLoading = true) }
                 val imported = try {
                     withContext(IO) {
-                        importQidianCharactersUseCase.autoImportOnce(
+                        importQidianCharactersUseCase.import(
                             bookUrl = book.bookUrl,
                             bookName = book.name,
                             author = book.author,
@@ -1970,15 +1934,97 @@ class BookInfoViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
+                    if (currentBook?.bookUrl == book.bookUrl) {
+                        showMessage(e.localizedMessage ?: "读取起点角色卡失败")
+                    }
+                    return@launch
+                }
+                if (currentBook?.bookUrl != book.bookUrl) return@launch
+                setQidianRoleAvailable(book.bookUrl, true)
+                // 手动读过一次后，即使以后把角色删光也不再自动重新导入
+                runCatching { bookKnowledgeGateway.markQidianAutoImportTried(book.bookUrl) }
+                _screenState.update { it.copy(qidianCharactersLoading = false) }
+                showMessage("已读取起点角色卡 ${imported.total} 位（新增 ${imported.added}，更新 ${imported.updated}）")
+                loadBookCharacters(book.bookUrl)
+            } finally {
+                if (currentBook?.bookUrl == book.bookUrl && _screenState.value.qidianCharactersLoading) {
+                    _screenState.update { it.copy(qidianCharactersLoading = false) }
+                }
+            }
+        }
+    }
+
+    /**
+     * 打开详情页时自动判断这本书在起点有没有公开角色卡并导入：
+     * - 任何来源的书（含本地 epub）都先找起点书号：书源地址带书号直接用，否则按书名+作者搜索；
+     * - 起点没有这本书、或这本书没有公开角色卡：静默跳过并缓存结果，不显示「起点角色」按钮；
+     * - 有角色卡且本书还没有角色时自动导入并轻提示；
+     * - 网络异常不缓存，下次打开再试。
+     */
+    private fun maybeAutoImportQidianCharacters(book: Book, charactersEmpty: Boolean) {
+        if (book.bookUrl.isBlank() || book.name.isBlank()) return
+        if (_screenState.value.qidianCharactersLoading) return
+        qidianImportJob?.cancel()
+        qidianImportJob = viewModelScope.launch {
+            var loading = false
+            try {
+                var bookId = withContext(IO) {
+                    runCatching { bookKnowledgeGateway.getQidianBookId(book.bookUrl) }.getOrNull()
+                }
+                val tried = withContext(IO) {
+                    runCatching { bookKnowledgeGateway.hasQidianAutoImportTried(book.bookUrl) }.getOrDefault(false)
+                }
+                if (currentBook?.bookUrl != book.bookUrl) return@launch
+                if (bookId == null) {
+                    if (tried) return@launch
+                    try {
+                        withContext(IO) {
+                            importQidianCharactersUseCase.resolveBookId(book.bookUrl, book.name, book.author)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // 网络/风控失败：不缓存，下次打开再试
+                        return@launch
+                    }
+                    if (currentBook?.bookUrl != book.bookUrl) return@launch
+                    bookId = withContext(IO) {
+                        runCatching { bookKnowledgeGateway.getQidianBookId(book.bookUrl) }.getOrNull()
+                    } ?: return@launch
+                }
+                val qidianBookId: String = bookId.orEmpty()
+                val hasQidian = qidianBookId.isNotBlank()
+                setQidianRoleAvailable(book.bookUrl, hasQidian)
+                if (!hasQidian) {
+                    withContext(IO) { runCatching { bookKnowledgeGateway.markQidianAutoImportTried(book.bookUrl) } }
+                    return@launch
+                }
+                if (!charactersEmpty || tried) return@launch
+                if (_screenState.value.characters.isNotEmpty()) return@launch
+                _screenState.update { it.copy(qidianCharactersLoading = true) }
+                loading = true
+                val imported = try {
+                    withContext(IO) { importQidianCharactersUseCase.importByBookId(book.bookUrl, qidianBookId) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    null
+                } catch (e: Throwable) {
+                    if (e.message?.contains("没有公开角色卡") == true) {
+                        withContext(IO) { runCatching { bookKnowledgeGateway.markQidianAutoImportTried(book.bookUrl) } }
+                    }
                     null
                 }
                 if (currentBook?.bookUrl != book.bookUrl) return@launch
                 if (imported != null && imported.total > 0) {
+                    withContext(IO) { runCatching { bookKnowledgeGateway.markQidianAutoImportTried(book.bookUrl) } }
+                    _screenState.update { it.copy(qidianCharactersLoading = false) }
+                    loading = false
                     showMessage("已自动读取起点角色卡 ${imported.total} 位")
                     loadBookCharacters(book.bookUrl)
                 }
             } finally {
-                if (currentBook?.bookUrl == book.bookUrl) {
+                if (loading && currentBook?.bookUrl == book.bookUrl) {
                     _screenState.update { it.copy(qidianCharactersLoading = false) }
                 }
             }
@@ -2019,10 +2065,8 @@ class BookInfoViewModel(
             _screenState.update {
                 it.copy(characters = currentCharacters.toImmutableList())
             }
-            if (characters.isEmpty()) {
-                currentBook?.takeIf { it.bookUrl == bookUrl }?.let {
-                    maybeAutoImportQidianCharacters(it)
-                }
+            currentBook?.takeIf { it.bookUrl == bookUrl }?.let {
+                maybeAutoImportQidianCharacters(it, characters.isEmpty())
             }
         }
     }
