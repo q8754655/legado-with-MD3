@@ -1233,6 +1233,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 AppLog.putDebug("moveToNextChapter-章节已加载,刷新视图")
                 renderCallBack?.upContent()
             }
+            condenseWindowChapterIfNeeded()
             prefetchAfterMovingChapter(upContent)
             saveRead()
             callBack?.upMenuView()
@@ -1261,6 +1262,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 AppLog.putDebug("moveToNextChapter-章节已加载,刷新视图")
                 renderCallBack?.upContentAwait()
             }
+            condenseWindowChapterIfNeeded()
             prefetchAfterMovingChapter(upContent)
             saveRead()
             callBack?.upMenuView()
@@ -1294,6 +1296,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             } else if (upContent && upContentInPlace) {
                 renderCallBack?.upContent()
             }
+            condenseWindowChapterIfNeeded()
             if (prefetchPrevChapterEnabled) loadContent(durChapterIndex.minus(1), upContent, false)
             prefetchEpubScrollLookahead()
             saveRead()
@@ -1868,6 +1871,64 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             }
         }
         condenseObserverJobs[chapterIndex] = job
+    }
+
+    /**
+     * 章节切换走预加载窗口（readerChapterInputWindow.current 已有原文）时不会重新走内容加载，
+     * 这里在切章后补一次 AI 浓缩解析：命中缓存直接替换为浓缩正文，未命中则启动生成并挂观察者。
+     */
+    private fun condenseWindowChapterIfNeeded() {
+        val book = book ?: return
+        val ratio = book.getCondenseRatio()
+        if (ratio !in CondenseChapterManager.SUPPORTED_RATIOS) return
+        val input = readerChapterInputWindow.current ?: return
+        val chapter = input.chapter
+        if (chapter.index != durChapterIndex) return
+        val loadGeneration = chapterThemeLoadGeneration
+        Coroutine.async {
+            try {
+                val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
+                val baseContent = if (book.getTranslationMode()) {
+                    TranslationManager.getCachedTranslation(book, chapter)
+                        ?: BookHelp.getContent(book, chapter, fingerprint)
+                } else {
+                    BookHelp.getContent(book, chapter, fingerprint)
+                }
+                if (baseContent.isNullOrBlank()) return@async
+                val cached = CondenseChapterManager.resolveForDisplay(
+                    book = book,
+                    chapter = chapter,
+                    ratioPercent = ratio,
+                    baseContent = baseContent,
+                    allowGenerate = true,
+                )
+                if (!cached.isNullOrBlank()) {
+                    if (book.bookUrl == ReadBook.book?.bookUrl &&
+                        book.getCondenseRatio() == ratio &&
+                        chapter.index == durChapterIndex
+                    ) {
+                        contentLoadFinish(
+                            book = book,
+                            chapter = chapter,
+                            content = cached,
+                            themeLoadGeneration = loadGeneration,
+                            themeFingerprint = null,
+                            upContent = true,
+                            resetPageOffset = false,
+                        )
+                    }
+                } else {
+                    val taskFlow = CondenseChapterManager.stateFlow(book.bookUrl, chapter.index, ratio)
+                    if (taskFlow != null && taskFlow.value.status == CondenseChapterManager.Status.RUNNING) {
+                        startCondenseObserver(taskFlow, book, chapter, loadGeneration)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("应用AI浓缩失败\n${e.localizedMessage}", e)
+            }
+        }
     }
 
     internal fun startTranslationObserver(

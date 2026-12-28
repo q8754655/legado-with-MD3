@@ -99,6 +99,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
@@ -2623,34 +2624,55 @@ class ReadBookViewModel(
         }
         if (key == condenseObservedKey && condenseObserveJob?.isActive == true) return
         val flow = CondenseChapterManager.stateFlow(key.first, key.second, key.third)
-        if (flow == null) {
-            condenseObserveJob?.cancel()
-            condenseObserveJob = null
-            condenseObservedKey = null
-            return
-        }
         condenseObserveJob?.cancel()
         condenseObservedKey = key
-        condenseObserveJob = viewModelScope.launch {
-            flow.collect { task ->
-                if (condenseObservedKey != key) return@collect
-                _uiState.update { state ->
-                    if (state.condense.ratioPercent != key.third ||
-                        state.condense.chapterIndex != key.second
-                    ) {
-                        state
-                    } else {
-                        state.copy(
-                            condense = state.condense.copy(
-                                generating = task.status == CondenseChapterManager.Status.RUNNING,
-                                failed = task.status == CondenseChapterManager.Status.FAILED,
-                                ready = task.status == CondenseChapterManager.Status.SUCCESS,
-                                errorMessage = task.error,
-                                originalChars = task.originalChars,
-                                condensedChars = task.condensedChars,
-                            )
-                        )
+        if (flow == null) {
+            // 切章走预加载窗口时浓缩任务在后台协程里异步启动，任务流可能稍后才创建，短轮询等待
+            condenseObserveJob = viewModelScope.launch {
+                var waited = 0
+                while (waited < 3000 && condenseObservedKey == key) {
+                    delay(120)
+                    waited += 120
+                    val created = CondenseChapterManager.stateFlow(key.first, key.second, key.third)
+                    if (created != null) {
+                        observeCondenseFlow(key, created)
+                        return@launch
                     }
+                }
+                if (condenseObservedKey == key) {
+                    condenseObserveJob = null
+                    condenseObservedKey = null
+                }
+            }
+            return
+        }
+        condenseObserveJob = viewModelScope.launch {
+            observeCondenseFlow(key, flow)
+        }
+    }
+
+    private suspend fun observeCondenseFlow(
+        key: Triple<String, Int, Int>,
+        flow: StateFlow<CondenseChapterManager.CondenseTaskState>,
+    ) {
+        flow.collect { task ->
+            if (condenseObservedKey != key) return@collect
+            _uiState.update { state ->
+                if (state.condense.ratioPercent != key.third ||
+                    state.condense.chapterIndex != key.second
+                ) {
+                    state
+                } else {
+                    state.copy(
+                        condense = state.condense.copy(
+                            generating = task.status == CondenseChapterManager.Status.RUNNING,
+                            failed = task.status == CondenseChapterManager.Status.FAILED,
+                            ready = task.status == CondenseChapterManager.Status.SUCCESS,
+                            errorMessage = task.error,
+                            originalChars = task.originalChars,
+                            condensedChars = task.condensedChars,
+                        )
+                    )
                 }
             }
         }
