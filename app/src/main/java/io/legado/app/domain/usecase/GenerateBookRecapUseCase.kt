@@ -127,8 +127,8 @@ class GenerateBookRecapUseCase(
                 plain = fetchOnlineContent(book, chapter, source, chapterByIndex)
             }
             if (plain.isBlank()) return@forEachIndexed
-            val title = chapter.title.ifBlank { "未命名" }
-            sections.add("第 ${chapter.index + 1} 章 $title\n$plain")
+            val title = chapter.title.trim().ifBlank { "第 ${chapter.index + 1} 章" }
+            sections.add("$title\n$plain")
         }
         if (sections.isEmpty()) error("前面章节正文尚未缓存，无法生成前情回顾")
 
@@ -137,7 +137,7 @@ class GenerateBookRecapUseCase(
             .filter { it.isNotBlank() }
         if (chunks.isEmpty()) error("前面章节正文为空，无法生成前情回顾")
 
-        val rangeLabel = "第 ${chapters.first().index + 1}-${chapters.last().index + 1} 章"
+        val rangeLabel = chapterRangeLabel(chapters.first().index, chapters.last().index)
         val chunkSummaries = ArrayList<String>(chunks.size)
         chunks.forEachIndexed { index, chunk ->
             onProgress("正在总结 $rangeLabel（${index + 1}/${chunks.size}）…")
@@ -193,6 +193,9 @@ class GenerateBookRecapUseCase(
             reusedCache = false,
         )
     }
+
+    private fun chapterRangeLabel(fromIndex: Int, toIndex: Int): String =
+        if (fromIndex == toIndex) "第 ${fromIndex + 1} 章" else "第 ${fromIndex + 1}-${toIndex + 1} 章"
 
     private suspend fun readPlainContent(book: Book, chapter: BookChapter): String {
         val raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()

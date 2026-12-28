@@ -2904,7 +2904,7 @@ class ReadBookViewModel(
         val lastTime = book.durChapterTime
         if (lastTime <= 0L || book.durChapterIndex <= 0) return
         val gap = System.currentTimeMillis() - lastTime
-        if (gap < RECAP_PROMPT_GAP_MS) return
+        if (gap <= RECAP_PROMPT_GAP_MS) return
         if (_uiState.value.activeDialog != null) return
         val key = "${book.bookUrl}|$lastTime"
         if (key in recapPromptedKeys) return
