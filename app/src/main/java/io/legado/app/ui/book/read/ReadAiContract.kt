@@ -15,9 +15,29 @@ import kotlinx.collections.immutable.persistentListOf
 @Stable
 data class ReadAiUiState(
     val chapterSummary: ChapterSummaryUiState = ChapterSummaryUiState(),
+    val aiRecap: AiRecapUiState = AiRecapUiState(),
     val aiTextClean: AiTextCleanUiState = AiTextCleanUiState(),
     val aiTextRewrite: AiTextRewriteUiState = AiTextRewriteUiState(),
     val aiRewritePresetConfig: AiRewritePresetConfigUiState = AiRewritePresetConfigUiState(),
+)
+
+/**
+ * 前情回顾状态：回顾「已读章节」（0 until 当前章）的剧情。
+ * [coveredFrom]/[coveredTo] 是回顾实际覆盖的章节下标闭区间。
+ */
+@Stable
+data class AiRecapUiState(
+    val bookUrl: String = "",
+    val currentChapterIndex: Int = 0,
+    val currentChapterTitle: String = "",
+    val coveredFrom: Int = 0,
+    val coveredTo: Int = -1,
+    val isLoading: Boolean = false,
+    val progressText: String = "",
+    val recap: String = "",
+    val incremental: Boolean = false,
+    val fromCache: Boolean = false,
+    val errorMessage: String? = null,
 )
 
 @Stable

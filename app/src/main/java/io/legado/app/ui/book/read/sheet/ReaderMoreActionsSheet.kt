@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -422,6 +423,9 @@ private fun moreActionSpecs(
         "ai_condense", "AI 浓缩", Icons.Default.Compress,
         selected = state.condense.ratioPercent > 0,
         onClick = { onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.AiCondense)) }),
+    MoreActionSpec(
+        "ai_recap", "前情回顾", Icons.Default.History,
+        onClick = { dispatch(ReadBookIntent.OpenAiRecap) }),
     MoreActionSpec(
         "edit_content", stringResource(R.string.edit_content), Icons.Default.Edit,
         onClick = { dispatch(ReadBookIntent.OpenContentEdit) }),

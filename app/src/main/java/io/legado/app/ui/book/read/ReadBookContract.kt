@@ -568,6 +568,7 @@ internal val ReadBookButtonIds = listOf(
     "ai_chat",
     "ai_summary",
     "ai_condense",
+    "ai_recap",
     "ai_rewrite",
     "characters",
     "more_actions",
@@ -596,7 +597,7 @@ internal val ReadBookButtonIds = listOf(
 internal val MoreActionIds = listOf(
     "source_custom_button", "source_login", "source_pay", "edit_source", "disable_source",
     "change_source", "refresh", "download", "audio_download",
-    "ai_chat", "ai_condense", "edit_content", "add_bookmark",
+    "ai_chat", "ai_condense", "ai_recap", "edit_content", "add_bookmark",
     "text_processing", "reverse_content", "re_segment",
     "del_ruby", "del_h", "toc_rule", "charset", "image_style", "page_anim",
     "simulated_reading", "get_progress", "cover_progress", "highlight_rule", "read_style",
@@ -697,6 +698,10 @@ sealed interface ReadBookIntent {
     data object OpenAiCurrentChapterRewrite : ReadBookIntent
     data object RetryChapterSummary : ReadBookIntent
     data class SetChapterSummaryReasoningLevel(val level: AiReasoningLevel) : ReadBookIntent
+    /** AI 前情回顾：回顾当前章之前已读章节的剧情。 */
+    data object OpenAiRecap : ReadBookIntent
+    data object RetryAiRecap : ReadBookIntent
+    data object RegenerateAiRecap : ReadBookIntent
     data object LoadContentProcesses : ReadBookIntent
     data class ToggleContentProcess(val id: String, val enabled: Boolean) : ReadBookIntent
     data class RequestDeleteContentProcess(val item: ContentProcessItemUi) : ReadBookIntent
@@ -1383,6 +1388,8 @@ sealed interface ReadBookSheet {
     data object ChapterSummary : ReadBookSheet
     /** AI 浓缩灌水章节面板（比例选择 / 进度 / 重新生成）。 */
     data object AiCondense : ReadBookSheet
+    /** AI 前情回顾面板。 */
+    data object AiRecap : ReadBookSheet
     /** 角色卡：从阅读菜单（轻触弹出的按钮栏）打开，不再常驻在正文上。 */
     data object CharacterCards : ReadBookSheet
     /** 正文点人名（或选中文字点「角色卡」）时弹出的单个角色小卡。 */
@@ -1459,6 +1466,8 @@ sealed interface ReadBookDialog {
     data class ConfirmAddToBookshelf(val bookName: String) : ReadBookDialog
     data class ConfirmOpenExternalUrl(val url: String) : ReadBookDialog
     data object ConfirmRetranslate : ReadBookDialog
+    /** 距上次阅读超过阈值，询问是否用 AI 回顾前面的剧情。 */
+    data class ConfirmAiRecap(val days: Int) : ReadBookDialog
 }
 
 /**

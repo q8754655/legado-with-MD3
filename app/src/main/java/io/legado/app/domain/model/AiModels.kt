@@ -33,6 +33,7 @@ object AiTaskType {
     const val TRANSLATE_CHAPTER = "translate_chapter"
     const val SUMMARIZE_CHAPTER = "summarize_chapter"
     const val CONDENSE_CHAPTER = "condense_chapter"
+    const val RECAP = "recap"
     const val SUMMARIZE_BOOK = "summarize_book"
     const val EXPLAIN_SELECTION = "explain_selection"
     const val CLEAN_SELECTION = "clean_selection"

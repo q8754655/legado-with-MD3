@@ -97,6 +97,9 @@ class ReadBookLoadDelegate(
         fun openChapter(index: Int, durChapterPos: Int)
 
         suspend fun checkReadRecordAlias(book: Book)
+
+        /** 开书时检查是否距上次阅读超过 7 天，需要提示 AI 前情回顾。 */
+        fun maybePromptAiRecap(book: Book) = Unit
     }
 
     private var changeSourceCoroutine: Coroutine<*>? = null
@@ -159,7 +162,10 @@ class ReadBookLoadDelegate(
                     return@suspendSection
                 }
                 when {
-                    book != null -> initBook(book)
+                    book != null -> {
+                        host.maybePromptAiRecap(book)
+                        initBook(book)
+                    }
                     else -> {
                         ReadBook.upMsg(context.getString(R.string.no_book))
                         AppLog.put("未找到书籍\nbookUrl:$bookUrl")

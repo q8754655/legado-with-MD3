@@ -14,6 +14,7 @@ import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.usecase.AiTextFactoryUseCase
 import io.legado.app.domain.usecase.CleanSelectedTextUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
+import io.legado.app.domain.usecase.GenerateBookRecapUseCase
 import io.legado.app.domain.usecase.SaveBookContentProcessUseCase
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
@@ -53,6 +54,7 @@ class ReadAiDelegate(
     private val scope: CoroutineScope,
     private val host: Host,
     private val generateChapterSummaryUseCase: GenerateChapterSummaryUseCase,
+    private val generateBookRecapUseCase: GenerateBookRecapUseCase,
     private val cleanSelectedTextUseCase: CleanSelectedTextUseCase,
     private val aiTextFactoryUseCase: AiTextFactoryUseCase,
     private val saveBookContentProcessUseCase: SaveBookContentProcessUseCase,
@@ -90,6 +92,7 @@ class ReadAiDelegate(
     val uiState = _uiState.asStateFlow()
 
     private var chapterSummaryJob: Job? = null
+    private var aiRecapJob: Job? = null
     private var aiTextCleanJob: Job? = null
     private var aiTextRewriteJob: Job? = null
     private var pendingAiTextCleanRequest: PendingAiTextCleanRequest? = null
@@ -142,6 +145,12 @@ class ReadAiDelegate(
             is ReadBookSheet.ChapterSummary -> {
                 chapterSummaryJob?.cancel()
                 _uiState.update { it.copy(chapterSummary = ChapterSummaryUiState()) }
+            }
+
+            is ReadBookSheet.AiRecap -> {
+                aiRecapJob?.cancel()
+                aiRecapJob = null
+                _uiState.update { it.copy(aiRecap = AiRecapUiState()) }
             }
 
             is ReadBookSheet.AiTextClean -> {
@@ -341,6 +350,151 @@ class ReadAiDelegate(
 
     fun setChapterSummaryReasoningLevel(level: AiReasoningLevel) {
         _uiState.update { it.copy(chapterSummary = it.chapterSummary.copy(reasoningLevel = level)) }
+    }
+
+    // --- 前情回顾 ---
+
+    /**
+     * 打开前情回顾面板并开始生成（回顾当前章之前的已读章节）。
+     * [force] = true 时忽略已有缓存，从头重新生成。
+     */
+    fun openRecap(force: Boolean = false) {
+        val book = ReadBook.book ?: return
+        val chapterIndex = ReadBook.durChapterIndex
+        if (chapterIndex <= 0) {
+            host.showToast("当前是第一章，暂无前情可回顾")
+            return
+        }
+        val chapterTitle = host.chapterName
+        host.closeReadMenu()
+        _uiState.update {
+            it.copy(
+                aiRecap = AiRecapUiState(
+                    bookUrl = book.bookUrl,
+                    currentChapterIndex = chapterIndex,
+                    currentChapterTitle = chapterTitle,
+                    isLoading = true,
+                    progressText = if (force) "正在重新生成前情回顾…" else "正在整理前情…",
+                ),
+            )
+        }
+        host.setActiveSheet(ReadBookSheet.AiRecap)
+        generateRecap(book.bookUrl, chapterIndex, force)
+    }
+
+    fun retryRecap() {
+        val recap = _uiState.value.aiRecap
+        if (recap.bookUrl.isBlank()) return
+        val book = ReadBook.book
+        if (book == null || book.bookUrl != recap.bookUrl) {
+            updateRecapError(recap.bookUrl, "书籍已切换，请重新打开前情回顾")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                aiRecap = recap.copy(
+                    isLoading = true,
+                    progressText = "正在整理前情…",
+                    errorMessage = null,
+                )
+            )
+        }
+        generateRecap(recap.bookUrl, recap.currentChapterIndex, force = false)
+    }
+
+    fun regenerateRecap() {
+        val recap = _uiState.value.aiRecap
+        if (recap.bookUrl.isBlank()) return
+        val book = ReadBook.book
+        if (book == null || book.bookUrl != recap.bookUrl) {
+            updateRecapError(recap.bookUrl, "书籍已切换，请重新打开前情回顾")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                aiRecap = recap.copy(
+                    isLoading = true,
+                    progressText = "正在重新生成前情回顾…",
+                    recap = "",
+                    coveredFrom = 0,
+                    coveredTo = -1,
+                    errorMessage = null,
+                )
+            )
+        }
+        generateRecap(recap.bookUrl, recap.currentChapterIndex, force = true)
+    }
+
+    private fun generateRecap(bookUrl: String, chapterIndex: Int, force: Boolean) {
+        aiRecapJob?.cancel()
+        aiRecapJob = scope.launch {
+            val book = ReadBook.book
+            if (book == null || book.bookUrl != bookUrl) {
+                updateRecapError(bookUrl, "书籍已切换，请重新打开前情回顾")
+                return@launch
+            }
+            try {
+                val result = withContext(IO) {
+                    generateBookRecapUseCase.generate(
+                        book = book,
+                        currentChapterIndex = chapterIndex,
+                        force = force,
+                        onProgress = { message -> updateRecapProgress(bookUrl, message) },
+                    )
+                }
+                if (!isCurrentRecap(bookUrl)) return@launch
+                _uiState.update { state ->
+                    state.copy(
+                        aiRecap = state.aiRecap.copy(
+                            isLoading = false,
+                            progressText = "",
+                            recap = result.text,
+                            coveredFrom = result.coveredFrom,
+                            coveredTo = result.coveredTo,
+                            incremental = result.incremental,
+                            fromCache = result.reusedCache,
+                            errorMessage = null,
+                        )
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                updateRecapError(bookUrl, aiErrorMessage(error))
+            }
+        }
+    }
+
+    private fun isCurrentRecap(bookUrl: String): Boolean =
+        _uiState.value.aiRecap.bookUrl == bookUrl &&
+            host.activeSheet is ReadBookSheet.AiRecap
+
+    private fun updateRecapProgress(bookUrl: String, message: String) {
+        if (!isCurrentRecap(bookUrl)) return
+        _uiState.update { state ->
+            if (state.aiRecap.bookUrl != bookUrl) {
+                state
+            } else {
+                state.copy(aiRecap = state.aiRecap.copy(progressText = message))
+            }
+        }
+    }
+
+    private fun updateRecapError(bookUrl: String, message: String) {
+        if (!isCurrentRecap(bookUrl)) return
+        _uiState.update { state ->
+            if (state.aiRecap.bookUrl != bookUrl) {
+                state
+            } else {
+                state.copy(
+                    aiRecap = state.aiRecap.copy(
+                        isLoading = false,
+                        progressText = "",
+                        errorMessage = message,
+                    )
+                )
+            }
+        }
     }
 
     // --- 划词净化 ---

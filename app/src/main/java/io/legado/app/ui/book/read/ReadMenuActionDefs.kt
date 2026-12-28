@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Payment
@@ -273,6 +274,11 @@ internal fun readMenuButtonInfos(context: Context): List<ReadMenuButtonInfo> = l
         "AI 浓缩",
     ),
     ReadMenuButtonInfo(
+        "ai_recap",
+        Icons.Default.History,
+        "前情回顾",
+    ),
+    ReadMenuButtonInfo(
         "characters",
         Icons.Default.Groups,
         "角色卡",
@@ -506,6 +512,9 @@ internal fun buildReadMenuActionDefs(
         },
         def("ai_condense", isActive = state.condense.ratioPercent > 0) {
             onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.AiCondense))
+        },
+        def("ai_recap") {
+            onIntent(ReadBookIntent.OpenAiRecap)
         },
         def("characters") {
             onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCards))

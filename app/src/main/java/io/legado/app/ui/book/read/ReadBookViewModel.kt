@@ -45,6 +45,7 @@ import io.legado.app.domain.usecase.AiTextFactoryUseCase
 import io.legado.app.domain.usecase.ChangeBookSourceUseCase
 import io.legado.app.domain.usecase.CleanSelectedTextUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
+import io.legado.app.domain.usecase.GenerateBookRecapUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.RelocateMarkingTargetUseCase
 import io.legado.app.domain.usecase.SaveBookContentProcessUseCase
@@ -79,6 +80,7 @@ import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
 import io.legado.app.model.reader.isPayable
 import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.model.translation.TranslationManager
+import io.legado.app.help.config.AppConfigStore
 import io.legado.app.model.condense.CondenseChapterManager
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetTab
@@ -130,6 +132,7 @@ class ReadBookViewModel(
     private val uploadRepository: UploadRepository,
     private val changeBookSourceUseCase: ChangeBookSourceUseCase,
     private val generateChapterSummaryUseCase: GenerateChapterSummaryUseCase,
+    private val generateBookRecapUseCase: GenerateBookRecapUseCase,
     private val cleanSelectedTextUseCase: CleanSelectedTextUseCase,
     private val aiTextFactoryUseCase: AiTextFactoryUseCase,
     private val saveBookContentProcessUseCase: SaveBookContentProcessUseCase,
@@ -163,6 +166,7 @@ class ReadBookViewModel(
     // --- MVI State ---
 
     private val _uiState = MutableStateFlow(ReadBookUiState())
+    private val recapPromptedKeys = mutableSetOf<String>()
     val uiState = _uiState.asStateFlow()
 
     /**
@@ -324,6 +328,7 @@ class ReadBookViewModel(
         scope = viewModelScope,
         host = aiHost,
         generateChapterSummaryUseCase = generateChapterSummaryUseCase,
+        generateBookRecapUseCase = generateBookRecapUseCase,
         cleanSelectedTextUseCase = cleanSelectedTextUseCase,
         aiTextFactoryUseCase = aiTextFactoryUseCase,
         saveBookContentProcessUseCase = saveBookContentProcessUseCase,
@@ -480,6 +485,10 @@ class ReadBookViewModel(
              * 已有持久化决定时自动处理，否则暂存候选记录并弹出确认框。
              */
             override suspend fun checkReadRecordAlias(book: Book) = readRecordAliasDelegate.check(book)
+
+            override fun maybePromptAiRecap(book: Book) {
+                this@ReadBookViewModel.maybePromptAiRecap(book)
+            }
         },
         bookRepository = bookRepository,
         bookSourceRepository = bookSourceRepository,
@@ -938,6 +947,9 @@ class ReadBookViewModel(
             is ReadBookIntent.RetryChapterSummary -> aiDelegate.retryChapterSummary()
             is ReadBookIntent.SetChapterSummaryReasoningLevel ->
                 aiDelegate.setChapterSummaryReasoningLevel(intent.level)
+            ReadBookIntent.OpenAiRecap -> aiDelegate.openRecap(force = false)
+            ReadBookIntent.RetryAiRecap -> aiDelegate.retryRecap()
+            ReadBookIntent.RegenerateAiRecap -> aiDelegate.regenerateRecap()
             is ReadBookIntent.LoadContentProcesses -> contentProcessDelegate.load()
             is ReadBookIntent.ToggleContentProcess ->
                 contentProcessDelegate.toggle(intent.id, intent.enabled)
@@ -2887,6 +2899,29 @@ class ReadBookViewModel(
         navigateToSearchResult(result)
     }
 
+    /** 打开书时距上次阅读超过 7 天：弹一次确认框，询问是否生成 AI 前情回顾。 */
+    private fun maybePromptAiRecap(book: Book) {
+        val lastTime = book.durChapterTime
+        if (lastTime <= 0L || book.durChapterIndex <= 0) return
+        val gap = System.currentTimeMillis() - lastTime
+        if (gap < RECAP_PROMPT_GAP_MS) return
+        if (_uiState.value.activeDialog != null) return
+        val key = "${book.bookUrl}|$lastTime"
+        if (key in recapPromptedKeys) return
+        recapPromptedKeys.add(key)
+        val stored = AppConfigStore.getStringSet(KEY_AI_RECAP_PROMPTED) ?: emptySet()
+        if (key in stored) return
+        AppConfigStore.putStringSet(
+            KEY_AI_RECAP_PROMPTED,
+            (stored + key).toList().takeLast(200).toSet(),
+        )
+        val days = (gap / RECAP_DAY_MS).toInt().coerceAtLeast(1)
+        _uiState.update { state ->
+            if (state.activeDialog != null) state
+            else state.copy(activeDialog = ReadBookDialog.ConfirmAiRecap(days))
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         if (ReadBook.isCurrentBookReadAloud && BaseReadAloudService.pause) {
@@ -2925,6 +2960,10 @@ internal fun readStyleExportFileName(styleName: String): String {
 private fun Int.coerceSearchResultIndex(resultSize: Int): Int {
     return if (resultSize <= 0) 0 else coerceIn(0, resultSize - 1)
 }
+
+private const val KEY_AI_RECAP_PROMPTED = "ai_recap_prompted"
+private const val RECAP_DAY_MS = 24L * 60 * 60 * 1000
+private const val RECAP_PROMPT_GAP_MS = 7L * RECAP_DAY_MS
 
 private fun String.isHttpTtsImportUri(): Boolean {
     val uri = runCatching { Uri.parse(this) }.getOrNull() ?: return false

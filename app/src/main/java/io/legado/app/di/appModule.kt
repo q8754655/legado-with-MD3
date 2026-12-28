@@ -210,6 +210,7 @@ import io.legado.app.domain.usecase.FindBookshelfConflictUseCase
 import io.legado.app.domain.usecase.GenerateBookshelfAutoGroupPlanUseCase
 import io.legado.app.domain.usecase.CondenseChapterUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
+import io.legado.app.domain.usecase.GenerateBookRecapUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.HomeDashboardUseCase
@@ -592,6 +593,7 @@ val appModule = module {
     singleOf(::CharacterImageSearchUseCase)
     singleOf(::GenerateChapterSummaryUseCase)
     singleOf(::CondenseChapterUseCase)
+    singleOf(::GenerateBookRecapUseCase)
     singleOf(::AiTextFactoryUseCase)
     singleOf(::GenerateBookshelfAutoGroupPlanUseCase)
     singleOf(::ApplyBookshelfAutoGroupPlanUseCase)
@@ -841,6 +843,7 @@ val appModule = module {
             uploadRepository = get(),
             changeBookSourceUseCase = get(),
             generateChapterSummaryUseCase = get(),
+            generateBookRecapUseCase = get(),
             cleanSelectedTextUseCase = get(),
             aiTextFactoryUseCase = get(),
             saveBookContentProcessUseCase = get(),

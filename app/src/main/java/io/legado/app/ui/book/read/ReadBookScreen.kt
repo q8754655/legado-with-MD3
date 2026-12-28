@@ -22,6 +22,7 @@ import io.legado.app.data.repository.ReadPreferences
 import io.legado.app.domain.usecase.BookmarkTargetVerdict
 import io.legado.app.ui.book.read.sheet.AiRewritePresetConfigSheet
 import io.legado.app.ui.book.read.sheet.AiCondenseSheet
+import io.legado.app.ui.book.read.sheet.AiRecapSheet
 import io.legado.app.ui.book.read.sheet.AiTextCleanSheet
 import io.legado.app.ui.book.read.sheet.AiTextRewriteSheet
 import io.legado.app.ui.book.read.sheet.BgTextConfigSheet
@@ -82,6 +83,7 @@ fun ReadBookOverlayRoute(
 ) {
     val aiActive = rememberFeatureActivated(
         state.findSheet<ReadBookSheet.ChapterSummary>() != null ||
+                state.findSheet<ReadBookSheet.AiRecap>() != null ||
                 state.findSheet<ReadBookSheet.AiTextClean>() != null ||
                 state.findSheet<ReadBookSheet.AiTextRewrite>() != null ||
                 state.findSheet<ReadBookSheet.AiRewritePresetConfig>() != null
@@ -162,6 +164,7 @@ fun ReadBookScreen(
     val payDialog = state.activeDialog as? ReadBookDialog.ConfirmChapterPay
     val addToBookshelfDialog = state.activeDialog as? ReadBookDialog.ConfirmAddToBookshelf
     val retranslateDialog = state.activeDialog as? ReadBookDialog.ConfirmRetranslate
+    val recapDialog = state.activeDialog as? ReadBookDialog.ConfirmAiRecap
     val readRecordAliasDialog = state.activeDialog as? ReadBookDialog.ReadRecordAliasConflict
     val externalUrlDialog = state.activeDialog as? ReadBookDialog.ConfirmOpenExternalUrl
     val context = LocalContext.current
@@ -233,6 +236,21 @@ fun ReadBookScreen(
         onConfirm = { onIntent(ReadBookIntent.RestoreLastBookProgress()) },
         dismissText = stringResource(R.string.cancel),
         onDismiss = { onIntent(ReadBookIntent.KeepCurrentBookProgress()) },
+    )
+    AppAlertDialog(
+        show = recapDialog != null,
+        onDismissRequest = { onIntent(ReadBookIntent.DismissDialog) },
+        title = "前情回顾",
+        text = recapDialog?.let {
+            "距上次阅读已 ${it.days} 天，要用 AI 回顾一下前面的剧情吗？"
+        }.orEmpty(),
+        confirmText = "AI 前情回顾",
+        onConfirm = {
+            onIntent(ReadBookIntent.DismissDialog)
+            onIntent(ReadBookIntent.OpenAiRecap)
+        },
+        dismissText = "暂不",
+        onDismiss = { onIntent(ReadBookIntent.DismissDialog) },
     )
     AppAlertDialog(
         show = skipDialog != null,
@@ -649,6 +667,14 @@ private fun ReadBookSheetContent(
             state = aiState.chapterSummary,
             onIntent = onIntent,
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ChapterSummary>()),
+        )
+    }
+    if (state.activeSheet is ReadBookSheet.AiRecap) {
+        AiRecapSheet(
+            show = visibleState.findSheet<ReadBookSheet.AiRecap>() != null,
+            state = aiState.aiRecap,
+            onIntent = onIntent,
+            onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.AiRecap>()),
         )
     }
     if (state.activeSheet is ReadBookSheet.AiCondense) {
