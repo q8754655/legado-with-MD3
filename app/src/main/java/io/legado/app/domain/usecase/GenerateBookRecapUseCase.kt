@@ -1,8 +1,10 @@
 package io.legado.app.domain.usecase
 
+import io.legado.app.data.dao.BookSourceDao
 import io.legado.app.data.entities.AiArtifact
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookSource
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.domain.gateway.AiArtifactGateway
 import io.legado.app.domain.gateway.AiProfileGateway
@@ -16,6 +18,8 @@ import io.legado.app.domain.model.AiTaskType
 import io.legado.app.domain.model.ContentChunker
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
+import io.legado.app.help.book.isLocal
+import io.legado.app.model.webBook.WebBook
 import io.legado.app.utils.MD5Utils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,19 +27,22 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
- * AI 前情回顾：对「已经读过」的章节（0 until 当前章）生成一段剧情回顾，
+ * AI 前情回顾：回顾当前章之前「最近读过的」若干章节（窗口回看，最多 [WINDOW_CHAPTERS] 章），
  * 帮助读者在隔了很久重新打开书时快速回忆前面的剧情。
  *
  * 增量缓存：每本书只保留一条 `ai_artifacts`（taskType=recap，chapterIndex=已覆盖到的最大章节下标）。
- * - 已缓存的覆盖范围 >= 当前需要回顾的范围：直接复用，不再调用模型。
- * - 已缓存覆盖到更早的章节：只总结新增的章节，再与旧回顾合并成新的完整回顾并覆盖缓存。
- * - force=true：忽略缓存，从头重新生成。
+ * - 已缓存覆盖到当前章前一章或更后：直接复用缓存，不再调用模型。
+ * - 已缓存的最后一章在本次窗口内：只总结新增章节，再与旧回顾合并成新的完整回顾并覆盖缓存。
+ * - 缓存过期或 force=true：重新生成当前窗口。
+ *
+ * 章节正文优先读本地缓存；网络书缺少缓存时按上限 [MAX_ONLINE_FETCH] 尝试在线拉取。
  */
 class GenerateBookRecapUseCase(
     private val aiProfileGateway: AiProfileGateway,
     private val aiTextGateway: AiTextGateway,
     private val aiArtifactGateway: AiArtifactGateway,
     private val bookRepository: BookRepository,
+    private val bookSourceDao: BookSourceDao,
 ) {
 
     data class RecapResult(
@@ -58,6 +65,7 @@ class GenerateBookRecapUseCase(
     ): RecapResult = withContext(Dispatchers.IO) {
         if (currentChapterIndex <= 0) error("当前是第一章，暂无前情可回顾")
         val targetCoveredTo = currentChapterIndex - 1
+        val windowStart = (targetCoveredTo + 1 - WINDOW_CHAPTERS).coerceAtLeast(0)
 
         val artifacts = runCatching {
             aiArtifactGateway.observeBookArtifacts(book.bookUrl, AiTaskType.RECAP).first()
@@ -71,11 +79,11 @@ class GenerateBookRecapUseCase(
             .maxByOrNull { it.chapterIndex ?: -1 }
 
         if (!force && cached != null && (cached.chapterIndex ?: -1) >= targetCoveredTo) {
-            onProgress("已读取缓存的前情回顾")
+            val cachedIndex = cached.chapterIndex ?: targetCoveredTo
             return@withContext RecapResult(
                 text = cached.output.orEmpty(),
-                coveredFrom = 0,
-                coveredTo = cached.chapterIndex ?: targetCoveredTo,
+                coveredFrom = (cachedIndex + 1 - WINDOW_CHAPTERS).coerceAtLeast(0),
+                coveredTo = cachedIndex,
                 incremental = false,
                 reusedCache = true,
             )
@@ -85,21 +93,42 @@ class GenerateBookRecapUseCase(
             ?: error("还没有配置 AI 模型，请先在「AI 设置」中添加文本模型并设为默认")
 
         val cachedIndex = cached?.chapterIndex ?: -1
-        val useIncremental = !force && cached != null && cachedIndex in 0 until targetCoveredTo
-        val startIndex = if (useIncremental) cachedIndex + 1 else 0
-        val previousRecap = if (useIncremental) cached?.output.orEmpty() else ""
+        // 缓存最后一章仍在本次回看窗口内（或刚好在窗口前一位）：增量合并
+        val canIncremental = !force && cached != null &&
+            cachedIndex in (windowStart - 1) until targetCoveredTo
+        val startIndex = if (canIncremental) cachedIndex + 1 else windowStart
+        val previousRecap = if (canIncremental) cached?.output.orEmpty() else ""
+        val previousFrom = if (canIncremental) {
+            (cachedIndex + 1 - WINDOW_CHAPTERS).coerceAtLeast(0)
+        } else {
+            startIndex
+        }
 
-        val chapters = bookRepository.getChapters(book.bookUrl)
+        val allChapters = bookRepository.getChapters(book.bookUrl)
+        val chapterByIndex = allChapters.associateBy { it.index }
+        val chapters = allChapters
             .filter { !it.isVolume && it.index in startIndex..targetCoveredTo }
             .sortedBy { it.index }
         if (chapters.isEmpty()) error("前面章节正文尚未缓存，无法生成前情回顾")
 
+        val source = if (book.isLocal) {
+            null
+        } else {
+            runCatching { bookSourceDao.getBookSource(book.origin) }.getOrNull()
+        }
+        var onlineFetched = 0
         onProgress("正在读取前面的章节…")
-        val sections = chapters.mapNotNull { chapter ->
-            val plain = readPlainContent(book, chapter)
-            if (plain.isBlank()) return@mapNotNull null
+        val sections = ArrayList<String>(chapters.size)
+        chapters.forEachIndexed { i, chapter ->
+            var plain = readPlainContent(book, chapter)
+            if (plain.isBlank() && source != null && onlineFetched < MAX_ONLINE_FETCH) {
+                onlineFetched++
+                onProgress("正在读取第 ${chapter.index + 1} 章（${i + 1}/${chapters.size}）…")
+                plain = fetchOnlineContent(book, chapter, source, chapterByIndex)
+            }
+            if (plain.isBlank()) return@forEachIndexed
             val title = chapter.title.ifBlank { "未命名" }
-            "第 ${chapter.index + 1} 章 $title\n$plain"
+            sections.add("第 ${chapter.index + 1} 章 $title\n$plain")
         }
         if (sections.isEmpty()) error("前面章节正文尚未缓存，无法生成前情回顾")
 
@@ -158,26 +187,45 @@ class GenerateBookRecapUseCase(
         )
         RecapResult(
             text = finalText,
-            coveredFrom = 0,
+            coveredFrom = previousFrom,
             coveredTo = targetCoveredTo,
             incremental = previousRecap.isNotBlank(),
             reusedCache = false,
         )
     }
 
-    /** 已缓存回顾的覆盖范围（没有缓存时返回 null），供界面提前展示。 */
-    suspend fun cachedRange(bookUrl: String): IntRange? = withContext(Dispatchers.IO) {
-        runCatching {
-            aiArtifactGateway.observeBookArtifacts(bookUrl, AiTaskType.RECAP).first()
-        }.getOrDefault(emptyList())
-            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() }
-            .mapNotNull { it.chapterIndex }
-            .maxOrNull()
-            ?.let { 0..it }
-    }
-
     private suspend fun readPlainContent(book: Book, chapter: BookChapter): String {
         val raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        if (raw.isNullOrBlank()) return ""
+        return runCatching {
+            ContentProcessor.get(book).getContent(
+                book = book,
+                chapter = chapter,
+                content = raw,
+                includeTitle = false,
+                useReplace = false,
+                chineseConvert = false,
+                reSegment = false,
+            ).toString()
+        }.getOrDefault(raw).trim()
+    }
+
+    private suspend fun fetchOnlineContent(
+        book: Book,
+        chapter: BookChapter,
+        source: BookSource,
+        chapterByIndex: Map<Int, BookChapter>,
+    ): String {
+        val nextChapterUrl = chapterByIndex[chapter.index + 1]?.url
+        val raw = runCatching {
+            WebBook.getContentAwait(
+                bookSource = source,
+                book = book,
+                bookChapter = chapter,
+                nextChapterUrl = nextChapterUrl,
+                needSave = true,
+            )
+        }.getOrNull()
         if (raw.isNullOrBlank()) return ""
         return runCatching {
             ContentProcessor.get(book).getContent(
@@ -252,7 +300,11 @@ class GenerateBookRecapUseCase(
     }
 
     companion object {
+        /** 回顾窗口：当前章之前最多回看多少章。 */
+        private const val WINDOW_CHAPTERS = 12
         private const val MAX_CHARS_PER_CHUNK = 8000
+        /** 一次生成里最多在线补拉多少章缺失的正文。 */
+        private const val MAX_ONLINE_FETCH = 6
         private const val DEFAULT_TEMPERATURE = 0.3f
         private const val PROMPT_VERSION = "recap_v1|"
 
