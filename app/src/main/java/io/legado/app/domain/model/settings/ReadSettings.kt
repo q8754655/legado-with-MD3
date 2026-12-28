@@ -105,7 +105,7 @@ data class ReadSettings(
     val readMenuIconShowText: Boolean = false,
     val readMenuIconStyle: Int = 0,
     val titleBarIconStyle: Int = 0,
-    val readMenuIconItemsPerRow: Int = 5,
+    val readMenuIconItemsPerRow: Int = 6,
     val readMenuIconRowCount: Int = 1,
     val readMenuBottomCornerRadius: Int = 32,
     val readMenuFloatingBottomBar: Boolean = true,

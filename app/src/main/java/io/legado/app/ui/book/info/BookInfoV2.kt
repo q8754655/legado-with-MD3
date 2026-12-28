@@ -1099,6 +1099,8 @@ internal fun BookInfoSummaryV2(
     onIntroButtonClick: (name: String, click: String) -> Unit,
     onIntroImageClick: (click: String) -> Unit,
     onIntroImageLongClick: (source: String) -> Unit,
+    /** 简介卡下方紧跟着的扩展区（角色卡），由详情页注入。 */
+    charactersSection: @Composable () -> Unit = {},
 ) {
     val scheme = LegadoTheme.colorScheme
     val introContent = remember(book.intro) { parseBookInfoIntro(book.intro) }
@@ -1171,6 +1173,8 @@ internal fun BookInfoSummaryV2(
                 }
             }
         }
+        // 角色卡：紧跟简介卡下方（备注、最新章节之前）
+        charactersSection()
         // 备注卡
         book.remark?.takeIf { it.isNotBlank() }?.let { remark ->
             GlassCard(

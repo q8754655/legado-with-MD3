@@ -150,6 +150,7 @@ fun RankingRouteScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     RankingScreen(
         state = state,
         charts = viewModel.charts(),
@@ -174,6 +175,34 @@ fun RankingRouteScreen(
             pendingExploreShow = Triple(rank.exploreTitle, rank.sourceUrl, rank.exploreUrl)
         },
     )
+    if (state.resolving) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 36.dp),
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.inverseSurface,
+            shadowElevation = 6.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                )
+                Text(
+                    state.resolvingText.ifBlank { "正在定位书籍…" },
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    fontSize = 12.5.sp,
+                )
+            }
+        }
+    }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)

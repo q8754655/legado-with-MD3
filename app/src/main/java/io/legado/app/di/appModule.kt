@@ -212,7 +212,9 @@ import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.HomeDashboardUseCase
+import io.legado.app.domain.usecase.CharacterImageSearchUseCase
 import io.legado.app.domain.usecase.IdentifyBookCharactersUseCase
+import io.legado.app.domain.usecase.ImportQidianCharactersUseCase
 import io.legado.app.domain.usecase.ImportBookshelfUseCase
 import io.legado.app.domain.usecase.PrepareChapterSpeechPlanUseCase
 import io.legado.app.domain.usecase.RefineSpeechWithAiUseCase
@@ -585,6 +587,8 @@ val appModule = module {
     singleOf(::AiToolAwareGenerationUseCase)
     singleOf(::AiTaskManager)
     singleOf(::IdentifyBookCharactersUseCase)
+    singleOf(::ImportQidianCharactersUseCase)
+    singleOf(::CharacterImageSearchUseCase)
     singleOf(::GenerateChapterSummaryUseCase)
     singleOf(::AiTextFactoryUseCase)
     singleOf(::GenerateBookshelfAutoGroupPlanUseCase)

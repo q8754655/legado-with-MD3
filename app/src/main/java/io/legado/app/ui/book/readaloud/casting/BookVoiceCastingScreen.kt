@@ -402,6 +402,11 @@ private fun VoiceCastingList(
                 imagePicker.launch(arrayOf("image/*"))
             },
             onUrl = { url -> commitAvatar(url) },
+            searchName = avatarTarget?.name,
+            onPickSearchImage = { uri ->
+                showAvatarSource = false
+                pendingAvatarUri = uri
+            },
         )
         val saveFailedMsg = stringResource(R.string.save_failed)
         CharacterAvatarCropDialog(

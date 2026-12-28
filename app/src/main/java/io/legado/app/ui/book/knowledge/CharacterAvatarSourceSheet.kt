@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
@@ -49,12 +50,17 @@ fun CharacterAvatarSourceSheet(
     hasAvatar: Boolean = false,
     onEditAvatar: () -> Unit = {},
     onAiGenerate: (() -> Unit)? = null,
+    /** 搜图的默认关键词（一般是角色名），可再手动改成「角色名 + 演员」等。 */
+    searchName: String? = null,
+    /** 搜图选中并下载到本地缓存后的 file:// URI，调用点拿去贴进裁剪弹窗即可。 */
+    onPickSearchImage: ((String) -> Unit)? = null,
 ) {
     var editUrl by remember(show) { mutableStateOf(false) }
     var url by remember(show) { mutableStateOf("") }
+    var searchOpen by remember(show) { mutableStateOf(false) }
 
     AppModalBottomSheet(
-        show = show,
+        show = show && !searchOpen,
         onDismissRequest = onDismissRequest,
         title = stringResource(
             if (editUrl) R.string.character_avatar_url else R.string.character_avatar_source,
@@ -85,6 +91,13 @@ fun CharacterAvatarSourceSheet(
                     text = stringResource(R.string.character_avatar_url),
                     onClick = { editUrl = true },
                 )
+                if (onPickSearchImage != null) {
+                    AvatarSourceRow(
+                        icon = Icons.Default.ImageSearch,
+                        text = "搜图",
+                        onClick = { searchOpen = true },
+                    )
+                }
                 if (onAiGenerate != null) {
                     AvatarSourceRow(
                         icon = Icons.Default.AutoAwesome,
@@ -101,6 +114,18 @@ fun CharacterAvatarSourceSheet(
                 }
             }
         }
+    }
+
+    if (show && searchOpen) {
+        CharacterImageSearchDialog(
+            show = true,
+            initialQuery = searchName.orEmpty(),
+            onDismissRequest = { searchOpen = false },
+            onPickImage = { uri ->
+                searchOpen = false
+                onPickSearchImage?.invoke(uri)
+            },
+        )
     }
 }
 

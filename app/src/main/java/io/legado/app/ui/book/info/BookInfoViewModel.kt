@@ -126,6 +126,7 @@ class BookInfoViewModel(
     private val otherSettingsGateway: OtherSettingsGateway,
     private val privateAccessGateway: PrivateAccessGateway,
     private val privateContentGateway: PrivateContentGateway,
+    private val importQidianCharactersUseCase: io.legado.app.domain.usecase.ImportQidianCharactersUseCase,
 ) : BaseViewModel(application) {
 
     val allGroups = bookGroupRepository.flowSelect().map { it.toImmutableList() }
@@ -551,6 +552,7 @@ class BookInfoViewModel(
             is BookInfoIntent.CharacterClick -> openCharacterDetail(intent.characterId)
             BookInfoIntent.AddCharacterClick -> openCharacterDetail(null)
             BookInfoIntent.RefreshCharacters -> currentBook?.bookUrl?.let { loadBookCharacters(it) }
+            BookInfoIntent.ImportQidianCharacters -> runImportQidianCharacters()
             BookInfoIntent.CharacterNetworkClick -> openCharacterNetwork()
             BookInfoIntent.CharacterListClick -> openCharacterList()
             BookInfoIntent.KnowledgeListClick -> openKnowledgeList()
@@ -1898,6 +1900,33 @@ class BookInfoViewModel(
     private var eventLoadJob: Job? = null
     private var currentKnowledgeEntries: List<BookInfoKnowledgeUi> = emptyList()
     private var currentRecentEvents: List<BookInfoEventUi> = emptyList()
+
+    private var qidianImportJob: Job? = null
+
+    private fun runImportQidianCharacters() {
+        val book = currentBook ?: return
+        if (_screenState.value.qidianCharactersLoading) return
+        qidianImportJob?.cancel()
+        _screenState.update { it.copy(qidianCharactersLoading = true) }
+        qidianImportJob = viewModelScope.launch {
+            val result = runCatching {
+                withContext(IO) {
+                    importQidianCharactersUseCase.import(
+                        bookUrl = book.bookUrl,
+                        bookName = book.name,
+                        author = book.author,
+                    )
+                }
+            }
+            _screenState.update { it.copy(qidianCharactersLoading = false) }
+            result.onSuccess { imported ->
+                showMessage("已读取起点角色卡 ${imported.total} 位（新增 ${imported.added}，更新 ${imported.updated}）")
+                loadBookCharacters(book.bookUrl)
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "读取起点角色卡失败")
+            }
+        }
+    }
 
     private fun loadBookCharacters(bookUrl: String) {
         characterLoadJob?.cancel()

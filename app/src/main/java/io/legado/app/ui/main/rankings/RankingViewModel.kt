@@ -355,7 +355,9 @@ class RankingViewModel(
         if (_state.value.resolving) return
         _state.update { it.copy(resolving = true, resolvingText = "正在书源中定位《${item.name}》…") }
         viewModelScope.launch {
-            val found = runCatching { repository.resolveBestSource(item.name, item.author) }.getOrNull()
+            val found = runCatching {
+                repository.resolveBestSource(item.name, item.author, item.platform)
+            }.getOrNull()
             _state.update { it.copy(resolving = false, resolvingText = "") }
             if (found != null) {
                 onResolved(found)

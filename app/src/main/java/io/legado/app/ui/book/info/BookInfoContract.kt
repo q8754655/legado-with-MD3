@@ -38,6 +38,7 @@ data class BookInfoUiState(
     val bookSourceUi: BookInfoSourceUi? = null,
     val relatedBooks: ImmutableList<RelatedBooksUi> = persistentListOf(),
     val characters: ImmutableList<BookInfoCharacterUi> = persistentListOf(),
+    val qidianCharactersLoading: Boolean = false,
     val knowledgeEntries: ImmutableList<BookInfoKnowledgeUi> = persistentListOf(),
     val recentEvents: ImmutableList<BookInfoEventUi> = persistentListOf(),
     val isTocLoading: Boolean = false,
@@ -270,6 +271,7 @@ sealed interface BookInfoIntent {
     data class CharacterClick(val characterId: String) : BookInfoIntent
     data object AddCharacterClick : BookInfoIntent
     data object RefreshCharacters : BookInfoIntent
+    data object ImportQidianCharacters : BookInfoIntent
     data object CharacterNetworkClick : BookInfoIntent
     data object CharacterListClick : BookInfoIntent
     data object KnowledgeListClick : BookInfoIntent

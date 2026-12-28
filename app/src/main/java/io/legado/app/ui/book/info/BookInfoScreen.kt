@@ -483,32 +483,38 @@ private fun BookInfoScreenContent(
                                             onIntroImageLongClick = { source ->
                                                 onIntent(BookInfoIntent.IntroImageLongClick(source))
                                             },
-                                        )
-                                        BookInfoCharacters(
-                                            bookUrl = state.book?.bookUrl.orEmpty(),
-                                            characters = state.characters,
-                                            onCharacterClick = {
-                                                onIntent(BookInfoIntent.CharacterClick(it))
+                                            charactersSection = {
+                                                BookInfoCharacters(
+                                                    bookUrl = state.book?.bookUrl.orEmpty(),
+                                                    characters = state.characters,
+                                                    onCharacterClick = {
+                                                        onIntent(BookInfoIntent.CharacterClick(it))
+                                                    },
+                                                    onNetworkClick = {
+                                                        onIntent(BookInfoIntent.CharacterNetworkClick)
+                                                    },
+                                                    onViewAllClick = {
+                                                        onIntent(BookInfoIntent.CharacterListClick)
+                                                    },
+                                                    onKnowledgeClick = {
+                                                        onIntent(BookInfoIntent.KnowledgeListClick)
+                                                    },
+                                                    onEventsClick = {
+                                                        onIntent(BookInfoIntent.EventListClick)
+                                                    },
+                                                    onAddClick = {
+                                                        onIntent(BookInfoIntent.AddCharacterClick)
+                                                    },
+                                                    qidianLoading = state.qidianCharactersLoading,
+                                                    onImportQidian = {
+                                                        onIntent(BookInfoIntent.ImportQidianCharacters)
+                                                    },
+                                                    onRefreshCharacters = {
+                                                        onIntent(BookInfoIntent.RefreshCharacters)
+                                                    },
+                                                    onOpenAiSettings = onOpenAiSettings,
+                                                )
                                             },
-                                            onNetworkClick = {
-                                                onIntent(BookInfoIntent.CharacterNetworkClick)
-                                            },
-                                            onViewAllClick = {
-                                                onIntent(BookInfoIntent.CharacterListClick)
-                                            },
-                                            onKnowledgeClick = {
-                                                onIntent(BookInfoIntent.KnowledgeListClick)
-                                            },
-                                            onEventsClick = {
-                                                onIntent(BookInfoIntent.EventListClick)
-                                            },
-                                            onAddClick = {
-                                                onIntent(BookInfoIntent.AddCharacterClick)
-                                            },
-                                            onRefreshCharacters = {
-                                                onIntent(BookInfoIntent.RefreshCharacters)
-                                            },
-                                            onOpenAiSettings = onOpenAiSettings,
                                         )
                                         BookInfoEventsTimeline(
                                             events = state.recentEvents,
@@ -2223,6 +2229,8 @@ private fun BookInfoCharacters(
     onKnowledgeClick: () -> Unit,
     onEventsClick: () -> Unit,
     onAddClick: () -> Unit,
+    qidianLoading: Boolean,
+    onImportQidian: () -> Unit,
     onRefreshCharacters: () -> Unit,
     onOpenAiSettings: () -> Unit,
 ) {
@@ -2281,6 +2289,12 @@ private fun BookInfoCharacters(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
+            SmallTonalButton(
+                onClick = onImportQidian,
+                enabled = !qidianLoading && bookUrl.isNotBlank(),
+                text = if (qidianLoading) "读取中…" else "起点角色",
+            )
+            Spacer(modifier = Modifier.width(4.dp))
             if (characters.isNotEmpty()) {
                 SmallTonalButton(
                     onClick = onViewAllClick,

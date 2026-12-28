@@ -467,6 +467,12 @@ fun ReaderCharacterDock(
                 avatarSheetFor = null
                 runAiGenerate(sheetProfile)
             },
+            searchName = sheetProfile.name,
+            onPickSearchImage = { uri ->
+                avatarSheetFor = null
+                avatarActionTarget = sheetProfile
+                pendingAvatarUri = Uri.parse(uri)
+            },
         )
     }
     CharacterAvatarCropDialog(
@@ -696,6 +702,11 @@ internal fun ReaderCharacterDetailDialog(
         onEditAvatar = {
             showAvatarSource = false
             pendingAvatarUri = state.avatarUri
+        },
+        searchName = state.name,
+        onPickSearchImage = { uri ->
+            showAvatarSource = false
+            pendingAvatarUri = uri
         },
     )
     CharacterAvatarCropDialog(

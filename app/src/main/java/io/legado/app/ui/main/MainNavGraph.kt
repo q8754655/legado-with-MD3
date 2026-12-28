@@ -1719,6 +1719,11 @@ fun MainActivity.mainEntryProvider(
                 showAvatarSource = false
                 pendingAvatarUri = state.avatarUri
             },
+            searchName = state.name,
+            onPickSearchImage = { uri ->
+                showAvatarSource = false
+                pendingAvatarUri = uri
+            },
         )
         CharacterAvatarCropDialog(
             sourceUri = pendingAvatarUri?.let(Uri::parse),

@@ -675,7 +675,7 @@ object ReadBookConfig {
         @Transient
         val menuIconStyle: Int = 0,
         @Transient
-        val menuIconItemsPerRow: Int = 5,
+        val menuIconItemsPerRow: Int = 6,
         @Transient
         val menuIconRowCount: Int = 1,
         @Transient

@@ -86,6 +86,7 @@ class RankingRepository(
         private const val TOTAL_TIMEOUT_MS = 9000L
         private const val EXTRA_WINDOW_MS = 600L
         private const val MAX_RESOLVE_CANDIDATES = 8
+        private const val PLATFORM_BOOST = 10000f
         private const val RESOLVE_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
         private const val MIN_MATCH_SCORE = 70
         const val UA_DESKTOP =
@@ -910,7 +911,19 @@ class RankingRepository(
         (o.get("ok")?.asInt ?: 0) to (o.get("calls")?.asInt ?: 0)
     }.getOrDefault(0 to 0)
 
-    private fun resolveCandidates(sources: List<BookSource>): List<BookSource> {
+    private fun resolveCandidates(
+        sources: List<BookSource>,
+        platform: RankingPlatform? = null,
+    ): List<BookSource> {
+        // 平台专属书源（飞卢/刺猬猫/起点/番茄）在「书源健康度」上没有历史可参考，
+        // 如果只按健康度排序，它们会被挤到前 8 之外，导致该榜单的书永远定位不到。
+        val platformHints = when (platform) {
+            RankingPlatform.CIWEIMIAO -> listOf("ciweimao", "刺猬猫")
+            RankingPlatform.FEILU -> listOf("faloo", "飞卢")
+            RankingPlatform.QIDIAN -> listOf("qidian", "起点")
+            RankingPlatform.FANQIE -> listOf("fanqie", "番茄", "fqnovel")
+            null -> emptyList()
+        }
         val scored = ArrayList<Pair<BookSource, Float>>(sources.size)
         sources.forEach { src ->
             val searchUrl = src.searchUrl.orEmpty()
@@ -931,7 +944,13 @@ class RankingRepository(
             if (needsBrowser || isShellOrNav) return@forEach
             val (ok, calls) = readHealth(src.bookSourceUrl)
             val rate = if (calls > 0) ok.toFloat() / calls else 0.5f
-            scored.add(src to (rate * 100f + src.weight.coerceIn(-50, 50) * 0.2f))
+            val platformMatched = platformHints.any { hint ->
+                src.bookSourceName.contains(hint, ignoreCase = true) ||
+                    src.bookSourceUrl.contains(hint, ignoreCase = true) ||
+                    searchUrl.contains(hint, ignoreCase = true)
+            }
+            val platformBoost = if (platformMatched) PLATFORM_BOOST else 0f
+            scored.add(src to (platformBoost + rate * 100f + src.weight.coerceIn(-50, 50) * 0.2f))
         }
         return scored.sortedByDescending { it.second }.map { it.first }.take(MAX_RESOLVE_CANDIDATES)
     }
@@ -945,7 +964,11 @@ class RankingRepository(
      * 3. 流式返回：任一源「书名+作者双命中」立刻返回并取消其余请求，不等最慢源；
      *    若只有弱命中，则在 600ms 窗口内收集更高分结果后取最优。
      */
-    suspend fun resolveBestSource(name: String, author: String): SearchBook? {
+    suspend fun resolveBestSource(
+        name: String,
+        author: String,
+        platform: RankingPlatform? = null,
+    ): SearchBook? {
         if (name.isBlank()) return null
         val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
         if (parts.isEmpty()) return null
@@ -956,7 +979,7 @@ class RankingRepository(
         readResolved(name, author)?.takeIf { it.origin in enabledOrigins }?.let { entry ->
             return entry.toSearchBook()
         }
-        val candidates = resolveCandidates(sources)
+        val candidates = resolveCandidates(sources, platform)
         if (candidates.isEmpty()) return null
         val channel = Channel<Pair<SearchBook, Int>>(Channel.UNLIMITED)
         val fullMatchScore = if (author.isBlank()) 100 else 130
