@@ -1860,9 +1860,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                         )
                     }
                 } else if (finalState.status == CondenseChapterManager.Status.FAILED) {
-                    withContext(Main) {
-                        upMsg("AI 浓缩失败：${finalState.error ?: "未知错误"}")
-                    }
+                    // 失败只在轻提示 + 状态胶囊提示，不能写 ReadBook.msg（会把整页正文换成错误消息页）
+                    appCtx.toastOnUi("AI 浓缩失败：${finalState.error ?: "未知错误"}")
                 }
             } finally {
                 coroutineContext[Job]?.let { job ->
