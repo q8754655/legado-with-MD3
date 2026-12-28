@@ -7,11 +7,13 @@ import io.legado.app.data.entities.BookCharacterProfile
 import io.legado.app.domain.gateway.BookKnowledgeGateway
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonArray
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -64,6 +66,29 @@ class ImportQidianCharactersUseCase(
             if (roles.isEmpty()) error("起点这本书还没有公开角色卡")
             val dossiers = fetchDossiers(bookId, roles.firstOrNull()?.roleId)
             saveRoles(bookUrl, roles, dossiers, gender)
+        }
+
+    /**
+     * 自动导入：同一本书只自动尝试一次，失败不抛异常。
+     * 网络/HTTP 异常不记「已尝试」，下次打开还会再试；
+     * 起点搜不到这本书、书没有公开角色卡等确定结果则记下，避免每次进详情页都请求起点。
+     */
+    suspend fun autoImportOnce(bookUrl: String, bookName: String, author: String): ImportResult? =
+        withContext(Dispatchers.IO) {
+            if (bookUrl.isBlank()) return@withContext null
+            if (bookKnowledgeGateway.hasQidianAutoImportTried(bookUrl)) return@withContext null
+            try {
+                val result = import(bookUrl, bookName, author)
+                if (result.total > 0) bookKnowledgeGateway.markQidianAutoImportTried(bookUrl)
+                result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                null
+            } catch (e: Throwable) {
+                bookKnowledgeGateway.markQidianAutoImportTried(bookUrl)
+                null
+            }
         }
 
     private suspend fun saveRoles(
@@ -247,10 +272,9 @@ class ImportQidianCharactersUseCase(
     private fun searchQidianBookId(bookName: String, author: String): String? {
         if (bookName.isBlank()) return null
         val keyword = URLEncoder.encode(bookName.trim(), "UTF-8")
-        val html = runCatching { httpGet("https://m.qidian.com/soushu/$keyword.html") }.getOrNull()
-            ?: return null
-        val records = pageData(html)?.objectOrNull("bookInfo")?.arrayOrNull("records")
-            ?: return null
+        val html = httpGet("https://m.qidian.com/soushu/$keyword.html")
+        val data = pageData(html) ?: throw IOException("起点搜书页解析失败，可能被风控或改版")
+        val records = data.objectOrNull("bookInfo")?.arrayOrNull("records") ?: return null
         data class Candidate(val bid: String, val name: String, val author: String)
         val candidates = records.mapNotNull { el ->
             if (!el.isJsonObject) return@mapNotNull null
@@ -283,7 +307,7 @@ class ImportQidianCharactersUseCase(
             .header("Referer", "https://m.qidian.com/")
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("起点页面请求失败（HTTP ${response.code}）")
+            if (!response.isSuccessful) throw IOException("起点页面请求失败（HTTP ${response.code}）")
             return response.body?.string().orEmpty()
         }
     }

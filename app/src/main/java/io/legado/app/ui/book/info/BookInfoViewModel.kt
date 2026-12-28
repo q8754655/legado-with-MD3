@@ -1920,10 +1920,56 @@ class BookInfoViewModel(
             }
             _screenState.update { it.copy(qidianCharactersLoading = false) }
             result.onSuccess { imported ->
+                // 手动读过一次后，即使以后把角色删光也不再自动重新导入
+                runCatching { bookKnowledgeGateway.markQidianAutoImportTried(book.bookUrl) }
                 showMessage("已读取起点角色卡 ${imported.total} 位（新增 ${imported.added}，更新 ${imported.updated}）")
                 loadBookCharacters(book.bookUrl)
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "读取起点角色卡失败")
+            }
+        }
+    }
+
+    /**
+     * 打开详情页发现这本书还没有角色卡时，自动尝试读一次起点官方角色卡（同一本书只自动试一次）。
+     * 自动模式静默失败，不打扰用户；成功则刷新列表并轻提示。
+     */
+    private fun maybeAutoImportQidianCharacters(book: Book) {
+        if (book.bookUrl.isBlank() || book.name.isBlank()) return
+        if (_screenState.value.qidianCharactersLoading) return
+        if (_screenState.value.characters.isNotEmpty()) return
+        qidianImportJob?.cancel()
+        qidianImportJob = viewModelScope.launch {
+            try {
+                val tried = withContext(IO) {
+                    runCatching { bookKnowledgeGateway.hasQidianAutoImportTried(book.bookUrl) }
+                        .getOrDefault(false)
+                }
+                if (tried || currentBook?.bookUrl != book.bookUrl) return@launch
+                if (_screenState.value.characters.isNotEmpty()) return@launch
+                _screenState.update { it.copy(qidianCharactersLoading = true) }
+                val imported = try {
+                    withContext(IO) {
+                        importQidianCharactersUseCase.autoImportOnce(
+                            bookUrl = book.bookUrl,
+                            bookName = book.name,
+                            author = book.author,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    null
+                }
+                if (currentBook?.bookUrl != book.bookUrl) return@launch
+                if (imported != null && imported.total > 0) {
+                    showMessage("已自动读取起点角色卡 ${imported.total} 位")
+                    loadBookCharacters(book.bookUrl)
+                }
+            } finally {
+                if (currentBook?.bookUrl == book.bookUrl) {
+                    _screenState.update { it.copy(qidianCharactersLoading = false) }
+                }
             }
         }
     }
@@ -1961,6 +2007,11 @@ class BookInfoViewModel(
             currentCharacters = characters
             _screenState.update {
                 it.copy(characters = currentCharacters.toImmutableList())
+            }
+            if (characters.isEmpty()) {
+                currentBook?.takeIf { it.bookUrl == bookUrl }?.let {
+                    maybeAutoImportQidianCharacters(it)
+                }
             }
         }
     }

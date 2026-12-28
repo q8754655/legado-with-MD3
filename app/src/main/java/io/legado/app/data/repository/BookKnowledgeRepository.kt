@@ -7,6 +7,7 @@ import io.legado.app.data.entities.BookCharacterRelation
 import io.legado.app.data.entities.BookKnowledgeEntry
 import io.legado.app.data.entities.BookOutlineNode
 import io.legado.app.domain.gateway.BookKnowledgeGateway
+import io.legado.app.help.config.AppConfigStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -116,6 +117,23 @@ class BookKnowledgeRepository(
         dao.upsertOutlineNode(node)
     }
 
+    override suspend fun hasQidianAutoImportTried(bookUrl: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val key = bookUrl.trim()
+            key.isNotEmpty() && AppConfigStore.getStringSet(KEY_QIDIAN_AUTO_TRY).orEmpty().contains(key)
+        }
+
+    override suspend fun markQidianAutoImportTried(bookUrl: String) {
+        withContext(Dispatchers.IO) {
+            val key = bookUrl.trim()
+            if (key.isEmpty()) return@withContext
+            val old = AppConfigStore.getStringSet(KEY_QIDIAN_AUTO_TRY).orEmpty()
+            if (key in old) return@withContext
+            val next = (old.toList() + key).takeLast(MAX_QIDIAN_AUTO_TRY_RECORDS).toSet()
+            AppConfigStore.putStringSet(KEY_QIDIAN_AUTO_TRY, next)
+        }
+    }
+
     override suspend fun deleteCharacterProfile(
         bookUrl: String,
         characterId: String,
@@ -138,5 +156,7 @@ class BookKnowledgeRepository(
     companion object {
         /** 一本书的人物档案读取上限：与 `appDb.bookKnowledgeDao.getCharacterProfiles(bookUrl, 500)` 那批调用方同一口径。 */
         const val MAX_CHARACTER_PROFILES = 500
+        private const val KEY_QIDIAN_AUTO_TRY = "qidian_role_auto_try"
+        private const val MAX_QIDIAN_AUTO_TRY_RECORDS = 400
     }
 }

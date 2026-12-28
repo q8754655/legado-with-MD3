@@ -70,4 +70,10 @@ interface BookKnowledgeGateway {
 
     suspend fun deleteCharacterRelation(relationId: String)
     suspend fun deleteKnowledgeEntry(entryId: String)
+
+    /** 该本书是否已自动尝试过读取起点角色卡（避免每次进详情页重复请求起点）。 */
+    suspend fun hasQidianAutoImportTried(bookUrl: String): Boolean = false
+
+    /** 记下该本书已自动尝试过读取起点角色卡。 */
+    suspend fun markQidianAutoImportTried(bookUrl: String) {}
 }
