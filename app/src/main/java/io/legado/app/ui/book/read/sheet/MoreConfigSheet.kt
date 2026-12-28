@@ -35,6 +35,7 @@ fun MoreConfigSheet(
     show: Boolean,
     onDismissRequest: () -> Unit,
     preferences: ReadPreferences,
+    condenseRatio: Int = 0,
     onIntent: (ReadBookIntent) -> Unit,
     onOpenClickRegionalConfig: () -> Unit,
     onOpenPageKeyConfig: () -> Unit,
@@ -142,6 +143,18 @@ fun MoreConfigSheet(
                 },
             )
 
+            // AI 浓缩
+            SectionTitle("AI 浓缩")
+            CondenseSettings(
+                condenseRatio = condenseRatio,
+                onCondenseRatioChange = {
+                    onIntent(ReadBookIntent.SetCondenseRatio(it))
+                },
+                onOpenCondenseSheet = {
+                    onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.AiCondense))
+                },
+            )
+
             // Other
             SectionTitle(stringResource(R.string.other))
             OtherSettings(
@@ -203,6 +216,27 @@ fun MoreConfigSheet(
             )
         }
     }
+}
+
+@Composable
+private fun CondenseSettings(
+    condenseRatio: Int,
+    onCondenseRatioChange: (Int) -> Unit,
+    onOpenCondenseSheet: () -> Unit,
+) {
+    TinyDropdownSettingItem(
+        title = "浓缩灌水章节",
+        description = "用 AI 临时精简当前书的章节显示（30%/50%/70%），不改原书文件；已浓缩的章节会缓存。",
+        selectedValue = condenseRatio.toString(),
+        displayEntries = arrayOf("关闭（显示原文）", "浓缩 30%", "浓缩 50%", "浓缩 70%"),
+        entryValues = arrayOf("0", "30", "50", "70"),
+        onValueChange = { onCondenseRatioChange(it.toIntOrNull() ?: 0) },
+    )
+    TinyClickableSettingItem(
+        title = "浓缩进度与重新生成",
+        description = "查看当前章节浓缩状态、字数变化，或重新生成",
+        onClick = onOpenCondenseSheet,
+    )
 }
 
 @Composable

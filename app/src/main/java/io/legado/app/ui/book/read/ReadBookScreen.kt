@@ -21,6 +21,7 @@ import io.legado.app.R
 import io.legado.app.data.repository.ReadPreferences
 import io.legado.app.domain.usecase.BookmarkTargetVerdict
 import io.legado.app.ui.book.read.sheet.AiRewritePresetConfigSheet
+import io.legado.app.ui.book.read.sheet.AiCondenseSheet
 import io.legado.app.ui.book.read.sheet.AiTextCleanSheet
 import io.legado.app.ui.book.read.sheet.AiTextRewriteSheet
 import io.legado.app.ui.book.read.sheet.BgTextConfigSheet
@@ -650,6 +651,14 @@ private fun ReadBookSheetContent(
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ChapterSummary>()),
         )
     }
+    if (state.activeSheet is ReadBookSheet.AiCondense) {
+        AiCondenseSheet(
+            show = visibleState.findSheet<ReadBookSheet.AiCondense>() != null,
+            state = state.condense,
+            onIntent = onIntent,
+            onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.AiCondense>()),
+        )
+    }
     if (state.activeSheet is ReadBookSheet.CharacterCards) {
         val cardsBookUrl = state.book?.bookUrl.orEmpty()
         if (cardsBookUrl.isNotEmpty()) {
@@ -705,6 +714,7 @@ private fun ReadBookSheetContent(
             show = visibleState.findSheet<ReadBookSheet.MoreConfig>() != null,
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.MoreConfig>()),
             preferences = preferences,
+            condenseRatio = state.condense.ratioPercent,
             onIntent = onIntent,
             onOpenClickRegionalConfig = {
                 onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.ClickActionConfig))

@@ -79,6 +79,7 @@ import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
 import io.legado.app.model.reader.isPayable
 import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.model.translation.TranslationManager
+import io.legado.app.model.condense.CondenseChapterManager
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.read.sheet.ReaderBookSheetTab
 import io.legado.app.ui.book.searchContent.SearchResult
@@ -928,6 +929,8 @@ class ReadBookViewModel(
                 _uiState.update { it.copy(reSegment = false) }
             }
             is ReadBookIntent.ToggleTranslation -> toggleTranslation()
+            is ReadBookIntent.SetCondenseRatio -> setCondenseRatio(intent.ratioPercent)
+            ReadBookIntent.RetryCondenseChapter -> retryCondenseChapter()
             ReadBookIntent.OpenAiChat -> aiDelegate.openAiChat(_effects::tryEmit)
             is ReadBookIntent.OpenChapterSummary -> aiDelegate.openChapterSummary()
             is ReadBookIntent.OpenAiCurrentChapterRewrite -> aiDelegate.openAiCurrentChapterRewrite()
@@ -2096,6 +2099,7 @@ class ReadBookViewModel(
         val book = ReadBook.book
         val chapterInput = ReadBook.readerChapterInputWindow.current
         val translationStatus = aiDelegate.observeChapterTranslation(book, ReadBook.durChapterIndex)
+        ensureCondenseObserved(book, ReadBook.durChapterIndex)
         return current.copy(
             book = book,
             bookSource = ReadBook.bookSource,
@@ -2118,6 +2122,7 @@ class ReadBookViewModel(
             chineseConverterActive = readSettingsRepository.currentSettings.chineseConverterType > 0,
             translationMode = book?.getTranslationMode() ?: false,
             translationStatus = translationStatus,
+            condense = condenseUiState(current, book, chapterInput?.displayTitle.orEmpty()),
             isLocalTxt = book?.isLocalTxt == true,
             isEpub = book?.isEpub == true,
             useReplaceRule = book?.getUseReplaceRule(
@@ -2520,6 +2525,134 @@ class ReadBookViewModel(
             book.save()
             _uiState.update { it.copy(translationMode = true) }
             ReadBook.loadContent(false)
+        }
+    }
+
+    private var condenseObserveJob: Job? = null
+    private var condenseObservedKey: Triple<String, Int, Int>? = null
+
+    private fun setCondenseRatio(ratioPercent: Int) {
+        val book = ReadBook.book ?: return
+        val target = if (ratioPercent in CondenseChapterManager.SUPPORTED_RATIOS) ratioPercent else 0
+        if (book.getCondenseRatio() == target) return
+        book.setCondenseRatio(target)
+        book.save()
+        condenseObserveJob?.cancel()
+        condenseObserveJob = null
+        condenseObservedKey = null
+        _uiState.update { state ->
+            state.copy(
+                condense = state.condense.copy(
+                    ratioPercent = target,
+                    generating = false,
+                    failed = false,
+                    ready = false,
+                    errorMessage = null,
+                    originalChars = 0,
+                    condensedChars = 0,
+                )
+            )
+        }
+        ReadBook.loadContent(false)
+    }
+
+    private fun retryCondenseChapter() {
+        val book = ReadBook.book ?: return
+        val ratio = book.getCondenseRatio()
+        if (ratio !in CondenseChapterManager.SUPPORTED_RATIOS) return
+        viewModelScope.launch {
+            val chapter = currentChapter() ?: return@launch
+            CondenseChapterManager.retry(book, chapter, ratio)
+            condenseObserveJob?.cancel()
+            condenseObserveJob = null
+            condenseObservedKey = null
+            refreshFromReadBook()
+            ReadBook.loadContent(false)
+        }
+    }
+
+    private fun condenseUiState(
+        current: ReadBookUiState,
+        book: io.legado.app.data.entities.Book?,
+        chapterTitle: String,
+    ): ReadCondenseUiState {
+        val index = ReadBook.durChapterIndex
+        val ratio = book?.getCondenseRatio() ?: 0
+        val base = current.condense.copy(
+            ratioPercent = ratio,
+            chapterIndex = index,
+            chapterTitle = chapterTitle,
+        )
+        val task = if (book != null && ratio in CondenseChapterManager.SUPPORTED_RATIOS) {
+            CondenseChapterManager.stateFlow(book.bookUrl, index, ratio)?.value
+        } else {
+            null
+        } ?: return base.copy(
+            generating = false,
+            failed = false,
+            ready = false,
+            errorMessage = null,
+            originalChars = 0,
+            condensedChars = 0,
+        )
+        return base.copy(
+            generating = task.status == CondenseChapterManager.Status.RUNNING,
+            failed = task.status == CondenseChapterManager.Status.FAILED,
+            ready = task.status == CondenseChapterManager.Status.SUCCESS,
+            errorMessage = task.error,
+            originalChars = task.originalChars,
+            condensedChars = task.condensedChars,
+        )
+    }
+
+    private fun ensureCondenseObserved(
+        book: io.legado.app.data.entities.Book?,
+        chapterIndex: Int,
+    ) {
+        val ratio = book?.getCondenseRatio() ?: 0
+        val key = if (book != null && ratio in CondenseChapterManager.SUPPORTED_RATIOS) {
+            Triple(book.bookUrl, chapterIndex, ratio)
+        } else {
+            null
+        }
+        if (key == null) {
+            condenseObserveJob?.cancel()
+            condenseObserveJob = null
+            condenseObservedKey = null
+            return
+        }
+        if (key == condenseObservedKey && condenseObserveJob?.isActive == true) return
+        val flow = CondenseChapterManager.stateFlow(key.first, key.second, key.third)
+        if (flow == null) {
+            condenseObserveJob?.cancel()
+            condenseObserveJob = null
+            condenseObservedKey = null
+            return
+        }
+        condenseObserveJob?.cancel()
+        condenseObservedKey = key
+        condenseObserveJob = viewModelScope.launch {
+            flow.collect { task ->
+                if (condenseObservedKey != key) return@collect
+                _uiState.update { state ->
+                    if (state.condense.ratioPercent != key.third ||
+                        state.condense.chapterIndex != key.second
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            condense = state.condense.copy(
+                                generating = task.status == CondenseChapterManager.Status.RUNNING,
+                                failed = task.status == CondenseChapterManager.Status.FAILED,
+                                ready = task.status == CondenseChapterManager.Status.SUCCESS,
+                                errorMessage = task.error,
+                                originalChars = task.originalChars,
+                                condensedChars = task.condensedChars,
+                            )
+                        )
+                    }
+                }
+            }
         }
     }
 

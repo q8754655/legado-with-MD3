@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Comment
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
@@ -267,6 +268,11 @@ internal fun readMenuButtonInfos(context: Context): List<ReadMenuButtonInfo> = l
         context.getString(R.string.ai_chapter_summary),
     ),
     ReadMenuButtonInfo(
+        "ai_condense",
+        Icons.Default.Compress,
+        "AI 浓缩",
+    ),
+    ReadMenuButtonInfo(
         "characters",
         Icons.Default.Groups,
         "角色卡",
@@ -497,6 +503,9 @@ internal fun buildReadMenuActionDefs(
         },
         def("ai_summary") {
             onIntent(ReadBookIntent.OpenChapterSummary)
+        },
+        def("ai_condense", isActive = state.condense.ratioPercent > 0) {
+            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.AiCondense))
         },
         def("characters") {
             onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCards))

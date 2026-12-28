@@ -208,6 +208,7 @@ import io.legado.app.domain.usecase.ExploreKindUiUseCase
 import io.legado.app.domain.usecase.ExportBookshelfUseCase
 import io.legado.app.domain.usecase.FindBookshelfConflictUseCase
 import io.legado.app.domain.usecase.GenerateBookshelfAutoGroupPlanUseCase
+import io.legado.app.domain.usecase.CondenseChapterUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
@@ -590,6 +591,7 @@ val appModule = module {
     singleOf(::ImportQidianCharactersUseCase)
     singleOf(::CharacterImageSearchUseCase)
     singleOf(::GenerateChapterSummaryUseCase)
+    singleOf(::CondenseChapterUseCase)
     singleOf(::AiTextFactoryUseCase)
     singleOf(::GenerateBookshelfAutoGroupPlanUseCase)
     singleOf(::ApplyBookshelfAutoGroupPlanUseCase)

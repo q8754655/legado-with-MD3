@@ -363,6 +363,14 @@ data class Book(
         return config.translationMode
     }
 
+    fun setCondenseRatio(ratioPercent: Int) {
+        config.condenseRatio = ratioPercent
+    }
+
+    fun getCondenseRatio(): Int {
+        return config.condenseRatio
+    }
+
     // dailyChapters 的 setter 和 getter
     fun setDailyChapters(dailyChapters: Int) {
         config.dailyChapters = dailyChapters
@@ -510,6 +518,8 @@ data class Book(
         var fixedType: Boolean = false, // 固定书籍类型,不随书源更新
 
         var translationMode: Boolean = false, // 是否启用翻译阅读模式
+
+        var condenseRatio: Int = 0, // AI 浓缩比例（0=关闭；30/50/70 临时精简显示）
 
         var openCredits: Int = 0,    // 音频片头（秒）
         var closeCredits: Int = 0,   // 音频片尾（秒）

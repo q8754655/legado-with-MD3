@@ -248,6 +248,19 @@ data class ReadSeekUiState(
     val readingAnchorAvailable: Boolean = false,
 )
 
+@Immutable
+data class ReadCondenseUiState(
+    val ratioPercent: Int = 0,
+    val chapterIndex: Int = -1,
+    val chapterTitle: String = "",
+    val generating: Boolean = false,
+    val failed: Boolean = false,
+    val ready: Boolean = false,
+    val errorMessage: String? = null,
+    val originalChars: Int = 0,
+    val condensedChars: Int = 0,
+)
+
 @Stable
 data class ReadBookUiState(
     val book: Book? = null,
@@ -297,6 +310,8 @@ data class ReadBookUiState(
     // Translation
     val translationMode: Boolean = false,
     val translationStatus: TranslationChapterStatus = TranslationChapterStatus.Idle,
+    // AI 浓缩章节（临时替换当前书章节显示，不改原书）
+    val condense: ReadCondenseUiState = ReadCondenseUiState(),
     val menuState: ReadBookMenuState = ReadBookMenuState(),
     // Ordered modal layers; opening a child retains its parent.
     val sheetStack: ImmutableList<ReadBookSheet> = persistentListOf(),
@@ -552,6 +567,7 @@ data class ReadBookButtonConfigItem(
 internal val ReadBookButtonIds = listOf(
     "ai_chat",
     "ai_summary",
+    "ai_condense",
     "ai_rewrite",
     "characters",
     "more_actions",
@@ -580,7 +596,7 @@ internal val ReadBookButtonIds = listOf(
 internal val MoreActionIds = listOf(
     "source_custom_button", "source_login", "source_pay", "edit_source", "disable_source",
     "change_source", "refresh", "download", "audio_download",
-    "ai_chat", "edit_content", "add_bookmark",
+    "ai_chat", "ai_condense", "edit_content", "add_bookmark",
     "text_processing", "reverse_content", "re_segment",
     "del_ruby", "del_h", "toc_rule", "charset", "image_style", "page_anim",
     "simulated_reading", "get_progress", "cover_progress", "highlight_rule", "read_style",
@@ -780,6 +796,10 @@ sealed interface ReadBookIntent {
     data object ReverseContent : ReadBookIntent
     data object ReverseRemoveSameTitle : ReadBookIntent
     data object RetranslateCurrentChapter : ReadBookIntent
+    /** 设置当前书的 AI 浓缩比例：0=关闭，30/50/70=浓缩到对应百分比。 */
+    data class SetCondenseRatio(val ratioPercent: Int) : ReadBookIntent
+    /** 忽略缓存重新浓缩当前章节。 */
+    data object RetryCondenseChapter : ReadBookIntent
 
     // Menu actions (moved from Activity)
     data object MenuUpdateToc : ReadBookIntent
@@ -1361,6 +1381,8 @@ sealed interface ReadBookSheet {
     data object TextProcessing : ReadBookSheet
     data object ContentEdit : ReadBookSheet
     data object ChapterSummary : ReadBookSheet
+    /** AI 浓缩灌水章节面板（比例选择 / 进度 / 重新生成）。 */
+    data object AiCondense : ReadBookSheet
     /** 角色卡：从阅读菜单（轻触弹出的按钮栏）打开，不再常驻在正文上。 */
     data object CharacterCards : ReadBookSheet
     /** 正文点人名（或选中文字点「角色卡」）时弹出的单个角色小卡。 */

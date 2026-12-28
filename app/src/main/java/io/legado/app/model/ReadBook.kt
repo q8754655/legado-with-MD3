@@ -60,6 +60,8 @@ import io.legado.app.model.reader.ReaderChapterInputWindow
 import io.legado.app.model.translation.TranslationChapterState
 import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.model.translation.TranslationManager
+import io.legado.app.model.condense.CondenseChapterManager
+import io.legado.app.model.condense.CondenseTaskState
 import io.legado.app.model.webBook.ChapterContentResult
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.service.BaseReadAloudService
@@ -205,6 +207,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         appCtx.toastOnUi("Reader chapter load ERROR:\n${error.stackTraceStr}")
     }
     private val translationObserverJobs = ConcurrentHashMap<Int, Job>()
+    private val condenseObserverJobs = ConcurrentHashMap<Int, Job>()
     var readStartTime: Long = System.currentTimeMillis()
     var isUiActive = false
     val isAutoSaveSessionRunning: Boolean
@@ -461,6 +464,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 append(book.config.useReplaceRule)
                 append('|').append(book.config.delTag)
                 append('|').append(book.config.translationMode)
+                append('|').append(book.config.condenseRatio)
                 append('|').append(readSettingsGateway.currentSettings.chineseConverterType)
                 append('|').append(otherSettingsGateway.currentSettings.replaceEnableDefault)
                 append('|').append(processor.getTitleReplaceRules())
@@ -914,6 +918,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             .forEach { (index, job) ->
                 job.cancel()
                 translationObserverJobs.remove(index)
+            }
+        condenseObserverJobs.entries.filter { it.key !in durChapterIndex - 1..durChapterIndex + 1 }
+            .forEach { (index, job) ->
+                job.cancel()
+                condenseObserverJobs.remove(index)
             }
     }
 
@@ -1579,7 +1588,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
                 val isTranslated = book.getTranslationMode()
                 var contentFingerprint = fingerprint
-                val content = if (isTranslated) {
+                var content = if (isTranslated) {
                     TranslationManager.getCachedTranslation(book, chapter)?.also { contentFingerprint = null }
                         ?: run {
                             TranslationManager.startTranslation(book, chapter)?.let { taskFlow ->
@@ -1589,6 +1598,20 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                         }
                 } else {
                     BookHelp.getContent(book, chapter, fingerprint)
+                }
+                val condenseRatio = book.getCondenseRatio()
+                if (content != null && condenseRatio in CondenseChapterManager.SUPPORTED_RATIOS) {
+                    val condensed = applyCondenseContent(
+                        book = book,
+                        chapter = chapter,
+                        baseContent = content!!,
+                        themeFingerprint = contentFingerprint,
+                        ratioPercent = condenseRatio,
+                        allowGenerate = index == durChapterIndex,
+                        themeGeneration = loadGeneration,
+                    )
+                    content = condensed.content
+                    contentFingerprint = condensed.themeFingerprint
                 }
                 content?.let {
                     contentLoadFinish(
@@ -1639,7 +1662,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 }!!
                 val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
                 val isTranslated = book.getTranslationMode()
-                val content = ReaderPerfTrace.suspendSection("content.resolve") {
+                val baseContent = ReaderPerfTrace.suspendSection("content.resolve") {
                     if (isTranslated) {
                         TranslationManager.getCachedTranslation(book, chapter)?.let {
                             return@suspendSection ChapterContentResult(it, null)
@@ -1650,6 +1673,20 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                     }
                     BookHelp.getContent(book, chapter, fingerprint)?.let { ChapterContentResult(it, fingerprint) }
                         ?: downloadAwait(chapter).getOrElse { ChapterContentResult("获取正文失败\n${it.localizedMessage}", null) }
+                }
+                val condenseRatio = book.getCondenseRatio()
+                val content = if (condenseRatio in CondenseChapterManager.SUPPORTED_RATIOS) {
+                    applyCondenseContent(
+                        book = book,
+                        chapter = chapter,
+                        baseContent = baseContent.content,
+                        themeFingerprint = baseContent.themeFingerprint,
+                        ratioPercent = condenseRatio,
+                        allowGenerate = index == durChapterIndex,
+                        themeGeneration = loadGeneration,
+                    )
+                } else {
+                    baseContent
                 }
                 ReaderPerfTrace.suspendSection("content.layout-and-publish") {
                     contentLoadFinishAwait(
@@ -1758,6 +1795,81 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
      * Collects mixedContent updates and calls contentLoadFinish to refresh the page.
      * The observer stops automatically when translation completes or fails.
      */
+    /**
+     * 阅读页应用 AI 浓缩：有缓存直接替换为浓缩正文（themeFingerprint=null 让排版直接使用传入内容）；
+     * 无缓存且允许生成时启动后台任务并挂观察者，完成后自动重排替换当前章节显示。
+     * 原书正文/缓存不受影响，关闭浓缩后重新加载即恢复原文。
+     */
+    private suspend fun applyCondenseContent(
+        book: Book,
+        chapter: BookChapter,
+        baseContent: String,
+        themeFingerprint: String?,
+        ratioPercent: Int,
+        allowGenerate: Boolean,
+        themeGeneration: Long,
+    ): ChapterContentResult {
+        if (ratioPercent !in CondenseChapterManager.SUPPORTED_RATIOS) {
+            return ChapterContentResult(baseContent, themeFingerprint)
+        }
+        val condensed = CondenseChapterManager.resolveForDisplay(
+            book = book,
+            chapter = chapter,
+            ratioPercent = ratioPercent,
+            baseContent = baseContent,
+            allowGenerate = allowGenerate,
+        )
+        if (!condensed.isNullOrBlank()) {
+            return ChapterContentResult(condensed, null)
+        }
+        if (allowGenerate) {
+            val taskFlow = CondenseChapterManager.stateFlow(book.bookUrl, chapter.index, ratioPercent)
+            if (taskFlow != null && taskFlow.value.status == CondenseTaskState.Status.RUNNING) {
+                startCondenseObserver(taskFlow, book, chapter, themeGeneration)
+            }
+        }
+        return ChapterContentResult(baseContent, themeFingerprint)
+    }
+
+    internal fun startCondenseObserver(
+        taskFlow: StateFlow<CondenseTaskState>,
+        book: Book,
+        chapter: BookChapter,
+        themeGeneration: Long,
+    ) {
+        val chapterIndex = chapter.index
+        condenseObserverJobs[chapterIndex]?.cancel()
+        val job = launch {
+            try {
+                taskFlow.takeWhile { it.status == CondenseTaskState.Status.RUNNING }.collect {}
+                val finalState = taskFlow.value
+                if (finalState.status == CondenseTaskState.Status.SUCCESS) {
+                    val text = finalState.text
+                    if (!text.isNullOrBlank() && book.getCondenseRatio() == finalState.ratioPercent) {
+                        contentLoadFinish(
+                            book,
+                            chapter,
+                            text,
+                            themeLoadGeneration = themeGeneration,
+                            themeFingerprint = null,
+                            upContent = true,
+                            resetPageOffset = false,
+                        )
+                    }
+                } else if (finalState.status == CondenseTaskState.Status.FAILED) {
+                    withContext(Main) {
+                        upMsg("AI 浓缩失败：${finalState.error ?: "未知错误"}")
+                    }
+                }
+            } finally {
+                coroutineContext[Job]?.let { job ->
+                    condenseObserverJobs.remove(chapterIndex, job)
+                }
+            }
+        }
+        condenseObserverJobs[chapterIndex] = job
+    }
+
     internal fun startTranslationObserver(
         taskFlow: MutableStateFlow<TranslationChapterState>,
         book: Book,

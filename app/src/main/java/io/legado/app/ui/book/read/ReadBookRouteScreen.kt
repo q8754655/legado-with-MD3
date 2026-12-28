@@ -889,6 +889,15 @@ fun ReadBookRouteScreen(
             ) {
                 TranslationThinkingCapsule()
             }
+            CondenseStatusCapsule(
+                state = state.condense,
+                visible = !state.menuVisible &&
+                    state.activeSheet == null &&
+                    state.activeDialog == null,
+                onOpen = {
+                    viewModel.onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.AiCondense))
+                },
+            )
             if (featureOverlaysInitialized) {
                 // 正文内新做的悬浮窗（分配角色 / 分配表 / AI 分配 / 背景音乐 / 听书下载）用底栏
                 // 同一份模糊与玻璃数据源；消费方是 CastSheetCard 里的 LocalCastSheetVisuals。

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CleanHands
 import androidx.compose.material.icons.filled.Comment
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Download
@@ -417,6 +418,10 @@ private fun moreActionSpecs(
     MoreActionSpec(
         "ai_chat", stringResource(R.string.ai_chat), Icons.AutoMirrored.Filled.Chat,
         onClick = { dispatch(ReadBookIntent.OpenAiChat) }),
+    MoreActionSpec(
+        "ai_condense", "AI 浓缩", Icons.Default.Compress,
+        selected = state.condense.ratioPercent > 0,
+        onClick = { onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.AiCondense)) }),
     MoreActionSpec(
         "edit_content", stringResource(R.string.edit_content), Icons.Default.Edit,
         onClick = { dispatch(ReadBookIntent.OpenContentEdit) }),
