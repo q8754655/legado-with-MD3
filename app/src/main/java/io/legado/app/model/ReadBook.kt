@@ -61,7 +61,7 @@ import io.legado.app.model.translation.TranslationChapterState
 import io.legado.app.model.translation.TranslationChapterStatus
 import io.legado.app.model.translation.TranslationManager
 import io.legado.app.model.condense.CondenseChapterManager
-import io.legado.app.model.condense.CondenseTaskState
+import io.legado.app.model.condense.CondenseChapterManager.CondenseTaskState
 import io.legado.app.model.webBook.ChapterContentResult
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.service.BaseReadAloudService
