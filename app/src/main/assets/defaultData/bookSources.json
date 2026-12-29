@@ -1,48 +1,224 @@
 [
   {
-    "bookSourceComment": "",
-    "bookSourceGroup": "听书",
-    "bookSourceName": "消消乐听书",
-    "bookSourceType": 1,
-    "bookSourceUrl": "https://www.kaixin7days.com",
+    "bookSourceComment": "内置标配 · 搜索走移动版起点（m.qidian.com/so），详情/目录走 m.qidian.com 与 wxapp.qidian.com 官方接口。",
+    "bookSourceGroup": "内置标配",
+    "bookSourceName": "起点中文（标配）",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://xdian.com#内置",
+    "customButton": false,
     "customOrder": 0,
     "enabled": true,
-    "enabledExplore": true,
-    "exploreUrl": "@js:var header = JSON.parsesource.getLoginHeader()\nvar json = ''\nvar j = null\nif (header != null) {\n    json = java.connect('https://www.kaixin7days.com/book-service/bookMgt/getBookCategroy,{\"method\":\"POST\",\"body\":{}}', header).body()\n    j = JSON.parse(json)\n}\nif (j == null || j.statusCode != 200) {\n    json = java.connect('https://www.kaixin7days.com/visitorLogin,{\"method\":\"POST\", \"body\":{} }').body()\n    j = JSON.parse(json)\n    var accessToken = {\n        Authorization: 'Bearer ' + j.content.accessToken\n    }\n    header = JSON.stringify(accessToken)\n    source.putLoginHeader(header)\n    json = java.connect('https://www.kaixin7days.com/book-service/bookMgt/getBookCategroy,{\"method\":\"POST\",\"body\":{} }', header).body()\n    j = JSON.parse(json)\n}\nvar fls = j.content\nvar fx = []\nfor (var i = 0; i < fls.length; i++) {\n    fx.push({\n        title: fls[i].categoryName,\n        url: '/book-service/bookMgt/getAllBookByCategroyId,{\"method\":\"POST\",\"body\":{\"categoryIds\": \"' + fls[i].associationCategoryIDs + '\",\"pageNum\": {{page}},\"pageSize\": 100}}'\n    })\n}\nJSON.stringify(fx)",
-    "searchUrl": "https://www.kaixin7days.com/book-service/bookMgt/findBookName,{\"method\":\"POST\",\"body\":{\"title\": \"searchKey\",\"pageNum\": {{searchPage}},\"pageSize\": 100}}",
-    "lastUpdateTime": 1630656684531,
-    "loginCheckJs": "var strRes = result\nvar c = JSON.parse(result.body())\nif (c.statusCode == 301) {\n    var loginInfo = source.getLoginInfo()\n    var dl = null\n    if (loginInfo) {\n        dl = java.connect('https://www.kaixin7days.com/login,{\"method\":\"POST\",\"body\":' + loginInfo + '}').body()\n    } else {\n        dl = java.connect('https://www.kaixin7days.com/visitorLogin,{\"method\":\"POST\",\"body\":{}}').body()\n    }\n    c = JSON.parse(dl)\n    var accessToken = {\n        Authorization: \"Bearer \" + c.content.accessToken\n    }\n    var header = JSON.stringify(accessToken)\n    source.putLoginHeader(header)\n    strRes = java.connect(url, header)\n}\nstrRes",
-    "loginUi": "[{\"name\": \"telephone\",\"type\": \"text\"},{\"name\": \"password\",\"type\": \"password\"},{\"name\": \"注册\",\"type\": \"button\",\"action\": \"http://www.yooike.com/xiaoshuo/#/register?title=%E6%B3%A8%E5%86%8C\"}]",
-    "loginUrl": "var loginInfo = source.getLoginInfo()\nvar json = java.connect('https://www.kaixin7days.com/login,{\"method\":\"POST\",\"body\":' + loginInfo + '}').body()\nvar loginRes = JSON.parse(json)\nvar header = null\nif (loginRes.statusCode == 200) {\n    var accessToken = {\n        Authorization: \"Bearer \" + loginRes.content.accessToken\n    }\n    header = JSON.stringify(accessToken)\n    source.putLoginHeader(header)\n}\nheader",
-    "respondTime": 180000,
-    "ruleBookInfo": {},
+    "enabledCookieJar": true,
+    "enabledExplore": false,
+    "eventListener": false,
+    "exploreUrl": "[\n{\"title\":\"✿男频✿\",\"url\":\"\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}},\n{\"title\":\"月票榜\",\"url\":\"https://m.qidian.com/majax/rank/yuepiaolist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"畅销榜\",\"url\":\"https://m.qidian.com/majax/rank/hotsaleslist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"阅读榜\",\"url\":\"https://m.qidian.com/majax/rank/readindexlist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"书友榜\",\"url\":\"https://m.qidian.com/majax/rank/newfanslist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"推荐榜\",\"url\":\"https://m.qidian.com/majax/rank/reclist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"更新榜\",\"url\":\"https://m.qidian.com/majax/rank/updatelist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"签约榜\",\"url\":\"https://m.qidian.com/majax/rank/signlist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"新书榜\",\"url\":\"https://m.qidian.com/majax/rank/newbooklist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"新人榜\",\"url\":\"https://m.qidian.com/majax/rank/newauthorlist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"三江推荐\",\"url\":\"https://m.qidian.com/webcommon/recommend/sanjiangList?pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"新书强推\",\"url\":\"https://m.qidian.com/majax/recommend/strongreclist?gender=male&pageNum={{page}}&catId=-1&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"人气免费\",\"url\":\"https://m.qidian.com/majax/recommend/hotFreelist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"新书免费\",\"url\":\"https://m.qidian.com/majax/recommend/freeNewlist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"新书抢先\",\"url\":\"https://m.qidian.com/majax/recommend/newBooklist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}},\n{\"title\":\"畅销完本\",\"url\":\"https://m.qidian.com/majax/recommend/bestSelllist?gender=male&pageNum={{page}}&_csrfToken={{cookie.getKey(\\\"https://qidian.com\\\",\\\"_csrfToken\\\")}}\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.25}}]",
+    "lastUpdateTime": 1787653226751,
+    "respondTime": 3793,
+    "ruleBookInfo": {
+      "author": "class.detail__header@class.detail__header-detail__author-link@ownText",
+      "coverUrl": "https://bookcover.yuewen.com/qdbimg/349573/{{baseUrl.match(/(\\d+)/)[1]}}",
+      "intro": "🏷 简介：{{@@@css:p.detail__summary__content@text}}",
+      "kind": "id.monthTicket@text&&id.recTicket@text##张",
+      "lastChapter": "class.detail__chapters-latest@tag.a@text##最新章节",
+      "name": "class.detail__header@tag.h2@ownText",
+      "wordCount": ".count@em.0@text##$##字"
+    },
     "ruleContent": {
-      "content": "",
-      "payAction": "var header = JSON.parse(source.getLoginHeader()); var bookId = book.getVariableMap().get('bookId');var chapterId = java.get('chapterId');\n'http://www.shuidi.online/?name=' + book.getName() + '&type=2&cover=' + book.getCoverUrl() + '&chapterId=' + chapterId + '&chapter=203&allNumber=' + book.getTotalChapterNum() + '&bookId=' + bookId + '&chapterIds=' + chapterId + '&number=' + chapter.getIndex() + '&accessToken=' + header.Authorization.substring(7) + '#/pay'"
+      "content": "<js>\nvar body=\"\";\nif(chapter.isVip()){\nbody=JSON.parse(result).data\n}else{\nvar cid=baseUrl.match(/\\d+\\/(\\d+)/)[1]\nbody=org.jsoup.Jsoup.parse(String(result)).select('main#c-'+cid).html();\n}\nbody\n</js>",
+      "imageStyle": "full"
+    },
+    "ruleExplore": {
+      "author": "$.bAuth",
+      "bookList": "$.data.records||$.data.list",
+      "bookUrl": "https://m.qidian.com/book/{{$.bid}}/",
+      "coverUrl": "https://bookcover.yuewen.com/qdbimg/349573/{{$.bid}}",
+      "intro": "$.desc||$.timeStr##(.*前)##$1更新",
+      "kind": "$.rankCnt&&$.cat&&$.subCat&&$.state",
+      "lastChapter": "$.lastVUCname",
+      "name": "$.bName",
+      "wordCount": "$.cnt"
+    },
+    "ruleSearch": {
+      "author": "@css:p[class^=_searchBookAuthor]@text",
+      "bookList": "@css:div.y-list__content>div.y-list__item",
+      "bookUrl": "##href=\"//m.qidian.com/chapter/(\\d+)/0/\"##https://m.qidian.com/book/$1/###",
+      "coverUrl": "##href=\"//m.qidian.com/chapter/(\\d+)/0/\"##https://bookcover.yuewen.com/qdbimg/349573/$1/180###",
+      "intro": "@css:p[class^=_searchBookDesc]@text",
+      "kind": "tag.div[-1]@tag.p@textNodes",
+      "name": "tag.h2@text"
+    },
+    "ruleToc": {
+      "chapterList": "<js>\n var bookId=baseUrl.match(/(\\d+)/)[1]\n result=java.ajax(\"https://wxapp.qidian.com/api/book/categoryV2?bookId=\"+bookId+\"&_csrfToken=\")\n var charts=[];\nJSON.parse(result).data.vs.map(i=>{\ni.cs.map(o=>{\nvar chart={\"id\":o.id,\"title\":o.cN,\"v\":o.sS==0,\"t\":o.uT+ \"  \" + o.cnt +\"字\"}\nif(chart.v){\nchart.url=\"http://qd.yyhydb-123546.top/api/content/qd?bid=\"+bookId+\"&cid=\"+o.id+\"&ver=1&deviceId=\"+java.androidId()\n}else{\nchart.url=\"https://m.qidian.com/chapter/\"+bookId+\"/\"+o.id+\"/\"\n}\ncharts.push(chart);\n})\n})\n charts;\n</js>",
+      "chapterName": "title",
+      "chapterUrl": "url",
+      "isVip": "v",
+      "updateTime": "t"
+    },
+    "searchUrl": "https://m.qidian.com/so/{{key}}.html?pageNum={{page}}",
+    "weight": 0
+  },
+  {
+    "bookSourceComment": "内置标配 · 搜索用字节小说频道搜索（仅取 genre=0 的番茄网页版书号），详情/目录用 fanqienovel.com 官方接口，正文用 jsLib 字体映射解密（第 10 章后可能需要网页登录）。",
+    "bookSourceGroup": "内置标配",
+    "bookSourceName": "番茄小说（标配）",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://fanqienovel.com#内置",
+    "customButton": false,
+    "customOrder": 1,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": false,
+    "eventListener": false,
+    "exploreUrl": "@js:\nvar C = {\"m\":[[\"西方奇幻\",1141],[\"东方仙侠\",1140],[\"科幻末世\",8],[\"男频衍生\",1016],[\"都市高武\",1014],[\"悬疑灵异\",751],[\"悬疑脑洞\",539],[\"抗战谍战\",504],[\"历史古代\",273],[\"历史脑洞\",272],[\"都市种田\",263],[\"都市脑洞\",262],[\"都市日常\",261],[\"玄幻脑洞\",257],[\"战神赘婿\",27],[\"动漫衍生\",718],[\"游戏体育\",746],[\"传统玄幻\",258],[\"都市修真\",124]],\"f\":[[\"女频悬疑\",747],[\"古风世情\",1139],[\"科幻末世\",8],[\"女频衍生\",1015],[\"民国言情\",1017],[\"悬疑脑洞\",539],[\"青春甜宠\",749],[\"双男主\",275],[\"古言脑洞\",253],[\"现言脑洞\",267],[\"玄幻言情\",248],[\"宫斗宅斗\",246],[\"豪门总裁\",748],[\"动漫衍生\",718],[\"星光璀璨\",745],[\"游戏体育\",746],[\"职场婚恋\",750],[\"双女主\",704],[\"年代\",79],[\"种田\",23],[\"快穿\",24]],\"a\":[[\"女频悬疑\",747],[\"西方奇幻\",1141],[\"东方仙侠\",1140],[\"古风世情\",1139],[\"科幻末世\",8],[\"男频衍生\",1016],[\"女频衍生\",1015],[\"民国言情\",1017],[\"都市高武\",1014],[\"悬疑灵异\",751],[\"悬疑脑洞\",539],[\"抗战谍战\",504],[\"青春甜宠\",749],[\"双男主\",275],[\"古言脑洞\",253],[\"历史古代\",273],[\"历史脑洞\",272],[\"现言脑洞\",267],[\"都市种田\",263],[\"都市脑洞\",262],[\"都市日常\",261],[\"玄幻脑洞\",257],[\"玄幻言情\",248],[\"宫斗宅斗\",246],[\"豪门总裁\",748],[\"战神赘婿\",27],[\"动漫衍生\",718],[\"星光璀璨\",745],[\"游戏体育\",746],[\"职场婚恋\",750],[\"双女主\",704],[\"传统玄幻\",258],[\"都市修真\",124],[\"年代\",79],[\"种田\",23],[\"快穿\",24]]};\nvar groups = [[\"男生\", 1, C.m], [\"女生\", 0, C.f], [\"全部\", -1, C.a]];\nvar api = \"https://fanqienovel.com/api/author/library/book_list/v0/?page_count=18&page_index={{page-1}}\";\nvar opt = JSON.stringify({bodyJs: \"fqDecL(result)\"});\nvar out = [];\nfor (var i = 0; i < groups.length; i++) {\n  var g = groups[i];\n  out.push({title: g[0], url: \"\", style: {layout_flexBasisPercent: 1, layout_flexGrow: 1}});\n  var list = [[\"全部\", -1]].concat(g[2]);\n  for (var j = 0; j < list.length; j++) {\n    out.push({\n      title: list[j][0],\n      url: api + \"&gender=\" + g[1] + \"&category_id=\" + list[j][1] + \"&book_type=-1{{fqFilter(source.getLoginInfo())}},\" + opt,\n      style: {layout_flexGrow: 1, layout_flexBasisPercent: 0.25}\n    });\n  }\n}\nJSON.stringify(out);",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36\", \"Referer\": \"https://fanqienovel.com/\"}",
+    "jsLib": "var FQ_BASE = 0xE3E8;\nvar FQ_TC = \"D在主特家军然表场4要只v和#6别还g现儿岁##此象月3出战工相o男直失世F都平文什VO将真T那当#会立些u是十张学气大爱两命全后东性通被1它乐接而感车山公了常以何可话先pi叫轻M士w着变尔快l个说少色里安花远7难师放t报认面道S#克地度I好机U民写把万同水新没书电吃像斯5为y白几日教看但第加候作上拉住有法r事应位利你声身国问马女他Y比父xAHNsX边美对所金活回意到z从j知又内因点Q三定8Rb正或夫向德听更#得告并本q过记L让打f人就者去原满体做经K走如孩cG给使物#最笑部#员等受k行一条果动光门头见往自解成处天能于名其发总母的死手入路进心来h时力多开已许d至由很界n小与Z想代么分生口再妈望次西风种带J#实情才这#E我神格长觉间年眼无不亲关结0友信下却重己老2音字m呢明之前高PB目太e9起棱她也W用方子英每理便四数期中C外样a海们任\";\nvar FQ_TL = \"体y十现快便话却月物水的放知爱万#表风理O老也p常克平几最主她s将法情o光a我呢J员太每望受教w利军已U人如变得要少斯门电m男没AK国时中走么何口小向问轻Td神下间车fG度D又大面远就写j给通起实E#它去S到道数吃们加P是无把事西多界#发新外活解孩只作前Y尔经#u心告父等Q民全这9果安#i母8r说任先和地C张战场g像cq你使#样总目x性处音头#应乐关能花l当名手4重字声力友然生代内里本回真入师象#0点R亲V种动英命ZhX做特边高有B为期自年马认出接至H正方感所明者棱F住学还分意更其n但比觉以由死家让失士L2I金叫身报听W再原山海白很见5直位第工个开岁好用都于可同3次四#日信与女笑满并部什不从或机此#了记三e些bN夫会才儿眼两美被一公来立z长对己看k许因相色后往打结格过世气7子条在书之定v拉成进带着东上想天他妈1文而路那别德6Mt行候难\";\nfunction fqDec(s, t) {\n  if (s == null) return \"\";\n  s = String(s);\n  var out = [], i, c, ch;\n  for (i = 0; i < s.length; i++) {\n    c = s.charCodeAt(i);\n    if (c >= FQ_BASE && c < FQ_BASE + t.length) {\n      ch = t.charAt(c - FQ_BASE);\n      out.push(ch == \"#\" ? s.charAt(i) : ch);\n    } else out.push(s.charAt(i));\n  }\n  return out.join(\"\");\n}\nfunction fqDecC(s) { return fqDec(s, FQ_TC); }\nfunction fqDecL(s) { return fqDec(s, FQ_TL); }\nfunction fqHasPua(s) { return /[\\uE000-\\uF8FF]/.test(String(s)); }\nfunction fqFilter(info) {\n  var m = {};\n  try { if (info != null && String(info) != \"\") m = JSON.parse(String(info)) || {}; } catch (e) { m = {}; }\n  var a = String(m[\"状态\"] || \"\"), b = String(m[\"字数\"] || \"\").replace(/\\s/g, \"\"), c = String(m[\"排序\"] || \"\");\n  var st = /完/.test(a) ? 0 : (/连/.test(a) ? 1 : -1);\n  var wc = -1;\n  if (/^30(万)?(字)?以下/.test(b)) wc = 0;\n  else if (/^30[-~～至]50/.test(b)) wc = 1;\n  else if (/^50[-~～至]100/.test(b)) wc = 2;\n  else if (/^100[-~～至]200/.test(b)) wc = 3;\n  else if (/^200(万)?(字)?以上/.test(b)) wc = 4;\n  var so = /新/.test(c) ? 1 : (/字/.test(c) ? 2 : 0);\n  return \"&creation_status=\" + st + \"&word_count=\" + wc + \"&sort=\" + so;\n}\nfunction fqWan(n) { n = Number(n) || 0; return n >= 10000 ? (n / 10000).toFixed(1) + \"万字\" : n + \"字\"; }\nfunction fqContent(html) {\n  html = String(html);\n  var m = html.match(/__INITIAL_STATE__\\s*=\\s*(\\{[\\s\\S]*?\\});\\s*\\}\\s*\\)\\s*\\(\\s*\\)/);\n  if (!m) return \"【番茄】未找到章节数据（页面结构可能已变化）\";\n  var st = JSON.parse(m[1].replace(/:\\s*undefined/g, \":null\"));\n  var cd = (st.reader && st.reader.chapterData) || {};\n  var raw = String(cd.content || \"\");\n  var paras = [];\n  raw.replace(/<p[^>]*>([\\s\\S]*?)<\\/p>/g, function (a, b) { paras.push(b); return a; });\n  if (!paras.length) paras = raw.split(/<br\\s*\\/?>|\\n/);\n  var lines = [], i, t;\n  for (i = 0; i < paras.length; i++) {\n    t = fqDecC(paras[i]).replace(/<[^>]+>/g, \"\").replace(/&nbsp;/g, \" \").replace(/&lt;/g, \"<\").replace(/&gt;/g, \">\").replace(/&quot;/g, \"\\\"\").replace(/&#39;/g, \"'\").replace(/&amp;/g, \"&\").replace(/^\\s+|\\s+$/g, \"\");\n    if (t) lines.push(t);\n  }\n  var text = lines.join(\"\\n\");\n  var words = Number(cd.chapterWordNumber) || 0;\n  if ((cd.isChapterLock === true || String(cd.isChapterLock) == \"true\") && words > 0 && text.length < words * 0.6) {\n    text += \"\\n\\n【未登录：番茄网页端第10章以后只返回片段。请在书源「登录」界面点「网页登录」登录自己的番茄账号，然后刷新本章。】\";\n  }\n  if (fqHasPua(text)) text += \"\\n\\n【番茄字体映射可能已更新，部分文字无法解码，请反馈更新书源】\";\n  return text;\n}",
+    "lastUpdateTime": 1793601024598,
+    "loginUi": "[{\"name\": \"状态\", \"type\": \"select\", \"chars\": [\"全部\", \"连载中\", \"已完结\"], \"default\": \"全部\"}, {\"name\": \"字数\", \"type\": \"select\", \"chars\": [\"全部\", \"30万以下\", \"30-50万\", \"50-100万\", \"100-200万\", \"200万以上\"], \"default\": \"全部\"}, {\"name\": \"排序\", \"type\": \"select\", \"chars\": [\"最热\", \"最新\", \"字数\"], \"default\": \"最热\"}, {\"name\": \"网页登录（第10章后全文需登录）\", \"type\": \"button\", \"action\": \"webLogin()\"}]",
+    "loginUrl": "function login() {\n  java.toast(\"筛选已保存，回到发现页刷新分类即可生效\");\n}\nfunction webLogin() {\n  java.startBrowserAwait(\"https://fanqienovel.com/main/writer/login\", \"登录番茄账号（完成后点右上角完成/返回）\");\n}",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "$.data.author",
+      "coverUrl": "$.data.thumbUrl",
+      "intro": "$.data.abstract",
+      "kind": "@js:var d=JSON.parse(String(result)).data;var a=[];try{var c=JSON.parse(d.categoryV2||'[]');for(var i=0;i<c.length;i++)a.push(c[i].Name);}catch(e){}a.push(String(d.creationStatus)=='0'?'已完结':'连载中');a.join(',')",
+      "lastChapter": "$.data.lastChapterTitle",
+      "name": "$.data.bookName",
+      "tocUrl": "https://fanqienovel.com/api/reader/directory/detail?bookId={{$.data.bookId}}",
+      "wordCount": "@js:fqWan(JSON.parse(String(result)).data.wordNumber)"
+    },
+    "ruleContent": {
+      "content": "@js:fqContent(result)"
     },
     "ruleExplore": {
       "author": "$.author",
-      "bookList": "$.content.content",
-      "bookUrl": "$.id@js:java.put('bookId', result);'https://www.kaixin7days.com/book-service/bookMgt/getAllChapterByBookId,{ \"method\": \"POST\",\"body\": {\"bookId\": \"'+result+'\",\"pageNum\": \"1\",\"pageSize\": \"10000\"} }'",
-      "coverUrl": "$.cover@js:var cover = JSON.parse(result);'https://www.shuidi.online/fileMgt/getPicture?filePath='+cover.storeFilePath",
-      "intro": "$.desc",
-      "lastChapter": "$.newestChapter",
-      "name": "$.title"
+      "bookList": "$.data.book_list[*]",
+      "bookUrl": "https://fanqienovel.com/api/book/info?bookId={{$.book_id}}",
+      "coverUrl": "$.thumb_url",
+      "intro": "$.abstract",
+      "kind": "$.creation_status@js:String(result)=='0'?'已完结':(String(result)=='1'?'连载中':'')",
+      "name": "$.book_name",
+      "wordCount": "$.word_count"
     },
     "ruleSearch": {
+      "bookList": "$.data.ret_data[?(@.genre == '0')]",
+      "name": "$.title##</?em>",
       "author": "$.author",
-      "bookList": "$.content.content",
-      "bookUrl": "$.id@js:java.put('bookId', result);'https://www.kaixin7days.com/book-service/bookMgt/getAllChapterByBookId,{ \"method\": \"POST\",\"body\": {\"bookId\": \"'+result+'\",\"pageNum\": \"1\",\"pageSize\": \"10000\"} }'",
-      "coverUrl": "$.cover@js:var cover = JSON.parse(result);'https://www.shuidi.online/fileMgt/getPicture?filePath='+cover.storeFilePath",
-      "intro": "$.desc",
-      "lastChapter": "$.newestChapter",
-      "name": "$.title"
+      "intro": "$.abstract",
+      "kind": "$.category",
+      "coverUrl": "$.thumb_url",
+      "bookUrl": "https://fanqienovel.com/api/book/info?bookId={{$.book_id}}",
+      "checkKeyWord": "十日终焉"
     },
     "ruleToc": {
-      "chapterList": "$.content.content",
-      "chapterName": "$.chapterTitle",
-      "chapterUrl": "$.id@js:java.put('chapterId', result);'https://www.shuidi.online/fileMgt/getAudioByChapterId?bookId=' + java.get('bookId') + '&chapterId=' + result + \"&pageNum=1&pageSize=50&keyId={{var header = JSON.parse(source.getLoginHeader());var keyId = '1632746188011002';var ks = java.md5Encode(keyId + java.get('chapterId') + header.Authorization);keyId + '&keySecret=' + ks}\" + '}'"
+      "chapterList": "$.data.chapterListWithVolume[*][*]",
+      "chapterName": "$.title",
+      "chapterUrl": "https://fanqienovel.com/reader/{{$.itemId}}",
+      "isVip": "$.needPay",
+      "updateTime": "$.volume_name"
     },
+    "searchUrl": "https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/?aid=1967&offset={{(page-1)*10}}&q={{key}}",
+    "weight": 0
+  },
+  {
+    "bookSourceGroup": "内置标配",
+    "bookSourceName": "刺猬猫（标配）",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://www.ciweimao.com#内置",
+    "customButton": false,
+    "customOrder": 2,
+    "enabled": true,
+    "enabledCookieJar": false,
+    "enabledExplore": false,
+    "eventListener": false,
+    "exploreUrl": "                         榜单排行                         ::\n点击榜::rank-index/no-vip-click-week/{{page}}\n收藏榜::rank-index/favor-week/{{page}}\n推荐榜::rank-index/recommend-week/{{page}}\n订阅榜::rank-index/buy-week/{{page}}\n月票榜::rank-index/yp-week/{{page}}\n吐槽榜::rank-index/tsukkomi-week/{{page}}\n新书榜::rank-index/yp_new-week/{{page}}\n刀片榜::rank-index/blade-week/{{page}}\n更新榜::rank-index/get-update-most-week/{{page}}\n                         免费作品                         ::\n异界幻想::book_list/1-8-total_click-0-0-2/quanbu/{{page}}\n青春日常::book_list/1-27-total_click-0-0-2/quanbu/{{page}}\n动漫穿越::book_list/1-10-total_click-0-0-2/quanbu/{{page}}\n神秘未知::book_list/1-1-total_click-0-0-2/quanbu/{{page}}\n战争历史::book_list/1-30-total_click-0-0-2/quanbu/{{page}}\n推理灵异::book_list/1-7-total_click-0-0-2/quanbu/{{page}}\n未来幻想::book_list/1-6-total_click-0-0-2/quanbu/{{page}}\n游戏世界::book_list/1-3-total_click-0-0-2/quanbu/{{page}}\n热血竞技::book_list/1-5-total_click-0-0-2/quanbu/{{page}}\n现实都市::book_list/1-29-total_click-0-0-2/quanbu/{{page}}\n   同人   ::book_list/1-24-total_click-0-0-2/quanbu/{{page}}\n   女频   ::book_list/2-11-total_click-0-0-2/quanbu/{{page}}\n                         完本作品                         ::\n异界幻想::book_list/1-8-total_click-0-0-1/quanbu/{{page}}\n青春日常::book_list/1-27-total_click-0-0-1/quanbu/{{page}}\n动漫穿越::book_list/1-10-total_click-0-0-1/quanbu/{{page}}\n神秘未知::book_list/1-1-total_click-0-0-1/quanbu/{{page}}\n战争历史::book_list/1-30-total_click-0-0-1/quanbu/{{page}}\n推理灵异::book_list/1-7-total_click-0-0-1/quanbu/{{page}}\n未来幻想::book_list/1-6-total_click-0-0-1/quanbu/{{page}}\n游戏世界::book_list/1-3-total_click-0-0-1/quanbu/{{page}}\n热血竞技::book_list/1-5-total_click-0-0-1/quanbu/{{page}}\n现实都市::book_list/1-29-total_click-0-0-1/quanbu/{{page}}\n   同人   ::book_list/1-24-total_click-0-0-1/quanbu/{{page}}\n   女频   ::book_list/2-11-total_click-0-0-1/quanbu/{{page}}",
+    "lastUpdateTime": 1787903172352,
+    "loginUrl": "https://www.ciweimao.com/signup/login?redirect=https://www.ciweimao.com",
+    "respondTime": 9314,
+    "ruleBookInfo": {
+      "coverUrl": "class.cover ly-fl@tag.img@src",
+      "intro": "class.book-desc.0@text@js:result.replace(/(&.{3}br.{3,4};)+|[\\n\\s]+/g,\"\\n\").replace(/\\n\\s*\\n/g,\"\\n\").replace(/^\\s*\\n/g,\"\").replace(/\\n\\s*/g,\"\\n\\u3000\\u3000\").replace(/^\\s*/g,\"\\u3000\\u3000\")",
+      "tocUrl": "class.btn btn-lg btn-danger@tag.a.0@href||text.所有章节@href"
+    },
+    "ruleContent": {
+      "content": "#J_BookRead .chapter@textNodes"
+    },
+    "ruleExplore": {
+      "author": "class.author@tag.a.0@text||p@tag.a.0@text",
+      "bookList": "class.rank-book-list@tag.li||class.book-list-table@tag.tr!0",
+      "bookUrl": "class.tit@tag.a.0@href||class.name@tag.a.0@href",
+      "coverUrl": "class.lazyload@data-original",
+      "intro": "class.desc@text",
+      "kind": "class.type@tag.p.0@text##\\[|\\]",
+      "lastChapter": "class.cnt@tag.p.1@text||class.chapter@tag.p.0@text##最近更新：.*\\/(.*)##$1",
+      "name": "class.tit@tag.a.0@text||class.name@tag.a.0@text",
+      "wordCount": "class.cnt@tag.p.1@text##最近更新：|\\/.*"
+    },
+    "ruleSearch": {
+      "author": "class.cnt.0@tag.p.1@tag.a.0@text||class.author@text",
+      "bookList": "class.rank-book-list@tag.li||class.book-list-table@tag.tr!0",
+      "bookUrl": "class.cnt.0@class.tit.0@tag.a.0@href||class.name@tag.a@href",
+      "coverUrl": "class.cover@tag.img@data-original||tag.img.0@src",
+      "intro": "class.desc@text",
+      "lastChapter": "@css:p:matches(最近更新)@text||.chapter@text\n@js:result.includes('最近更新') ? result.replace(/最近更新：(\\d+-\\d+-\\d+).*\\/(.*)/,'$2（$1）') : result",
+      "name": "class.cnt.0@class.tit.0@tag.a.0@text||class.name@tag.a@text"
+    },
+    "ruleToc": {
+      "chapterList": ".book-chapter-box@li@a",
+      "chapterName": "text",
+      "chapterUrl": "href##$##,{'webView': true}",
+      "isVip": "@js:result.outerHtml().includes('icon-lock')"
+    },
+    "searchUrl": "https://www.ciweimao.com/get-search-book-list/0-0-0-0-0-0/全部/{{key}}/{{page}}",
+    "weight": 0,
+    "bookSourceComment": "内置标配 · 刺猬猫官方站点（搜索/详情/目录/正文）。"
+  },
+  {
+    "bookSourceComment": "内置标配 · 飞卢移动版（wap.faloo.com），搜索页 GB2312 编码，目录/正文走移动页。",
+    "bookSourceGroup": "内置标配",
+    "bookSourceName": "飞卢小说（标配）",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://wap.faloo.com#内置",
+    "customButton": false,
+    "customOrder": 3,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": false,
+    "eventListener": false,
+    "lastUpdateTime": 1787902557604,
+    "loginUrl": "https://u.faloo.com/regist/login.aspx?backUrl=https://wap.faloo.com/",
+    "respondTime": 3096,
+    "ruleBookInfo": {
+      "author": ".color999@tag.a.0@text",
+      "coverUrl": "class.cover_box@tag.img@src",
+      "intro": "id.novel_intro@tag.p@text",
+      "kind": ".color999@tag.a.1@text&&class.tagList clearfix@tag.a.0@text&&class.tagList clearfix@tag.a.1@text&&class.tagList clearfix@tag.a.2@text",
+      "lastChapter": ".newNode@text",
+      "name": ".name@text",
+      "tocUrl": "class.display_flex_between@tag.a.1@href",
+      "wordCount": "class.textHide.3@textNodes##\\d+万人"
+    },
+    "ruleContent": {
+      "content": ".nodeContent@p@html",
+      "imageStyle": "FULL",
+      "replaceRegex": "##本书来自.*|本书由飞卢.*|用飞卢.*"
+    },
+    "ruleExplore": {},
+    "ruleSearch": {
+      "author": "class.nl_r1_author@tag.a.0@text",
+      "bookList": "class.novelList@li",
+      "bookUrl": "class.bl_r1_tit@tag.a@href",
+      "coverUrl": "class.nl_r1@tag.a@tag.img@src",
+      "intro": "class.bl_r1_into@tag.a@text",
+      "kind": "class.nl_r1_author@tag.a.1@text&&class.nl_tags fr@tag.a.0@text&&class.nl_tags fr@tag.a.1@text",
+      "name": "class.bl_r1_tit@tag.a@text",
+      "wordCount": "class.nl_r2 clearfix@tag.i@text"
+    },
+    "ruleToc": {
+      "chapterList": ".v_nodeList li",
+      "chapterName": "i@html&&a@text##[\\(（【].*?[求更谢乐发订合补].*?[】）\\)]\n<js>result.replace(/\\<i class\\=\\\"icon_close\\\"\\>\\<\\/i\\>/,'✿·')</js>",
+      "chapterUrl": "a@href"
+    },
+    "searchUrl": "https://wap.faloo.com/search_1_{{page}}.html?k={{key}},{\n  \"charset\": \"GB2312\"\n}",
     "weight": 0
   }
 ]

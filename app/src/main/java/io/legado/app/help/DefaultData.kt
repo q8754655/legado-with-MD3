@@ -1,6 +1,7 @@
 package io.legado.app.help
 
 import io.legado.app.data.appDb
+import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.DictRule
 import io.legado.app.data.entities.HttpTTS
 import io.legado.app.data.entities.KeyboardAssist
@@ -41,6 +42,7 @@ object DefaultData {
                 LocalConfig::markRssSourcesUpToDate
             )
             migrate(LocalConfig.needUpDictRule, ::importDefaultDictRules, LocalConfig::markDictRuleUpToDate)
+            migrate(LocalConfig.needUpBookSources, ::importDefaultBookSources, LocalConfig::markBookSourcesUpToDate)
         }.onError {
             it.printOnDebug()
         }
@@ -48,7 +50,8 @@ object DefaultData {
 
     private val hasPendingMigration: Boolean
         get() = LocalConfig.needUpHttpTTS || LocalConfig.needUpTxtTocRule ||
-                LocalConfig.needUpRssSources || LocalConfig.needUpDictRule
+                LocalConfig.needUpRssSources || LocalConfig.needUpDictRule ||
+                LocalConfig.needUpBookSources
 
     private fun migrate(needed: Boolean, import: () -> Unit, mark: () -> Unit) {
         if (!needed) return
@@ -115,6 +118,26 @@ object DefaultData {
                 .readBytes()
         )
         GSON.fromJsonArray<DictRule>(json).getOrThrow()
+    }
+
+    /** 内置标配书源：起点 / 番茄 / 刺猬猫 / 飞卢。 */
+    val bookSources: List<BookSource> by lazy {
+        val json = String(
+            appCtx.assets.open("defaultData/bookSources.json")
+                .readBytes()
+        )
+        GSON.fromJsonArray<BookSource>(json).getOrDefault(emptyList())
+    }
+
+    fun importDefaultBookSources() {
+        val sources = bookSources
+        if (sources.isEmpty()) error("default bookSources.json is empty")
+        val existingUrls = appDb.bookSourceDao.all.mapTo(HashSet()) { it.bookSourceUrl }
+        sources.forEachIndexed { index, source ->
+            if (source.bookSourceUrl !in existingUrls) {
+                appDb.bookSourceDao.insert(source.copy(customOrder = index))
+            }
+        }
     }
 
     val keyboardAssists: List<KeyboardAssist> by lazy {

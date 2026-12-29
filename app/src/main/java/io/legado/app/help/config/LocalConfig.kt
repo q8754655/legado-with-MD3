@@ -27,6 +27,7 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
     private const val TXT_TOC_RULE_VERSION = 4
     private const val RSS_SOURCE_VERSION = 6
     private const val DICT_RULE_VERSION = 3
+    private const val BOOK_SOURCE_VERSION = 1
 
     private val localPreferencesRepository: SettingsRepository
         by lazy { get(SettingsRepository::class.java) }
@@ -123,6 +124,10 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
     val needUpDictRule: Boolean
         get() = getInt("needUpDictRule", 0) < DICT_RULE_VERSION
 
+    /** 内置标配书源（起点/番茄/刺猬猫/飞卢）是否待导入/更新。 */
+    val needUpBookSources: Boolean
+        get() = getInt("bookSourceVersion", 0) < BOOK_SOURCE_VERSION
+
     fun markHttpTTSUpToDate() = markDefaultDataVersion("httpTtsVersion", HTTP_TTS_VERSION)
 
     fun markTxtTocRuleUpToDate() = markDefaultDataVersion("txtTocRuleVersion", TXT_TOC_RULE_VERSION)
@@ -130,6 +135,8 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
     fun markRssSourcesUpToDate() = markDefaultDataVersion("rssSourceVersion", RSS_SOURCE_VERSION)
 
     fun markDictRuleUpToDate() = markDefaultDataVersion("needUpDictRule", DICT_RULE_VERSION)
+
+    fun markBookSourcesUpToDate() = markDefaultDataVersion("bookSourceVersion", BOOK_SOURCE_VERSION)
 
     private fun markDefaultDataVersion(versionKey: String, version: Int) {
         if (getInt(versionKey, 0) < version) {
