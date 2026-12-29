@@ -75,6 +75,7 @@ object ChapterCommentRepository {
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val bookIdCache = ConcurrentHashMap<String, String>()
+    private val alignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
 
     private val cookieJar = object : CookieJar {
         private val store = HashMap<String, MutableList<Cookie>>()
@@ -145,7 +146,11 @@ object ChapterCommentRepository {
                     message = "本地书未在起点找到同名同作者的作品，无法获取本章说",
                     localBook = true,
                 )
-            val chapterId = matchQidianChapter(matchedBookId, chapter)?.first
+            val alignKey = "${book.bookUrl}|$matchedBookId"
+            val aligned = alignCache[alignKey]
+                ?: alignLocalChapters(book, matchedBookId)?.also { alignCache[alignKey] = it }
+            val matched = aligned?.get(chapter.index) ?: matchQidianChapter(matchedBookId, chapter)
+            val chapterId = matched?.first
                 ?: return Result(
                     ok = false,
                     site = "起点",
@@ -301,6 +306,74 @@ object ChapterCommentRepository {
             }
             return root
         }
+    }
+
+    private val CHAPTER_NO_PREFIX = Regex(
+        """^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*[章节回话]\s*"""
+    )
+    private val VOLUME_PREFIX = Regex(
+        """^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*卷"""
+    )
+    private val PAREN_SUFFIX = Regex("""[（(【\[].*?[）)】\]]""")
+
+    /** 去掉「第X章」前缀、括号备注后的章节名主体，用于本地书与起点目录逐章对齐。 */
+    private fun chapterBody(title: String): String {
+        var t = title.trim()
+        t = CHAPTER_NO_PREFIX.replace(t, "")
+        t = PAREN_SUFFIX.replace(t, "")
+        return normalizeTitle(t)
+    }
+
+    private fun isVolumeOrCover(title: String): Boolean {
+        val t = title.trim()
+        return t.equals("cover", ignoreCase = true) || VOLUME_PREFIX.containsMatchIn(t)
+    }
+
+    /**
+     * 本地书与起点目录顺序对齐：起点每个分卷都会从「第一章」重新编号，不能按章节号直接查。
+     * 按阅读顺序单调推进，用章节名主体做精确 / 前缀匹配，返回 本地章节 index -> (起点 chapterId, 标题)。
+     */
+    private suspend fun alignLocalChapters(
+        book: Book,
+        bookId: String,
+    ): Map<Int, Pair<String, String>>? {
+        val qidian = runCatching { qidianChapterList(bookId) }.getOrNull()
+        if (qidian.isNullOrEmpty()) return null
+        val local = runCatching { appDb.bookChapterDao.getChapterList(book.bookUrl) }.getOrNull()
+        if (local.isNullOrEmpty()) return null
+        val bodies = qidian.map { chapterBody(it.second) }
+        val result = HashMap<Int, Pair<String, String>>()
+        var last = -1
+        for (ch in local) {
+            val title = ch.title
+            if (isVolumeOrCover(title)) continue
+            val body = chapterBody(title)
+            if (body.isEmpty()) continue
+            var found = -1
+            // 精确匹配
+            for (j in last + 1 until qidian.size) {
+                if (bodies[j] == body) {
+                    found = j
+                    break
+                }
+            }
+            // 前缀互相包含（起点章节标题常带「（求月票）」等后缀，本地常省略）
+            if (found < 0 && body.length >= 2) {
+                for (j in last + 1 until qidian.size) {
+                    val qb = bodies[j]
+                    if (qb.length >= 2 && (qb.startsWith(body) || body.startsWith(qb))) {
+                        found = j
+                        break
+                    }
+                }
+            }
+            if (found >= 0) {
+                val (cid, qTitle) = qidian[found]
+                result[ch.index] = cid to qTitle
+                last = found
+            }
+        }
+        return if (result.isEmpty()) null else result
     }
 
     /** 本地书匹配起点章节：优先按章节名，其次按目录位置。返回 chapterId 与标题。 */
