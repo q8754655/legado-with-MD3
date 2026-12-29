@@ -603,7 +603,94 @@ class RankingRepository(
                 authorUid = authorUid,
             )
         }
-        return items
+        return enrichCiweimaoOverview(items)
+    }
+
+    /**
+     * 新版榜单页只有 NO.1 带封面与作者，其余 9 条只有书名/分类/指标。
+     * 这里给缺封面或缺作者的条目补全：
+     *  1) 目录页 /chapter-list/{id}/book_detail 可拿到作者名与作者 uid（HB.book.up_reader_id 兜底）；
+     *  2) 作者主页 /reader/{uid} 的作品列表里有这本书的封面（按 book id 匹配）。
+     * 结果缓存到 prefs（封面/作者几乎不变），之后同一本书不再额外请求。
+     */
+    private suspend fun enrichCiweimaoOverview(items: List<RankBookItem>): List<RankBookItem> {
+        val cached = items.map { item ->
+            val bookId = item.id.removePrefix("ciweimao:")
+            val cacheCover = prefs.getString("cw_cover_$bookId", null).orEmpty()
+            val cacheMeta = prefs.getString("cw_meta_$bookId", null).orEmpty()
+            val parts = if (cacheMeta.isBlank()) null else cacheMeta.split("\u0001", limit = 2)
+            val cover = item.cover.ifBlank { cacheCover }
+            val author = item.author.ifBlank { parts?.getOrNull(1).orEmpty() }
+            val authorUid = item.authorUid.ifBlank { parts?.getOrNull(0).orEmpty() }
+            item.copy(cover = cover, author = author, authorUid = authorUid)
+        }
+        val needWork = cached.filter { it.cover.isBlank() || it.author.isBlank() || it.authorUid.isBlank() }
+        if (needWork.isEmpty()) return cached
+        val sem = Semaphore(5)
+        val enriched = coroutineScope {
+            needWork.map { item ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        withTimeoutOrNull(8000L) { enrichCiweimaoItem(item) } ?: item
+                    }
+                }
+            }.awaitAll()
+        }
+        val byId = enriched.associateBy { it.id }
+        return cached.map { byId[it.id] ?: it }
+    }
+
+    private suspend fun enrichCiweimaoItem(item: RankBookItem): RankBookItem {
+        val bookId = item.id.removePrefix("ciweimao:")
+        if (bookId.isBlank()) return item
+        var author = item.author
+        var authorUid = item.authorUid
+        var cover = item.cover
+        if (author.isBlank() || authorUid.isBlank()) {
+            val toc = runCatching {
+                getText(
+                    "https://www.ciweimao.com/chapter-list/$bookId/book_detail",
+                    UA_DESKTOP,
+                    referer = "https://www.ciweimao.com/",
+                )
+            }.getOrNull().orEmpty()
+            if (toc.isNotBlank()) {
+                val doc = Jsoup.parse(toc)
+                val link = doc.selectFirst("div.book-catalog div.hd p a[href*=/reader/]")
+                if (author.isBlank()) author = link?.text()?.trim().orEmpty()
+                if (authorUid.isBlank()) {
+                    authorUid = link?.attr("href")?.let { href ->
+                        Regex("/reader/(\\d+)").find(href)?.groupValues?.get(1)
+                    }.orEmpty().ifBlank {
+                        Regex("up_reader_id:\\s*(\\d+)").find(toc)?.groupValues?.get(1).orEmpty()
+                    }
+                }
+                if (author.isNotBlank() && authorUid.isNotBlank()) {
+                    prefs.edit().putString("cw_meta_$bookId", "$authorUid\u0001$author").apply()
+                }
+            }
+        }
+        if (cover.isBlank() && authorUid.isNotBlank()) {
+            val readerHtml = runCatching {
+                getText(
+                    "https://www.ciweimao.com/reader/$authorUid",
+                    UA_DESKTOP,
+                    referer = "https://www.ciweimao.com/",
+                )
+            }.getOrNull().orEmpty()
+            if (readerHtml.isNotBlank()) {
+                val doc = Jsoup.parse(readerHtml)
+                val link = doc.select("a[href*=/book/]").firstOrNull { a ->
+                    a.attr("href").contains("/book/$bookId") && a.selectFirst("img") != null
+                }
+                cover = link?.selectFirst("img")?.let { img ->
+                    img.attr("data-original").ifBlank { img.attr("src") }
+                }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+                if (cover.isNotBlank()) prefs.edit().putString("cw_cover_$bookId", cover).apply()
+            }
+        }
+        if (author == item.author && authorUid == item.authorUid && cover == item.cover) return item
+        return item.copy(author = author, authorUid = authorUid, cover = cover)
     }
 
     // ---------------- 飞卢 ----------------

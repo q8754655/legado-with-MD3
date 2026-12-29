@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.legado.app.ui.main.explore.ExploreRouteScreen
 import io.legado.app.ui.widget.components.AppPullToRefresh
+import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.reorderAccessibility
 import kotlinx.coroutines.flow.collectLatest
 import sh.calvin.reorderable.ReorderableItem
@@ -96,11 +98,13 @@ fun RankingRouteScreen(
     onOpenEdit: (sourceUrl: String) -> Unit,
     onOpenSearch: (scope: String) -> Unit,
     onOpenSourceManage: () -> Unit = {},
+    onSearchBook: (String) -> Unit = {},
     viewModel: RankingViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pendingExploreShow by remember { mutableStateOf<Triple<String?, String, String?>?>(null) }
+    var resolveFailure by remember { mutableStateOf<RankingEffect.ResolveFailed?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collectLatest { effect ->
@@ -112,6 +116,7 @@ fun RankingRouteScreen(
                 is RankingEffect.Message -> {
                     android.widget.Toast.makeText(context, effect.text, android.widget.Toast.LENGTH_SHORT).show()
                 }
+                is RankingEffect.ResolveFailed -> resolveFailure = effect
                 is RankingEffect.OpenExploreShow -> pendingExploreShow =
                     Triple(effect.title, effect.sourceUrl, effect.exploreUrl)
             }
@@ -202,6 +207,35 @@ fun RankingRouteScreen(
             }
         }
     }
+    }
+
+    resolveFailure?.let { failure ->
+        AppAlertDialog(
+            show = true,
+            onDismissRequest = { resolveFailure = null },
+            title = "未能打开《${failure.name}》",
+            text = if (failure.noSources) {
+                "还没有启用书源，无法定位这本书的阅读来源。可以先导入或启用书源，再回来点击打开详情。"
+            } else {
+                "可用书源里没有找到这本书，可以检查书源状态，或直接按书名搜索。"
+            },
+            confirmText = "去书源管理",
+            onConfirm = {
+                resolveFailure = null
+                onOpenSourceManage()
+            },
+            dismissText = "关闭",
+            onDismiss = { resolveFailure = null },
+            content = {
+                TextButton(onClick = {
+                    val query = failure.name
+                    resolveFailure = null
+                    onSearchBook(query)
+                }) {
+                    Text("按书名搜索")
+                }
+            },
+        )
     }
 }
 

@@ -52,6 +52,9 @@ sealed interface RankingEffect {
 
     data class Message(val text: String) : RankingEffect
 
+    /** 点击榜单条目没有定位到书源：用弹窗明确告知并给出后续操作（去书源管理 / 按书名搜索）。 */
+    data class ResolveFailed(val name: String, val noSources: Boolean) : RankingEffect
+
     data class OpenExploreShow(val title: String?, val sourceUrl: String, val exploreUrl: String?) : RankingEffect
 }
 
@@ -363,12 +366,7 @@ class RankingViewModel(
                 onResolved(found)
             } else {
                 val noSources = runCatching { bookSourceRepository.getAllEnabled().isEmpty() }.getOrDefault(false)
-                _effects.tryEmit(
-                    RankingEffect.Message(
-                        if (noSources) "还没有启用书源，请先在书源管理中导入书源"
-                        else "可用书源中没有找到《${item.name}》，请检查书源或稍后重试"
-                    )
-                )
+                _effects.tryEmit(RankingEffect.ResolveFailed(item.name, noSources))
             }
         }
     }
