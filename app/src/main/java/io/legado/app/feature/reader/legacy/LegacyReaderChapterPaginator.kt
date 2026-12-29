@@ -7,6 +7,7 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.feature.reader.core.cast.CastCapsuleGeometry
 import io.legado.app.feature.reader.core.cast.CastMarkers
 import io.legado.app.feature.reader.core.source.ReaderChapterInlineSource
+import io.legado.app.feature.reader.core.layout.ParagraphCommentGeometry
 import io.legado.app.feature.reader.core.layout.ReaderCastOptions
 import io.legado.app.feature.reader.core.layout.ReaderChapterBlockMeasurer
 import io.legado.app.feature.reader.core.layout.ReaderChapterMeasureMetrics
@@ -264,6 +265,22 @@ object LegacyReaderChapterPaginator {
                 paint.measureText(CastCapsuleGeometry.bgmLabel(pool)),
             )
         }
+        // 段末本章说气泡：数字胶囊，几何与绘制侧共用 ParagraphCommentGeometry。
+        val commentEnabled = source.blocks.any { block ->
+            block is ReaderChapterSourceBlock.Paragraph &&
+                block.items.any { it is ReaderChapterInlineSource.ParagraphComment }
+        }
+        val commentLabelPaint = if (commentEnabled) android.graphics.Paint(bodyPaint).apply {
+            textSize = bodyPaint.textSize * ParagraphCommentGeometry.TEXT_SCALE
+        } else null
+
+        fun commentWidthOf(count: Int): Float {
+            val paint = commentLabelPaint ?: return 0f
+            return ParagraphCommentGeometry.widthPx(
+                bodyPaint.textSize,
+                paint.measureText(ParagraphCommentGeometry.label(count)),
+            )
+        }
         val measurer = ReaderChapterBlockMeasurer(
             bodyShaper = AndroidReaderTextShaper(bodyPaint),
             titleShaper = AndroidReaderTextShaper(titlePaint),
@@ -298,6 +315,9 @@ object LegacyReaderChapterPaginator {
             bgmCapsuleWidthPx = ::bgmWidthOf,
             bgmCapsuleHeightPx =
                 if (bgmEnabled) CastCapsuleGeometry.heightPx(bodyPaint.textSize) else 0f,
+            paragraphCommentWidthPx = ::commentWidthOf,
+            paragraphCommentHeightPx =
+                if (commentEnabled) ParagraphCommentGeometry.heightPx(bodyPaint.textSize) else 0f,
         )
         // 分页会话先于测量建立：块一到就推进排版游标，页成型即经 [onPage] 流出
         // （旧 View `TextChapterLayout` 也是边排版边 `channel.trySend`）。

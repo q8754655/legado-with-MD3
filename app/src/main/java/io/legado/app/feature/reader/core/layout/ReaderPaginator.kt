@@ -244,6 +244,15 @@ sealed interface ReaderMeasuredInlineItem {
         val poolName: String,
         val trackName: String,
     ) : ReaderMeasuredInlineItem
+
+    /** 段末本章说气泡（纯视觉）：不占语义坐标。 */
+    data class ParagraphComment(
+        override val widthPx: Float,
+        val heightPx: Float,
+        override val chapterPosition: Int,
+        val paragraphIndex: Int,
+        val count: Int,
+    ) : ReaderMeasuredInlineItem
 }
 
 /**
@@ -254,6 +263,7 @@ private fun ReaderMeasuredInlineItem.tallItemHeightPx(): Float = when (this) {
     is ReaderMeasuredInlineItem.Image -> heightPx
     is ReaderMeasuredInlineItem.RoleCast -> heightPx
     is ReaderMeasuredInlineItem.BgmScene -> heightPx
+    is ReaderMeasuredInlineItem.ParagraphComment -> heightPx
     else -> 0f
 }
 
@@ -480,6 +490,7 @@ internal class ReaderPaginationSession(
             is ReaderElement.Action -> element.copy(bounds = element.bounds.offsetY(deltaY))
         is ReaderElement.RoleCast -> element.copy(bounds = element.bounds.offsetY(deltaY))
             is ReaderElement.BgmScene -> element.copy(bounds = element.bounds.offsetY(deltaY))
+            is ReaderElement.ParagraphComment -> element.copy(bounds = element.bounds.offsetY(deltaY))
             is ReaderElement.Spacer -> element.copy(bounds = element.bounds.offsetY(deltaY))
             is ReaderElement.Rule -> element.copy(bounds = element.bounds.offsetY(deltaY))
             is ReaderElement.ParagraphMarker -> element.copy(bounds = element.bounds.offsetY(deltaY))
@@ -652,6 +663,7 @@ internal class ReaderPaginationSession(
                 is ReaderMeasuredInlineItem.Image -> clusters += "\uFFFC"
                 is ReaderMeasuredInlineItem.RoleCast -> clusters += "\uFFFC"
                 is ReaderMeasuredInlineItem.BgmScene -> clusters += ""
+                is ReaderMeasuredInlineItem.ParagraphComment -> clusters += ""
             }
         }
 
@@ -801,7 +813,8 @@ internal class ReaderPaginationSession(
             // 这一行只剩「引号 + 胶囊」两个项、唯一一道缝，剩余空隙全砸在它上面，
             // 就成了引号贴行首、胶囊贴行尾。字与字之间的缝照常拉伸。
             fun isCapsule(item: ReaderMeasuredInlineItem) =
-                item is ReaderMeasuredInlineItem.RoleCast || item is ReaderMeasuredInlineItem.BgmScene
+                item is ReaderMeasuredInlineItem.RoleCast || item is ReaderMeasuredInlineItem.BgmScene ||
+                    item is ReaderMeasuredInlineItem.ParagraphComment
 
             fun sameRubyGroup(a: Int, b: Int) = rubyGroupIds != null &&
                 rubyGroupIds[a] != 0 && rubyGroupIds[a] == rubyGroupIds[b]
@@ -993,6 +1006,21 @@ internal class ReaderPaginationSession(
                             chapterPosition = item.chapterPosition,
                         )
                     }
+
+                    is ReaderMeasuredInlineItem.ParagraphComment -> {
+                        val capTop = y + (actualLineHeight - item.heightPx) / 2f
+                        elements += ReaderElement.ParagraphComment(
+                            bounds = ReaderRect(
+                                x,
+                                capTop,
+                                x + item.widthPx,
+                                capTop + item.heightPx,
+                            ),
+                            paragraphIndex = item.paragraphIndex,
+                            count = item.count,
+                            chapterPosition = item.chapterPosition,
+                        )
+                    }
                 }
                 pageText.append(
                     when (item) {
@@ -1000,6 +1028,7 @@ internal class ReaderPaginationSession(
                         is ReaderMeasuredInlineItem.RoleCast -> item.raw
                         // 配乐胶囊零字符：正文语义坐标与不开时逐字节一致
                         is ReaderMeasuredInlineItem.BgmScene -> ""
+                        is ReaderMeasuredInlineItem.ParagraphComment -> ""
                         else -> "\uFFFC"
                     },
                 )
@@ -1014,7 +1043,8 @@ internal class ReaderPaginationSession(
                 // 不把它的 null 覆盖上去，run 才会跨过胶囊连成同一个气泡。不带背景的正文
                 // 与行内图照旧打断 run。
                 if (item !is ReaderMeasuredInlineItem.RoleCast &&
-                    item !is ReaderMeasuredInlineItem.BgmScene
+                    item !is ReaderMeasuredInlineItem.BgmScene &&
+                    item !is ReaderMeasuredInlineItem.ParagraphComment
                 ) {
                     previousItemBackground = itemBackground
                     previousMatchSpacingAfterPx = matchStyle?.matchSpacingAfterPx ?: 0f

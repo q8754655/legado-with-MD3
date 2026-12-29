@@ -74,6 +74,7 @@ object ChapterCommentRepository {
     private val DATE_FORMAT = SimpleDateFormat("MM-dd", Locale.CHINA)
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val countsCache = ConcurrentHashMap<String, Pair<Long, Map<Int, Int>>>()
     private val bookIdCache = ConcurrentHashMap<String, String>()
     private val alignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
 
@@ -128,6 +129,164 @@ object ChapterCommentRepository {
             cache[key] = CacheEntry(System.currentTimeMillis(), result)
             result
         }
+
+    /** 起点 bookId + chapterId + 是否本地书匹配所得。 */
+    private data class Target(val bookId: String, val chapterId: String, val local: Boolean)
+
+    /** 仅供阅读页同步取缓存（整书分页循环里不能联网）。 */
+    fun cachedCounts(bookUrl: String, chapterIndex: Int): Map<Int, Int> {
+        val cached = countsCache["$bookUrl|$chapterIndex"] ?: return emptyMap()
+        if (System.currentTimeMillis() - cached.first >= CACHE_TTL_MS) return emptyMap()
+        return cached.second
+    }
+
+    /**
+     * 本章各段评论数（段落序号 → 数量，仅 pid > 0 的段评；章评 -1 不进正文气泡）。
+     * 供阅读页在段落末尾画「本章说」气泡。未支持的书源 / 未匹配的本地书返回空表。
+     */
+    suspend fun counts(book: Book, chapter: BookChapter): Map<Int, Int> = withContext(Dispatchers.IO) {
+        val key = "${book.bookUrl}|${chapter.index}"
+        val cached = countsCache[key]
+        if (cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
+            return@withContext cached.second
+        }
+        val result: Map<Int, Int> = runCatching<Map<Int, Int>> {
+            val target = resolveTarget(book, chapter) ?: return@runCatching emptyMap()
+            val data = qidianSummary(target) ?: return@runCatching emptyMap()
+            if (data.int("enableReview") == 0) return@runCatching emptyMap()
+            val map = HashMap<Int, Int>()
+            data.arr("list").forEach { el ->
+                if (!el.isJsonObject) return@forEach
+                val o = el.asJsonObject
+                val pid = o.int("paragraphId")
+                val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
+                if (pid > 0 && count > 0) map[pid] = count
+            }
+            map
+        }.getOrDefault(emptyMap())
+        if (countsCache.size >= CACHE_MAX) {
+            countsCache.entries.minByOrNull { it.value.first }?.let { countsCache.remove(it.key) }
+        }
+        countsCache[key] = System.currentTimeMillis() to result
+        result
+    }
+
+    /** 单段本章说（阅读页点段落末尾气泡弹窗用）：返回该段评论列表与段落引用。 */
+    suspend fun loadParagraphAt(
+        book: Book,
+        chapterIndex: Int,
+        paragraphIndex: Int,
+    ): Result = withContext(Dispatchers.IO) {
+        val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
+            ?: return@withContext Result(ok = false, message = "未找到当前章节")
+        val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        val paragraphs = splitParagraphs(content)
+        val localBook = !book.bookUrl.startsWith("http", ignoreCase = true)
+        try {
+            val target = resolveTarget(book, chapter)
+                ?: return@withContext Result(
+                    ok = false,
+                    site = "起点",
+                    message = if (localBook) "本地书未在起点找到同名同作者的作品" else "当前书源暂不支持本章说（已支持：起点）",
+                    localBook = localBook,
+                    paragraphs = paragraphs,
+                )
+            val data = qidianSummary(target)
+                ?: return@withContext Result(
+                    ok = false, site = "起点", message = "起点本章说接口无数据",
+                    qidianBookId = target.bookId, localBook = target.local, paragraphs = paragraphs,
+                )
+            if (data.int("enableReview") == 0) {
+                return@withContext Result(
+                    ok = false, site = "起点", message = "本章未开启本章说",
+                    qidianBookId = target.bookId, localBook = target.local, paragraphs = paragraphs,
+                )
+            }
+            val csrf = ensureQidianCsrf(target.bookId)
+            val referer = "https://m.qidian.com/chapter/${target.bookId}/${target.chapterId}/"
+            val comments = mutableListOf<CommentItem>()
+            for (page in 1..3) {
+                val url = "https://m.qidian.com/webcommon/chapterreview/reviewlist4m" +
+                    "?bookId=${target.bookId}&chapterId=${target.chapterId}" +
+                    "&paragraphId=$paragraphIndex&page=$page&_csrfToken=$csrf"
+                val json = runCatching { getQidianJson(url, referer) }.getOrNull() ?: break
+                val d = json.obj("data") ?: break
+                val list = d.arr("list")
+                list.forEach { el ->
+                    if (!el.isJsonObject) return@forEach
+                    val o = el.asJsonObject
+                    val text = o.str("content").replace(Regex("\\[(?:fn|em)=\\d+]"), "").trim()
+                    if (text.isNotEmpty()) {
+                        comments += CommentItem(
+                            id = o.str("reviewId"),
+                            paragraphIndex = paragraphIndex,
+                            nickName = o.str("nickName").ifBlank { "书友" },
+                            avatar = o.str("avatar"),
+                            content = text,
+                            likeCount = o.int("likeCount"),
+                            time = formatTime(o.str("createTime")),
+                            quoteContent = o.str("quoteContent"),
+                        )
+                    }
+                }
+                val isEnd = d.get("isEnd")?.let { el ->
+                    runCatching { el.asInt == 1 || el.asBoolean }.getOrDefault(false)
+                } ?: false
+                if (isEnd || list.size() == 0) break
+            }
+            val groups = if (comments.isEmpty()) emptyList() else listOf(
+                ParagraphGroup(paragraphIndex, comments.size, comments)
+            )
+            Result(
+                ok = comments.isNotEmpty(),
+                site = "起点",
+                message = if (comments.isEmpty()) "该段暂无书友评论" else "",
+                total = comments.size,
+                groups = groups,
+                qidianBookId = target.bookId,
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = paragraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "起点",
+                message = "本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = paragraphs, localBook = localBook,
+            )
+        }
+    }
+
+    /** 解析书源对应的起点 bookId/chapterId（在线起点书 或 本地书匹配起点同名书）。 */
+    private fun resolveTarget(book: Book, chapter: BookChapter): Target? {
+        val onlineBookId = qidianBookIdFromUrl(book.bookUrl)
+        if (onlineBookId != null) {
+            val chapterId = qidianChapterIdFromUrl(chapter.url) ?: return null
+            return Target(onlineBookId, chapterId, false)
+        }
+        if (!book.bookUrl.startsWith("http", ignoreCase = true)) {
+            val matchedBookId = bookIdCache[book.bookUrl]
+                ?: searchQidianBookId(book.name, book.author)?.also { bookIdCache[book.bookUrl] = it }
+                ?: return null
+            val alignKey = "${book.bookUrl}|$matchedBookId"
+            val aligned = alignCache[alignKey]
+                ?: alignLocalChapters(book, matchedBookId)?.also { alignCache[alignKey] = it }
+            val chapterId = (aligned?.get(chapter.index) ?: matchQidianChapter(matchedBookId, chapter))?.first
+                ?: return null
+            return Target(matchedBookId, chapterId, true)
+        }
+        return null
+    }
+
+    /** 起点本章说汇总（各段评论数）；失败返回 null。 */
+    private fun qidianSummary(target: Target): JsonObject? {
+        val csrf = ensureQidianCsrf(target.bookId)
+        val referer = "https://m.qidian.com/chapter/${target.bookId}/${target.chapterId}/"
+        val url = "https://m.qidian.com/webcommon/chapterreview/reviewsummary4m" +
+            "?bookId=${target.bookId}&chapterId=${target.chapterId}&_csrfToken=$csrf"
+        val json = runCatching { getQidianJson(url, referer) }.getOrNull() ?: return null
+        return json.obj("data")
+    }
 
     private fun fetch(book: Book, chapter: BookChapter, chapterContent: String?): Result {
         val onlineBookId = qidianBookIdFromUrl(book.bookUrl)

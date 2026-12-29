@@ -63,6 +63,16 @@ sealed interface ReaderChapterInlineSource {
         val poolName: String,
         val trackName: String,
     ) : ReaderChapterInlineSource
+
+    /**
+     * 段末本章说气泡：显示该段书友评论数，点击弹出该段评论。
+     * 纯视觉、零语义字符（不写入 semanticContent，不改变正文偏移/朗读内容），锚在段末。
+     */
+    data class ParagraphComment(
+        override val chapterPosition: Int,
+        val paragraphIndex: Int,
+        val count: Int,
+    ) : ReaderChapterInlineSource
 }
 
 data class ReaderLocalImagePresentation(
@@ -145,6 +155,11 @@ object ReaderChapterSourceParser {
          * 只在段首挂一个视觉胶囊，不向正文注入任何字符。
          */
         bgmScenes: Map<Int, Pair<String, String>> = emptyMap(),
+        /**
+         * 段落本章说：段落序号（与正文段落 1:1，非空段落从 1 起）→ 评论数。
+         * 只在段末追加视觉气泡，不向正文注入任何字符。
+         */
+        paragraphComments: Map<Int, Int> = emptyMap(),
         localPresentation: ReaderLocalPresentation? = null,
     ): ReaderChapterSource {
         val appearance = localPresentation?.bind(if (paragraphs.isEmpty()) "" else paragraphs.joinToString("\n", postfix = "\n"))
@@ -231,6 +246,16 @@ object ReaderChapterSourceParser {
                     inlineItems += ReaderChapterInlineSource.Text(castText, position)
                     semanticContent.append(castText)
                     position += castText.length
+                }
+            }
+            if (inlineItems.isNotEmpty() && paragraphIndex > 0) {
+                val commentCount = paragraphComments[paragraphIndex] ?: 0
+                if (commentCount > 0) {
+                    inlineItems += ReaderChapterInlineSource.ParagraphComment(
+                        chapterPosition = position,
+                        paragraphIndex = paragraphIndex,
+                        count = commentCount,
+                    )
                 }
             }
             if (inlineItems.isNotEmpty()) addBgmScene()

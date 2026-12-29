@@ -2305,6 +2305,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
             io.legado.app.help.readaloud.cast.CastAvatarCache.cached(e.avatarUri),
         )
         is ReaderElement.BgmScene -> drawBgmScene(native, e, castColorArgb, castVariantArgb)
+        is ReaderElement.ParagraphComment -> drawParagraphComment(native, e, castVariantArgb)
         is ReaderElement.Action -> Unit
         is ReaderElement.Spacer -> Unit
         is ReaderElement.ParagraphMarker -> {
@@ -3113,6 +3114,7 @@ private fun ReaderPageCanvas(
                 io.legado.app.help.readaloud.cast.CastAvatarCache.cached(e.avatarUri),
             )
             is ReaderElement.BgmScene -> drawBgmScene(native, e, castColorArgb, castVariantArgb)
+            is ReaderElement.ParagraphComment -> drawParagraphComment(native, e, castVariantArgb)
             is ReaderElement.Action -> Unit
             is ReaderElement.Spacer -> Unit
             is ReaderElement.ParagraphMarker -> {
@@ -3882,6 +3884,45 @@ private fun drawRoleCast(
             labelColor(variantArgb, style),
         )
     }
+}
+
+/**
+ * 段末本章说气泡：一枚小圆角计数胶囊（细描边 + 数字），数字色与主题正文变体色一致，
+ * 在浅色/深色与各阅读背景主题下都看得清。尺寸与测量侧共用 [ParagraphCommentGeometry]。
+ */
+private fun drawParagraphComment(
+    native: android.graphics.Canvas,
+    e: ReaderElement.ParagraphComment,
+    colorArgb: Int,
+) {
+    val b = e.bounds
+    val h = b.height
+    if (h <= 0f || b.width <= 0f) return
+    val geo = io.legado.app.feature.reader.core.layout.ParagraphCommentGeometry
+    val radius = h * 0.32f
+    val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+        color = (colorArgb and 0x00FFFFFF) or (26 shl 24)
+    }
+    native.drawRoundRect(b.left, b.top, b.right, b.bottom, radius, radius, fill)
+    val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = (h * 0.06f).coerceAtLeast(1f)
+        color = (colorArgb and 0x00FFFFFF) or (120 shl 24)
+    }
+    native.drawRoundRect(b.left, b.top, b.right, b.bottom, radius, radius, stroke)
+    val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorArgb
+        textSize = h / geo.HEIGHT_RATIO * geo.TEXT_SCALE
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    val fm = label.fontMetrics
+    native.drawText(
+        geo.label(e.count),
+        (b.left + b.right) / 2f,
+        (b.top + b.bottom) / 2f - (fm.ascent + fm.descent) / 2f,
+        label,
+    )
 }
 
 /** 设了实底色（尤其是不透明的自定义底）时，字色跟着正文色走会看不见，换成对比更强的那端。 */

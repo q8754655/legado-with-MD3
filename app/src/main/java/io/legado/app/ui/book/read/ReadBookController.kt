@@ -785,6 +785,13 @@ class ReadBookController(
             viewModel.onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.BgmScene(element.paragraphIndex)))
             true
         }
+
+        is ReaderElement.ParagraphComment -> {
+            viewModel.onIntent(
+                ReadBookIntent.ShowSheet(ReadBookSheet.ParagraphComments(element.paragraphIndex)),
+            )
+            true
+        }
         is ReaderElement.Image -> handleComposeImageClick(element)
         is ReaderElement.Review -> { activity.toastOnUi("Button Pressed!"); true }
         is ReaderElement.Action -> { activity.toastOnUi("Button Pressed!"); true }

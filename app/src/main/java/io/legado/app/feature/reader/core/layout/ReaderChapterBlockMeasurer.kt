@@ -205,6 +205,9 @@ class ReaderChapterBlockMeasurer(
     /** 背景音乐胶囊宽度/高度：(池名, 指定曲目)；宽度含 ♪ 前缀。 */
     private val bgmCapsuleWidthPx: (pool: String, track: String) -> Float = { _, _ -> 0f },
     private val bgmCapsuleHeightPx: Float = 0f,
+    /** 段末本章说气泡宽度/高度：宽度按评论数字量。 */
+    private val paragraphCommentWidthPx: (count: Int) -> Float = { 0f },
+    private val paragraphCommentHeightPx: Float = 0f,
 ) {
     /**
      * 测量整章。给出 [onBlock] 时每产出一个 block 就立即回调——旧 View
@@ -522,6 +525,15 @@ class ReaderChapterBlockMeasurer(
                             paragraphIndex = item.paragraphIndex,
                             poolName = item.poolName,
                             trackName = item.trackName,
+                        )
+                    }
+                    is ReaderChapterInlineSource.ParagraphComment -> {
+                        inline += ReaderMeasuredInlineItem.ParagraphComment(
+                            widthPx = paragraphCommentWidthPx(item.count),
+                            heightPx = paragraphCommentHeightPx,
+                            chapterPosition = item.chapterPosition,
+                            paragraphIndex = item.paragraphIndex,
+                            count = item.count,
                         )
                     }
                     is ReaderChapterInlineSource.Image -> {

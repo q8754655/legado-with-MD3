@@ -334,6 +334,17 @@ sealed interface ReaderElement {
         val chapterPosition: Int,
     ) : ReaderElement
 
+    /**
+     * 段末本章说气泡：点击打开该段评论弹窗。
+     * @param paragraphIndex 正文段落序号（1 起，非空段落顺序计数）
+     */
+    data class ParagraphComment(
+        override val bounds: ReaderRect,
+        val paragraphIndex: Int,
+        val count: Int,
+        val chapterPosition: Int,
+    ) : ReaderElement
+
     data class Spacer(
         override val bounds: ReaderRect,
         val chapterPosition: Int,

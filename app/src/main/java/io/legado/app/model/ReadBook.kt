@@ -1,5 +1,6 @@
 package io.legado.app.model
 
+import io.legado.app.model.chaptercomment.ChapterCommentRepository
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
 import io.legado.app.constant.PageAnim.scrollPageAnim
@@ -583,6 +584,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 htmlSemanticTextResolver = AndroidReaderHtmlSemanticTextResolver,
                 castLabels = if (ReadConfig.multiRoleCast) CastAssignmentStore.labelsForChapter(book.bookUrl, chapter.index) else emptyMap(),
                 bgmScenes = if (ReadConfig.bgmAssign) BgmSceneStore.labelsForChapter(book.bookUrl, chapter.index) else emptyMap(),
+                // 整书分页循环里不能联网：只用阅读当前章已抓到的段评缓存。
+                paragraphComments = ChapterCommentRepository.cachedCounts(book.bookUrl, chapter.index),
             )
             val environment = readerPaginationEnvironment ?: return
             when (val result = LegacyReaderChapterPaginator.paginate(
@@ -2110,6 +2113,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 htmlSemanticTextResolver = AndroidReaderHtmlSemanticTextResolver,
                 castLabels = castLabels,
                 bgmScenes = bgmScenes,
+                // 段末本章说气泡：段落序号 → 评论数（起点本章说，在线书 / 本地同名书均可）。
+                paragraphComments = ChapterCommentRepository.counts(book, chapter),
             )
         }
         val readerChapterInput = ReaderChapterInput(
