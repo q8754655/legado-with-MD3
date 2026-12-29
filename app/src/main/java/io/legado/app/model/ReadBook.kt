@@ -587,6 +587,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 // 整书分页循环里不能联网：只用阅读当前章已抓到的段评缓存。
                 paragraphComments = ChapterCommentRepository.cachedCounts(book.bookUrl, chapter.index),
             )
+            if (chapter.index <= 2) {
+                android.util.Log.d("CmtDiag", "fullpaginate book=${book.name} ch=${chapter.index} cached=${ChapterCommentRepository.cachedCounts(book.bookUrl, chapter.index).size}")
+            }
             val environment = readerPaginationEnvironment ?: return
             when (val result = LegacyReaderChapterPaginator.paginate(
                 book = book,
@@ -2102,6 +2105,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             emptyMap()
         }
         val castRenderHash = CastRenderOptions.signatureFor(book.bookUrl, chapter.index)
+        android.util.Log.d("CmtDiag", "layoutLoadedChapter book=${book.name} local=${book.isLocal} ch=${chapter.index}")
         val readerSource = ReaderPerfTrace.section("content.source-parse") {
             ReaderChapterSourceParser.parse(
                 chapterIndex = chapter.index,

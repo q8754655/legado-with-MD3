@@ -150,20 +150,34 @@ object ChapterCommentRepository {
         if (cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
             return@withContext cached.second
         }
-        val result: Map<Int, Int> = runCatching<Map<Int, Int>> {
-            val target = resolveTarget(book, chapter) ?: return@runCatching emptyMap()
-            val data = qidianSummary(target) ?: return@runCatching emptyMap()
-            if (data.int("enableReview") == 0) return@runCatching emptyMap()
-            val map = HashMap<Int, Int>()
-            data.arr("list").forEach { el ->
-                if (!el.isJsonObject) return@forEach
-                val o = el.asJsonObject
-                val pid = o.int("paragraphId")
-                val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
-                if (pid > 0 && count > 0) map[pid] = count
+        val result: Map<Int, Int> = try {
+            val target = resolveTarget(book, chapter)
+            android.util.Log.d("CmtDiag", "counts key=$key local=${book.isLocal} target=${target?.bookId}/${target?.chapterId}/${target?.local} align=${alignCache[book.bookUrl + "|" + target?.bookId]?.size}")
+            if (target == null) emptyMap() else {
+                val data = qidianSummary(target)
+                if (data == null) {
+                    android.util.Log.d("CmtDiag", "counts summary null key=$key")
+                    emptyMap()
+                } else if (data.int("enableReview") == 0) {
+                    android.util.Log.d("CmtDiag", "counts enableReview=0 key=$key")
+                    emptyMap()
+                } else {
+                    val map = HashMap<Int, Int>()
+                    data.arr("list").forEach { el ->
+                        if (!el.isJsonObject) return@forEach
+                        val o = el.asJsonObject
+                        val pid = o.int("paragraphId")
+                        val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
+                        if (pid > 0 && count > 0) map[pid] = count
+                    }
+                    android.util.Log.d("CmtDiag", "counts ok key=$key size=${map.size} sample=${map.entries.take(5)}")
+                    map
+                }
             }
-            map
-        }.getOrDefault(emptyMap())
+        } catch (e: Exception) {
+            android.util.Log.d("CmtDiag", "counts fail key=$key err=${e.javaClass.simpleName}:${e.message}")
+            emptyMap()
+        }
         if (countsCache.size >= CACHE_MAX) {
             countsCache.entries.minByOrNull { it.value.first }?.let { countsCache.remove(it.key) }
         }
