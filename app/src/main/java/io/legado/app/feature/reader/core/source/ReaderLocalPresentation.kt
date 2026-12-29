@@ -130,6 +130,12 @@ data class ReaderLocalPresentation(
                     originalHint.copy(decorations = originalHint.decorations.filterNot { it.kind == ReaderParagraphDecorationKind.BULLET })
                 } else originalHint
                 val items = block.items.flatMap { item ->
+                    // 段末本章说气泡锚在段落最后一个字符之后（chapterPosition == 段末 end），
+                    // 而 [from, until) 是左闭右开：按普通零宽内联项判定会被整段过滤掉，
+                    // 本地 EPUB 走本地呈现重建时必须单独保留，且只挂到末段。
+                    if (item is ReaderChapterInlineSource.ParagraphComment) {
+                        return@flatMap if (until == end && item.chapterPosition == end) listOf(item) else emptyList()
+                    }
                     if (item !is ReaderChapterInlineSource.Text) return@flatMap if (item.chapterPosition in from until until) {
                         if (item is ReaderChapterInlineSource.Image) listOf(item.copy(presentation = images.singleOrNull {
                             it.start == item.chapterPosition && it.endExclusive == item.chapterPosition + 1

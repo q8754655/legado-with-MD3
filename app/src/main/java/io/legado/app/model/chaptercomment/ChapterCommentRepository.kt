@@ -177,7 +177,8 @@ object ChapterCommentRepository {
             }
         } catch (e: Exception) {
             android.util.Log.d("CmtDiag", "counts fail key=$key err=${e.javaClass.simpleName}:${e.message}")
-            emptyMap()
+            // 网络/解析异常不落缓存：下次进入该章还能重试，不能把一次失败钉死 10 分钟无气泡。
+            return@withContext emptyMap()
         }
         if (countsCache.size >= CACHE_MAX) {
             countsCache.entries.minByOrNull { it.value.first }?.let { countsCache.remove(it.key) }
