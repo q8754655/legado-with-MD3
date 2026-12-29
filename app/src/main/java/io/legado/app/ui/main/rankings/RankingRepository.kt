@@ -116,15 +116,15 @@ class RankingRepository(
         )
 
         RankingPlatform.CIWEIMIAO -> listOf(
-            RankChartSpec("no-vip-click", "点击榜", "官方榜前 100 · 周点击"),
-            RankChartSpec("yp", "月票榜", "官方榜前 100 · 当月月票"),
-            RankChartSpec("recommend", "推荐榜", "官方榜前 100 · 编辑与读者推荐"),
-            RankChartSpec("favor", "收藏榜", "官方榜前 100 · 收藏量"),
-            RankChartSpec("blade", "刀片榜", "官方榜前 100 · 刀片数"),
-            RankChartSpec("buy", "订阅榜", "官方榜前 100 · 订阅热度"),
-            RankChartSpec("tsukkomi", "吐槽榜", "官方榜前 100 · 吐槽热度"),
-            RankChartSpec("get-update-most-week", "更新榜", "官方榜前 100 · 周更新活跃"),
-            RankChartSpec("yp_new", "新书榜", "官方榜前 100 · 新书月票"),
+            RankChartSpec("no-vip-click", "点击榜", "官方榜 · 周点击"),
+            RankChartSpec("yp", "月票榜", "官方榜 · 当月月票"),
+            RankChartSpec("recommend", "推荐榜", "官方榜 · 编辑与读者推荐"),
+            RankChartSpec("favor", "收藏榜", "官方榜 · 收藏量"),
+            RankChartSpec("blade", "刀片榜", "官方榜 · 刀片数"),
+            RankChartSpec("buy", "订阅榜", "官方榜 · 订阅热度"),
+            RankChartSpec("tsukkomi", "吐槽榜", "官方榜 · 吐槽热度"),
+            RankChartSpec("get-update-most-week", "更新榜", "官方榜 · 周更新活跃"),
+            RankChartSpec("yp_new", "新书榜", "官方榜 · 新书月票"),
         )
 
         RankingPlatform.FEILU -> listOf(
@@ -464,8 +464,32 @@ class RankingRepository(
 
     // ---------------- 刺猬猫 ----------------
 
+    /** 新版排行榜单页（/rank-index）里每个榜单的区块标题与指标单位。 */
+    private val ciweimaoOverviewCharts = mapOf(
+        "no-vip-click" to ("点击榜" to "点击"),
+        "yp" to ("月票榜" to "月票"),
+        "recommend" to ("推荐榜" to "推荐"),
+        "favor" to ("收藏榜" to "收藏"),
+        "blade" to ("刀片榜" to "刀片"),
+        "buy" to ("订阅榜" to ""),
+        "tsukkomi" to ("吐槽榜" to ""),
+        "get-update-most-week" to ("更新榜" to "更新"),
+        "yp_new" to ("新书榜" to "月票"),
+    )
+
+    /**
+     * 刺猬猫榜单：先按旧版分页页抓满前 100（每页 10 条，共 10 页）；
+     * 旧页被 503 拦掉（部分网络只放行 /reader/*）或改版取不到条目时，
+     * 退回新版单页排行榜 /rank-index：各榜内嵌当前标签（周/月/总）前 10 条。
+     */
+    private suspend fun fetchCiweimao(chart: String): List<RankBookItem> {
+        val paged = fetchCiweimaoPaged(chart)
+        if (paged.isNotEmpty()) return paged
+        return fetchCiweimaoOverview(chart)
+    }
+
     /** 刺猬猫官方榜单每页 10 条，按页翻满前 100 位（官方默认展示 周榜，路径带 -week）。 */
-    private suspend fun fetchCiweimao(chart: String): List<RankBookItem> = coroutineScope {
+    private suspend fun fetchCiweimaoPaged(chart: String): List<RankBookItem> = coroutineScope {
         val base = if (chart.endsWith("-week")) chart else "$chart-week"
         val urls = (1..10).map { page ->
             if (page == 1) "https://www.ciweimao.com/rank-index/$chart"
@@ -519,6 +543,67 @@ class RankingRepository(
             }
         }
         map.values.take(100).toList()
+    }
+
+    /**
+     * 新版排行榜单页兜底：一次请求拿到所有榜单内嵌的当前标签前 10 条。
+     * 结构：div.rank-bd div.J_RecommendBox > h3.title（榜单名）+ ul.tab（第一个为默认标签）；
+     * 每条：a[href*=/book/]（书名与 id）、可选 img 封面 / p.author 作者 / b[分类] / span.num 指标。
+     * 全小写 /rank-index 在部分网络被 503（/reader/* 仍正常），首字母大写的 /Rank-index 可放行。
+     */
+    private suspend fun fetchCiweimaoOverview(chart: String): List<RankBookItem> {
+        val spec = ciweimaoOverviewCharts[chart] ?: return emptyList()
+        val html = withContext(Dispatchers.IO) {
+            listOf(
+                "https://www.ciweimao.com/rank-index",
+                "https://www.ciweimao.com/Rank-index",
+            ).firstNotNullOfOrNull { url ->
+                runCatching {
+                    getText(url, UA_DESKTOP, referer = "https://www.ciweimao.com/")
+                }.getOrNull()?.takeIf { it.contains("J_RecommendBox") }
+            }
+        } ?: return emptyList()
+        val doc = Jsoup.parse(html)
+        val box = doc.select("div.rank-bd div.J_RecommendBox").firstOrNull { b ->
+            b.selectFirst("h3.title")?.text()?.trim() == spec.first
+        } ?: return emptyList()
+        val ul = box.select("ul.tab").firstOrNull { !it.hasClass("hide") }
+            ?: box.selectFirst("ul.tab")
+            ?: return emptyList()
+        val items = ArrayList<RankBookItem>(10)
+        ul.children().filter { it.tagName() == "li" }.forEach { li ->
+            val a = li.selectFirst("a[href*=/book/]") ?: return@forEach
+            val id = Regex("/book/(\\d+)").find(a.attr("href"))?.groupValues?.get(1)
+            if (id.isNullOrBlank() || items.any { it.id == "ciweimao:$id" }) return@forEach
+            val title = a.attr("title").trim().ifBlank { a.text().trim() }
+            if (title.isBlank()) return@forEach
+            val cover = li.selectFirst("img")?.let { img ->
+                img.attr("data-original").ifBlank { img.attr("src") }
+            }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+            val authorLink = li.selectFirst("p.author a") ?: li.selectFirst("a[href*=/reader/]")
+            val author = authorLink?.text()?.trim().orEmpty()
+            val authorUid = authorLink?.attr("href")?.let { href ->
+                Regex("/reader/(\\d+)").find(href)?.groupValues?.get(1)
+            }.orEmpty()
+            val category = li.selectFirst("b")?.text()?.trim()
+                ?.trim('[', ']', '【', '】').orEmpty()
+            val num = li.selectFirst("span.num")?.text()?.trim().orEmpty()
+            val metricText = if (num.isBlank()) "" else {
+                if (spec.second.isBlank()) num else "$num ${spec.second}"
+            }
+            items += RankBookItem(
+                id = "ciweimao:$id",
+                platform = RankingPlatform.CIWEIMIAO,
+                name = title,
+                author = author,
+                cover = cover,
+                category = category,
+                metricText = metricText,
+                metricValue = if (num.isBlank()) 0L else parseMetric(num),
+                authorUid = authorUid,
+            )
+        }
+        return items
     }
 
     // ---------------- 飞卢 ----------------
