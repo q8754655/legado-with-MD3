@@ -217,10 +217,6 @@ class BookVoiceCastingViewModel(
             val existing = subjects.firstNotNullOfOrNull { sid ->
                 bindingsByKey[BookVoiceBinding.SUBJECT_CHARACTER to sid]
             }
-            if (existing?.locked == true && existing.voiceId in usableById) {
-                locked++
-                continue
-            }
             val explicitPool = VoicePoolStore.poolNameOrEmpty(profile.voiceAgeBand)
             val gender = resolvedGender(profile)
             val candidatesPools = buildList {
@@ -237,14 +233,21 @@ class BookVoiceCastingViewModel(
             val poolVoices = candidatesPools.firstNotNullOfOrNull { name ->
                 poolVoices(name).takeIf { it.isNotEmpty() }
             }
-            if (poolVoices == null) {
-                noPool++
-                continue
-            }
             // 已经配好且音色仍在该池里：保持不动（重复点不轮换用户刚看到的分配）
             val current = existing?.voiceId?.let(usableById::get)
-            if (current != null && poolVoices.any { it.id == current.id }) {
+            val currentInPool = poolVoices != null && current != null &&
+                poolVoices.any { it.id == current.id }
+            if (currentInPool) {
                 kept++
+                continue
+            }
+            // 用户手动锁定、且不是按特质配出来的（不在本池）：不抢
+            if (existing?.locked == true && existing.voiceId in usableById) {
+                locked++
+                continue
+            }
+            if (poolVoices == null) {
+                noPool++
                 continue
             }
             // 性格/标签关键词命中 traits 的优先；没人命中就整池里挑
@@ -276,17 +279,9 @@ class BookVoiceCastingViewModel(
                 voiceGateway.upsertBinding(updated)
                 bindingsByKey[key] = updated
             }
-            if (row != null && row.voiceId != voice.id) {
-                runCatching {
-                    BookCastStore.updateCharacter(
-                        bookUrl = bookUrl,
-                        characterId = row.id,
-                        name = row.name,
-                        poolLabel = row.poolLabel,
-                        voiceId = voice.id,
-                        voiceEffect = row.voiceEffect,
-                    )
-                }
+            if (row != null) {
+                // 只同步角色行副本，不锁绑定（自动分配下次还能按新档案重算）
+                runCatching { BookCastStore.applyAutoVoice(bookUrl, row.id, voice.id) }
             }
             usage[voice.id] = (usage[voice.id] ?: 0) + 1
             matched++

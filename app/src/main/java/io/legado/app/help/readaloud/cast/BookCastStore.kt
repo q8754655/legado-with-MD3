@@ -180,6 +180,21 @@ object BookCastStore {
     }
 
     /**
+     * 自动分配把音色写回配音角色行的副本：只改 voiceId，不走 [updateCharacter]。
+     * 那条路径按「用户亲手挑的」处理，会把绑定锁成 locked=true；批量自动分配不该锁，
+     * 否则再点一次或换了角色特质都改不动，也会被当成「已锁定」跳过。
+     */
+    suspend fun applyAutoVoice(bookUrl: String, characterId: String, voiceId: String): Boolean {
+        CastSyntaxStore.current()
+        val character = appDb.castCharacterDao.getById(characterId) ?: return false
+        if (character.bookUrl != bookUrl || character.voiceId == voiceId) return false
+        appDb.castCharacterDao.update(
+            character.copy(voiceId = voiceId, updatedAt = System.currentTimeMillis()),
+        )
+        return true
+    }
+
+    /**
      * 设 / 清这个角色的气泡（null = 清掉，回到只跟高亮规则）。
      *
      * 存成一条只填了气泡那几栏的 [HighlightRule] JSON：样式换算与九宫格参数复用正文那一份，
