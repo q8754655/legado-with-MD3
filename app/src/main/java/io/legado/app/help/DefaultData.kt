@@ -134,8 +134,20 @@ object DefaultData {
         if (sources.isEmpty()) error("default bookSources.json is empty")
         val existingUrls = appDb.bookSourceDao.all.mapTo(HashSet()) { it.bookSourceUrl }
         sources.forEachIndexed { index, source ->
-            if (source.bookSourceUrl !in existingUrls) {
+            val existing = if (source.bookSourceUrl in existingUrls) {
+                appDb.bookSourceDao.getBookSource(source.bookSourceUrl)
+            } else null
+            if (existing == null) {
                 appDb.bookSourceDao.insert(source.copy(customOrder = index))
+            } else if (existing.bookSourceGroup == source.bookSourceGroup) {
+                // 内置标配源随版本升级规则，保留用户的启用状态与排序
+                appDb.bookSourceDao.insert(
+                    source.copy(
+                        enabled = existing.enabled,
+                        enabledExplore = existing.enabledExplore,
+                        customOrder = existing.customOrder,
+                    )
+                )
             }
         }
     }

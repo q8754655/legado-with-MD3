@@ -89,6 +89,10 @@ class RankingRepository(
         private const val PLATFORM_BOOST = 10000f
         private const val RESOLVE_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
         private const val MIN_MATCH_SCORE = 70
+        private const val CW_SOURCE_URL = "https://www.ciweimao.com#内置"
+        private const val CW_PAGED_PAGES = 15
+        private const val CW_TARGET_COUNT = 120
+        private const val CW_WORKS_TTL_MS = 24L * 60 * 60 * 1000L
         const val UA_DESKTOP =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         const val UA_MOBILE =
@@ -116,15 +120,15 @@ class RankingRepository(
         )
 
         RankingPlatform.CIWEIMIAO -> listOf(
-            RankChartSpec("no-vip-click", "点击榜", "官方榜 · 周点击"),
-            RankChartSpec("yp", "月票榜", "官方榜 · 当月月票"),
-            RankChartSpec("recommend", "推荐榜", "官方榜 · 编辑与读者推荐"),
-            RankChartSpec("favor", "收藏榜", "官方榜 · 收藏量"),
-            RankChartSpec("blade", "刀片榜", "官方榜 · 刀片数"),
-            RankChartSpec("buy", "订阅榜", "官方榜 · 订阅热度"),
-            RankChartSpec("tsukkomi", "吐槽榜", "官方榜 · 吐槽热度"),
-            RankChartSpec("get-update-most-week", "更新榜", "官方榜 · 周更新活跃"),
-            RankChartSpec("yp_new", "新书榜", "官方榜 · 新书月票"),
+            RankChartSpec("no-vip-click", "点击榜", "官方榜 · 周点击 · 120 位"),
+            RankChartSpec("yp", "月票榜", "官方榜 · 当月月票 · 120 位"),
+            RankChartSpec("recommend", "推荐榜", "官方榜 · 编辑与读者推荐 · 120 位"),
+            RankChartSpec("favor", "收藏榜", "官方榜 · 收藏量 · 120 位"),
+            RankChartSpec("blade", "刀片榜", "官方榜 · 刀片数 · 120 位"),
+            RankChartSpec("buy", "订阅榜", "官方榜 · 订阅热度 · 120 位"),
+            RankChartSpec("tsukkomi", "吐槽榜", "官方榜 · 吐槽热度 · 120 位"),
+            RankChartSpec("get-update-most-week", "更新榜", "官方榜 · 周更新活跃 · 120 位"),
+            RankChartSpec("yp_new", "新书榜", "官方榜 · 新书月票 · 120 位"),
         )
 
         RankingPlatform.FEILU -> listOf(
@@ -477,39 +481,58 @@ class RankingRepository(
         "yp_new" to ("新书榜" to "月票"),
     )
 
+    private val cwBookIdRegex = Regex("/book/(\\d+)")
+    private val cwReaderUidRegex = Regex("/reader/(\\d+)")
+    private val cwWorksType: java.lang.reflect.Type =
+        object : TypeToken<List<RankBookItem>>() {}.type
+
     /**
-     * 刺猬猫榜单：先按旧版分页页抓满前 100（每页 10 条，共 10 页）；
-     * 旧页被 503 拦掉（部分网络只放行 reader 页）或改版取不到条目时，
-     * 退回新版单页排行榜 /rank-index：各榜内嵌当前标签（周/月/总）前 10 条。
+     * 刺猬猫榜单（目标 120 位 / 突破 100 位）：
+     * 1) 官方分页榜单 /rank-index/{chart}-week/{page}，每页 10 条，翻满 15 页（150 位）——官方可达时直接用；
+     * 2) 官方分页被 503 拦掉（部分网络只放行首页 /Rank-index）时，改为「首页全标签 + 同站扩展」重建：
+     *    a. 首页 /Rank-index 同一榜单盒内 周/月/总 三个 tab 全部合并（20~30 本，官方排名）；
+     *    b. 合并首页全部作品榜，按「上榜次数 × 名次 × 榜权重」计算综合热度，依次补入（≈94 本）；
+     *    c. 仍不足 120 时，用上榜作者主页 /reader/{uid} 的同作者其他作品补足。
+     *    所有条目都带 resolvedBookUrl=目录页 /chapter-list/{id}，点击可直达内置「刺猬猫（标配）」书源。
      */
     private suspend fun fetchCiweimao(chart: String): List<RankBookItem> {
         val paged = fetchCiweimaoPaged(chart)
-        if (paged.isNotEmpty()) return paged
-        return fetchCiweimaoOverview(chart)
+        if (paged.size >= 100) return paged.withCiweimaoResolved()
+        return fetchCiweimaoOverview(chart).withCiweimaoResolved()
     }
 
-    /** 刺猬猫官方榜单每页 10 条，按页翻满前 100 位（官方默认展示 周榜，路径带 -week）。 */
+    private fun List<RankBookItem>.withCiweimaoResolved(): List<RankBookItem> = map { item ->
+        val bookId = item.id.removePrefix("ciweimao:")
+        if (bookId.isBlank()) return@map item
+        val tocUrl = "https://www.ciweimao.com/chapter-list/$bookId"
+        item.copy(
+            resolvedBookUrl = tocUrl,
+            resolvedOrigin = CW_SOURCE_URL,
+            resolvedTocUrl = tocUrl,
+        )
+    }
+
+    private fun ciweimaoRankUrl(base: String, page: Int): String =
+        if (page <= 1) "https://www.ciweimao.com/rank-index/$base"
+        else "https://www.ciweimao.com/rank-index/$base/$page"
+
+    /** 刺猬猫官方分页榜单页（每页 10 条，UTF-8）。整批失败即停，避免 503 时刷请求。 */
     private suspend fun fetchCiweimaoPaged(chart: String): List<RankBookItem> = coroutineScope {
         val base = if (chart.endsWith("-week")) chart else "$chart-week"
-        val urls = (1..10).map { page ->
-            if (page == 1) "https://www.ciweimao.com/rank-index/$chart"
-            else "https://www.ciweimao.com/rank-index/$base/$page"
-        }
-        val htmls = urls.chunked(5).flatMap { batch ->
-            batch.map { url ->
-                async(Dispatchers.IO) {
-                    runCatching {
-                        getText(url, UA_DESKTOP, referer = "https://www.ciweimao.com/rank-index")
-                    }.getOrNull()
-                }
-            }.awaitAll()
+        suspend fun fetchPage(page: Int): String? = withContext(Dispatchers.IO) {
+            runCatching {
+                getText(
+                    ciweimaoRankUrl(base, page),
+                    UA_DESKTOP,
+                    referer = "https://www.ciweimao.com/rank-index",
+                )
+            }.getOrNull()?.takeIf { it.contains("rank-book-list") }
         }
         val map = LinkedHashMap<String, RankBookItem>()
-        htmls.forEach htmlLoop@{ html ->
-            if (html.isNullOrBlank()) return@htmlLoop
+        fun parse(html: String?) {
+            if (html.isNullOrBlank()) return
             val doc = Jsoup.parse(html)
             val nodes = doc.select("ol.rank-book-list > li[data-book-id]")
-            if (nodes.isEmpty()) return@htmlLoop
             nodes.forEach nodeLoop@{ li ->
                 val id = li.attr("data-book-id").trim()
                 if (id.isBlank() || map.containsKey(id)) return@nodeLoop
@@ -520,7 +543,7 @@ class RankingRepository(
                 val authorLink = li.selectFirst("p a[href*=/reader/]")
                 val author = authorLink?.text()?.trim().orEmpty()
                 val authorUid = authorLink?.attr("href")?.let { href ->
-                    Regex("/reader/(\\d+)").find(href)?.groupValues?.get(1)
+                    cwReaderUidRegex.find(href)?.groupValues?.get(1)
                 }.orEmpty()
                 val cover = li.selectFirst("a.cover img")?.let { img ->
                     img.attr("data-original").ifBlank { img.attr("src") }
@@ -542,14 +565,23 @@ class RankingRepository(
                 )
             }
         }
-        map.values.take(100).toList()
+        parse(fetchPage(1))
+        if (map.isEmpty()) return@coroutineScope emptyList()
+        var page = 2
+        while (page <= CW_PAGED_PAGES) {
+            val batchEnd = minOf(page + 4, CW_PAGED_PAGES)
+            val htmls = (page..batchEnd).map { p -> async { fetchPage(p) } }.awaitAll()
+            val before = map.size
+            htmls.forEach { parse(it) }
+            if (map.size == before) break
+            page = batchEnd + 1
+        }
+        map.values.take(CW_PAGED_PAGES * 10).toList()
     }
 
     /**
-     * 新版排行榜单页兜底：一次请求拿到所有榜单内嵌的当前标签前 10 条。
-     * 结构：div.rank-bd div.J_RecommendBox > h3.title（榜单名）+ ul.tab（第一个为默认标签）；
-     * 每条：a[href*=/book/]（书名与 id）、可选 img 封面 / p.author 作者 / b[分类] / span.num 指标。
-     * 全小写 /rank-index 在部分网络被 503（reader 页仍正常），首字母大写的 /Rank-index 可放行。
+     * 首页 /Rank-index 兜底重建（官方分页 503 时使用）。
+     * 返回：当前榜官方（全部 tab 合并）→ 全站综合热度补位 → 同作者其他作品补位，补到 120 位。
      */
     private suspend fun fetchCiweimaoOverview(chart: String): List<RankBookItem> {
         val spec = ciweimaoOverviewCharts[chart] ?: return emptyList()
@@ -564,53 +596,107 @@ class RankingRepository(
             }
         } ?: return emptyList()
         val doc = Jsoup.parse(html)
-        val box = doc.select("div.rank-bd div.J_RecommendBox").firstOrNull { b ->
-            b.selectFirst("h3.title")?.text()?.trim() == spec.first
-        } ?: return emptyList()
-        val ul = box.select("ul.tab").firstOrNull { !it.hasClass("hide") }
-            ?: box.selectFirst("ul.tab")
-            ?: return emptyList()
-        val items = ArrayList<RankBookItem>(10)
-        ul.children().filter { it.tagName() == "li" }.forEach { li ->
-            val a = li.selectFirst("a[href*=/book/]") ?: return@forEach
-            val id = Regex("/book/(\\d+)").find(a.attr("href"))?.groupValues?.get(1)
-            if (id.isNullOrBlank() || items.any { it.id == "ciweimao:$id" }) return@forEach
-            val title = a.attr("title").trim().ifBlank { a.text().trim() }
-            if (title.isBlank()) return@forEach
-            val cover = li.selectFirst("img")?.let { img ->
-                img.attr("data-original").ifBlank { img.attr("src") }
-            }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
-            val authorLink = li.selectFirst("p.author a") ?: li.selectFirst("a[href*=/reader/]")
-            val author = authorLink?.text()?.trim().orEmpty()
-            val authorUid = authorLink?.attr("href")?.let { href ->
-                Regex("/reader/(\\d+)").find(href)?.groupValues?.get(1)
-            }.orEmpty()
-            val category = li.selectFirst("b")?.text()?.trim()
-                ?.trim('[', ']', '【', '】').orEmpty()
-            val num = li.selectFirst("span.num")?.text()?.trim().orEmpty()
-            val metricText = if (num.isBlank()) "" else {
-                if (spec.second.isBlank()) num else "$num ${spec.second}"
+        val boxes = doc.select("div.rank-bd div.J_RecommendBox")
+        val weights = authorChartWeights[RankingPlatform.CIWEIMIAO] ?: emptyMap()
+        val official = LinkedHashMap<String, RankBookItem>()
+        val global = LinkedHashMap<String, Pair<RankBookItem, Double>>()
+        boxes.forEach { box ->
+            val title = box.selectFirst("h3.title")?.text()?.trim().orEmpty()
+            val boxSpec = ciweimaoOverviewCharts.entries.firstOrNull { it.value.first == title }?.value
+                ?: return@forEach
+            val boxKey = ciweimaoOverviewCharts.entries.first { it.value.first == title }.key
+            val boxWeight = weights[boxKey] ?: 1.0
+            val unit = boxSpec.second
+            val tabs = box.select("ul.tab").ifEmpty { box.select("ul") }
+            tabs.forEach tabLoop@{ ul ->
+                var rank = 0
+                ul.children().filter { it.tagName() == "li" }.forEach liLoop@{ li ->
+                    val item = parseCiweimaoOverviewLi(li, unit) ?: return@liLoop
+                    rank++
+                    val score = boxWeight * (11 - rank).coerceAtLeast(1)
+                    val old = global[item.id]
+                    if (old == null) {
+                        global[item.id] = item to score
+                    } else {
+                        // 保留信息更全的展示条目，分数累加（多榜多标签上榜更能反映热度）
+                        val better = if (item.cover.isNotBlank() && old.first.cover.isBlank()) item else old.first
+                        global[item.id] = better to (old.second + score)
+                    }
+                    if (boxKey == chart && !official.containsKey(item.id)) {
+                        official[item.id] = item
+                    }
+                }
             }
-            items += RankBookItem(
-                id = "ciweimao:$id",
-                platform = RankingPlatform.CIWEIMIAO,
-                name = title,
-                author = author,
-                cover = cover,
-                category = category,
-                metricText = metricText,
-                metricValue = if (num.isBlank()) 0L else parseMetric(num),
-                authorUid = authorUid,
-            )
         }
-        return enrichCiweimaoOverview(items)
+        if (official.isEmpty()) return emptyList()
+        val merged = LinkedHashMap<String, RankBookItem>(official)
+        // 1) 全站综合热度补位（最多补到 CW_TARGET_COUNT）
+        global.entries.sortedByDescending { it.value.second }.forEach { (id, pair) ->
+            if (merged.size >= CW_TARGET_COUNT) return@forEach
+            if (!merged.containsKey(id)) {
+                merged[id] = pair.first.copy(extra = pair.first.extra.ifBlank { "综合热度" })
+            }
+        }
+        // 2) 缺封面/作者的条目补全（目录页取作者 → 作者主页取封面）
+        val enriched = enrichCiweimaoOverview(merged.values.toList())
+        if (enriched.size >= CW_TARGET_COUNT) return enriched.take(CW_TARGET_COUNT)
+        // 3) 同作者其他作品补足到 CW_TARGET_COUNT
+        val seen = enriched.mapTo(HashSet()) { it.id }
+        val extra = ArrayList<RankBookItem>()
+        val uids = LinkedHashSet<String>()
+        enriched.forEach { if (it.authorUid.isNotBlank()) uids += it.authorUid }
+        for (uid in uids) {
+            if (enriched.size + extra.size >= CW_TARGET_COUNT) break
+            val authorName = enriched.firstOrNull { it.authorUid == uid }?.author.orEmpty()
+            val works = cwAuthorWorks(uid, authorName)
+            for (w in works) {
+                if (w.id in seen) continue
+                seen += w.id
+                extra += w
+                if (enriched.size + extra.size >= CW_TARGET_COUNT) break
+            }
+        }
+        return enriched + extra
+    }
+
+    private fun parseCiweimaoOverviewLi(li: org.jsoup.nodes.Element, unit: String): RankBookItem? {
+        val a = li.selectFirst("a[href*=/book/]") ?: return null
+        val id = cwBookIdRegex.find(a.attr("href"))?.groupValues?.get(1) ?: return null
+        val title = a.attr("title").trim().ifBlank { a.text().trim() }
+        if (title.isBlank()) return null
+        val cover = li.selectFirst("img")?.let { img ->
+            img.attr("data-original").ifBlank { img.attr("src") }
+        }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+        val authorLink = li.selectFirst("p.author a") ?: li.selectFirst("a[href*=/reader/]")
+        val author = authorLink?.text()?.trim().orEmpty()
+        val authorUid = authorLink?.attr("href")?.let { href ->
+            cwReaderUidRegex.find(href)?.groupValues?.get(1)
+        }.orEmpty()
+        val category = li.selectFirst("b")?.text()?.trim()
+            ?.trim('[', ']', '【', '】').orEmpty()
+        val num = li.selectFirst("span.num")?.text()?.trim().orEmpty()
+        val metricText = if (num.isBlank()) "" else {
+            if (unit.isBlank()) num else "$num $unit"
+        }
+        return RankBookItem(
+            id = "ciweimao:$id",
+            platform = RankingPlatform.CIWEIMIAO,
+            name = title,
+            author = author,
+            cover = cover,
+            category = category,
+            metricText = metricText,
+            metricValue = if (num.isBlank()) 0L else parseMetric(num),
+            authorUid = authorUid,
+        )
     }
 
     /**
-     * 新版榜单页只有 NO.1 带封面与作者，其余 9 条只有书名/分类/指标。
+     * 新版榜单页只有 NO.1 带封面与作者，其余条目只有书名/分类/指标。
      * 这里给缺封面或缺作者的条目补全：
-     *  1) 目录页 /chapter-list/{id}/book_detail 可拿到作者名与作者 uid（HB.book.up_reader_id 兜底）；
-     *  2) 作者主页 /reader/{uid} 的作品列表里有这本书的封面（按 book id 匹配）。
+     *  1) 目录页 /chapter-list/{id} 可拿到作者名与作者 uid（HB.book.up_reader_id 兜底）；
+     *  2) 作者主页 /reader/{uid} 的作品列表里有这本书的封面（按 book id 匹配），
+     *     同时把该作者的全部作品解析后缓存（用于同作者补位）。
      * 结果缓存到 prefs（封面/作者几乎不变），之后同一本书不再额外请求。
      */
     private suspend fun enrichCiweimaoOverview(items: List<RankBookItem>): List<RankBookItem> {
@@ -626,7 +712,7 @@ class RankingRepository(
         }
         val needWork = cached.filter { it.cover.isBlank() || it.author.isBlank() || it.authorUid.isBlank() }
         if (needWork.isEmpty()) return cached
-        val sem = Semaphore(5)
+        val sem = Semaphore(8)
         val enriched = coroutineScope {
             needWork.map { item ->
                 async(Dispatchers.IO) {
@@ -660,7 +746,7 @@ class RankingRepository(
                 if (author.isBlank()) author = link?.text()?.trim().orEmpty()
                 if (authorUid.isBlank()) {
                     authorUid = link?.attr("href")?.let { href ->
-                        Regex("/reader/(\\d+)").find(href)?.groupValues?.get(1)
+                        cwReaderUidRegex.find(href)?.groupValues?.get(1)
                     }.orEmpty().ifBlank {
                         Regex("up_reader_id:\\s*(\\d+)").find(toc)?.groupValues?.get(1).orEmpty()
                     }
@@ -687,10 +773,80 @@ class RankingRepository(
                     img.attr("data-original").ifBlank { img.attr("src") }
                 }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
                 if (cover.isNotBlank()) prefs.edit().putString("cw_cover_$bookId", cover).apply()
+                val works = parseCiweimaoReaderWorks(doc, authorUid, author)
+                if (works.isNotEmpty()) {
+                    prefs.edit()
+                        .putString("cw_works_$authorUid", gson.toJson(works))
+                        .putLong("cw_works_${authorUid}_at", System.currentTimeMillis())
+                        .apply()
+                }
             }
         }
         if (author == item.author && authorUid == item.authorUid && cover == item.cover) return item
         return item.copy(author = author, authorUid = authorUid, cover = cover)
+    }
+
+    /** 作者主页 /reader/{uid} 的作品列表 → RankBookItem（缓存 24h）。 */
+    private suspend fun cwAuthorWorks(uid: String, authorName: String): List<RankBookItem> {
+        if (uid.isBlank()) return emptyList()
+        val key = "cw_works_$uid"
+        val at = prefs.getLong("${key}_at", 0L)
+        val cached = prefs.getString(key, null)
+        if (!cached.isNullOrBlank() && System.currentTimeMillis() - at < CW_WORKS_TTL_MS) {
+            val list = runCatching { gson.fromJson<List<RankBookItem>>(cached, cwWorksType) }.getOrNull()
+            if (!list.isNullOrEmpty()) {
+                return list.map { w -> if (w.author.isBlank() && authorName.isNotBlank()) w.copy(author = authorName) else w }
+            }
+        }
+        val readerHtml = withContext(Dispatchers.IO) {
+            runCatching {
+                getText("https://www.ciweimao.com/reader/$uid", UA_DESKTOP, referer = "https://www.ciweimao.com/")
+            }.getOrNull().orEmpty()
+        }
+        if (readerHtml.isBlank()) return emptyList()
+        val works = parseCiweimaoReaderWorks(Jsoup.parse(readerHtml), uid, authorName)
+        if (works.isNotEmpty()) {
+            prefs.edit()
+                .putString(key, gson.toJson(works))
+                .putLong("${key}_at", System.currentTimeMillis())
+                .apply()
+        }
+        return works
+    }
+
+    private fun parseCiweimaoReaderWorks(
+        doc: org.jsoup.nodes.Document,
+        uid: String,
+        authorName: String,
+    ): List<RankBookItem> {
+        val out = ArrayList<RankBookItem>()
+        doc.select("div.homepage-box-works li").forEach liLoop@{ li ->
+            val a = li.selectFirst("a[href*=/book/]") ?: return@liLoop
+            val id = cwBookIdRegex.find(a.attr("href"))?.groupValues?.get(1) ?: return@liLoop
+            if (out.any { it.id == "ciweimao:$id" }) return@liLoop
+            val name = a.attr("title").trim()
+                .ifBlank { li.selectFirst("h3.title a")?.text()?.trim().orEmpty() }
+                .ifBlank { a.text().trim() }
+            if (name.isBlank()) return@liLoop
+            val cover = li.selectFirst("img")?.let { img ->
+                img.attr("data-original").ifBlank { img.attr("src") }
+            }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+            val spans = li.select("p.intro span").map { it.text().trim() }
+            val words = spans.getOrNull(0).orEmpty()
+            val category = spans.getOrNull(1).orEmpty()
+            out += RankBookItem(
+                id = "ciweimao:$id",
+                platform = RankingPlatform.CIWEIMIAO,
+                name = name,
+                author = authorName,
+                cover = cover,
+                category = category,
+                metricText = if (words.isNotBlank()) "${words}字" else "",
+                extra = "同作者",
+                authorUid = uid,
+            )
+        }
+        return out
     }
 
     // ---------------- 飞卢 ----------------

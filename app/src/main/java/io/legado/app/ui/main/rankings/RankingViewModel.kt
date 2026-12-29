@@ -355,6 +355,28 @@ class RankingViewModel(
     }
 
     private fun resolve(item: RankBookItem, onResolved: (SearchBook) -> Unit) {
+        // 榜单条目自带真实书源（刺猬猫直连内置源 / 探索榜书源），无需再全网搜索
+        val directUrl = item.resolvedBookUrl
+        val directOrigin = item.resolvedOrigin
+        if (!directUrl.isNullOrBlank() && !directOrigin.isNullOrBlank()) {
+            val source = runCatching { bookSourceRepository.getBookSourceSync(directOrigin) }.getOrNull()
+            if (source != null) {
+                onResolved(
+                    SearchBook(
+                        bookUrl = directUrl,
+                        origin = directOrigin,
+                        originName = source.bookSourceName,
+                        name = item.name,
+                        author = item.author,
+                        kind = item.category.takeIf { it.isNotBlank() },
+                        coverUrl = item.cover.takeIf { it.isNotBlank() },
+                        intro = item.intro.takeIf { it.isNotBlank() },
+                        tocUrl = item.resolvedTocUrl ?: directUrl,
+                    )
+                )
+                return
+            }
+        }
         if (_state.value.resolving) return
         _state.update { it.copy(resolving = true, resolvingText = "正在书源中定位《${item.name}》…") }
         viewModelScope.launch {

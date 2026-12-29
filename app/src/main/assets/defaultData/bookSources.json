@@ -100,14 +100,14 @@
       "wordCount": "$.word_count"
     },
     "ruleSearch": {
-      "bookList": "$.data.ret_data[?(@.genre == '0')]",
-      "name": "$.title##</?em>",
       "author": "$.author",
+      "bookList": "$.data.ret_data[?(@.genre == '0')]",
+      "bookUrl": "https://fanqienovel.com/api/book/info?bookId={{$.book_id}}",
+      "checkKeyWord": "十日终焉",
+      "coverUrl": "$.thumb_url",
       "intro": "$.abstract",
       "kind": "$.category",
-      "coverUrl": "$.thumb_url",
-      "bookUrl": "https://fanqienovel.com/api/book/info?bookId={{$.book_id}}",
-      "checkKeyWord": "十日终焉"
+      "name": "$.title##</?em>"
     },
     "ruleToc": {
       "chapterList": "$.data.chapterListWithVolume[*][*]",
@@ -120,6 +120,7 @@
     "weight": 0
   },
   {
+    "bookSourceComment": "内置标配 · 刺猬猫：详情/目录走 /chapter-list/{id} 可达页，正文走章节两步接口并本地解密（免费章可读，付费章提示不可读）。",
     "bookSourceGroup": "内置标配",
     "bookSourceName": "刺猬猫（标配）",
     "bookSourceType": 0,
@@ -135,12 +136,16 @@
     "loginUrl": "https://www.ciweimao.com/signup/login?redirect=https://www.ciweimao.com",
     "respondTime": 9314,
     "ruleBookInfo": {
-      "coverUrl": "class.cover ly-fl@tag.img@src",
-      "intro": "class.book-desc.0@text@js:result.replace(/(&.{3}br.{3,4};)+|[\\n\\s]+/g,\"\\n\").replace(/\\n\\s*\\n/g,\"\\n\").replace(/^\\s*\\n/g,\"\").replace(/\\n\\s*/g,\"\\n\\u3000\\u3000\").replace(/^\\s*/g,\"\\u3000\\u3000\")",
-      "tocUrl": "class.btn btn-lg btn-danger@tag.a.0@href||text.所有章节@href"
+      "author": "@CSS:div.book-catalog div.hd p a[href*=/reader/]@text",
+      "coverUrl": "",
+      "intro": "",
+      "lastChapter": "@CSS:p.update-info@text##最新章节：|更新时间.*",
+      "name": "@CSS:div.book-catalog div.hd h3@text",
+      "tocUrl": "",
+      "wordCount": "<js>var m=String(result).match(/total_word_count:\\s*(\\d+)/);m?m[1]:\"\"</js>"
     },
     "ruleContent": {
-      "content": "#J_BookRead .chapter@textNodes"
+      "content": "<js>\nvar base = \"https://www.ciweimao.com\";\ntry {\n  var id = String(chapter.url).replace(/[^0-9]/g, \"\");\n  var hdr = {\"X-Requested-With\": \"XMLHttpRequest\", \"Referer\": base + \"/chapter/\" + id, \"Origin\": base, \"Accept\": \"application/json, text/javascript, */*; q=0.01\", \"Content-Type\": \"application/x-www-form-urlencoded; charset=UTF-8\"};\n  var mk = function (b) { return JSON.stringify({method: \"POST\", body: b, headers: hdr}); };\n  var r1 = String(java.ajax(base + \"/chapter/ajax_get_session_code,\" + mk(\"chapter_id=\" + id))).trim();\n  var j1 = JSON.parse(r1);\n  if (!j1 || !j1.chapter_access_key) throw new Error(\"获取章节校验码失败\");\n  var ak = String(j1.chapter_access_key);\n  var r2 = String(java.ajax(base + \"/chapter/get_book_chapter_detail_info,\" + mk(\"chapter_id=\" + id + \"&chapter_access_key=\" + ak))).trim();\n  var d = JSON.parse(r2);\n  if (!d || d.code != 100000 || !d.chapter_content) throw new Error((d && d.tip) ? d.tip : \"本章正文暂不可读\");\n  var B64 = Packages.android.util.Base64;\n  var Cipher = Packages.javax.crypto.Cipher;\n  var SKS = Packages.javax.crypto.spec.SecretKeySpec;\n  var IVS = Packages.javax.crypto.spec.IvParameterSpec;\n  var Arr = Packages.java.util.Arrays;\n  var ks = d.encryt_keys;\n  var t = ks.length;\n  var kk = [ks[ak.charCodeAt(ak.length - 1) % t], ks[ak.charCodeAt(0) % t]];\n  var n = d.chapter_content;\n  for (var i = 0; i < 2; i++) {\n    var bytes = (i == 0) ? B64.decode(String(n), 2) : B64.decode(n, 2);\n    var kb = B64.decode(String(kk[i]), 2);\n    var cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\n    cipher.init(Cipher.DECRYPT_MODE, new SKS(kb, \"AES\"), new IVS(Arr.copyOfRange(bytes, 0, 16)));\n    n = cipher.doFinal(Arr.copyOfRange(bytes, 16, bytes.length));\n  }\n  var html = String(new Packages.java.lang.String(n, \"UTF-8\"));\n  html = html.replace(/<span[^>]*>[\\s\\S]*?<\\/span>/g, \"\");\n  html;\n} catch (e) {\n  throw new Error(\"刺猬猫正文获取失败：\" + (e && e.message ? e.message : e));\n}\n</js>"
     },
     "ruleExplore": {
       "author": "class.author@tag.a.0@text||p@tag.a.0@text",
@@ -165,12 +170,11 @@
     "ruleToc": {
       "chapterList": ".book-chapter-box@li@a",
       "chapterName": "text",
-      "chapterUrl": "href##$##,{'webView': true}",
+      "chapterUrl": "href",
       "isVip": "@js:result.outerHtml().includes('icon-lock')"
     },
     "searchUrl": "https://www.ciweimao.com/get-search-book-list/0-0-0-0-0-0/全部/{{key}}/{{page}}",
-    "weight": 0,
-    "bookSourceComment": "内置标配 · 刺猬猫官方站点（搜索/详情/目录/正文）。"
+    "weight": 0
   },
   {
     "bookSourceComment": "内置标配 · 飞卢移动版（wap.faloo.com），搜索页 GB2312 编码，目录/正文走移动页。",
