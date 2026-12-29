@@ -24,7 +24,7 @@
       "wordCount": ".count@em.0@text##$##字"
     },
     "ruleContent": {
-      "content": "<js>\nvar body=\"\";\nif(chapter.isVip()){\nbody=JSON.parse(result).data\n}else{\nvar cid=baseUrl.match(/\\d+\\/(\\d+)/)[1]\nbody=org.jsoup.Jsoup.parse(String(result)).select('main#c-'+cid).html();\n}\nbody\n</js>",
+      "content": "<js>\nvar raw = String(result);\nvar ad = raw.indexOf(\"服务器炸了\") >= 0 || raw.indexOf(\"lanzoub\") >= 0 || raw.indexOf(\"广告书源\") >= 0;\nif (ad) {\n  raw = \"【起点VIP】本章为 VIP 章节，当前内置书源未登录起点账号、无法读取 VIP 正文（第三方接口已失效）。请到起点官方 App 订阅后阅读，或切换其他可用书源。\";\n} else if (chapter.isVip()) {\n  try { raw = JSON.parse(raw).data || \"\"; } catch (e) { raw = \"\"; }\n  if (!raw) raw = \"【起点VIP】本章为 VIP 章节，当前未能获取 VIP 正文，请登录起点账号或更换书源。\";\n} else {\n  var cid = baseUrl.match(/\\d+\\/(\\d+)/)[1];\n  raw = org.jsoup.Jsoup.parse(raw).select(\"main#c-\" + cid).html();\n}\nraw\n</js>",
       "imageStyle": "full"
     },
     "ruleExplore": {
