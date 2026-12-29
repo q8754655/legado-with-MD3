@@ -22,23 +22,19 @@ object DatabaseMigrations {
             migration_39_40, migration_40_41, migration_41_42, migration_42_43,
             migration_82_83, migration_98_99, migration_99_100,
             migration_102_103, migration_123_124, migration_124_125, migration_127_128,
-            migration_138_139,
         )
     }
 
     /**
-     * 138 → 139：
-     * 1. `book_character_profiles` 新增 `traitsJson`（角色属性行，JSON 字符串数组，默认空串）。
-     * 2. 旧 epub 目录自愈：build99 之前解析坏掉的本地 epub，目录里会留下大量
-     *    `epub-toc://N` 的叶子章节（只有标题页、没有正文）。把这些书的章节清掉并把
-     *    `totalChapterNum` 置 0，下次打开阅读器会自动走 `loadChapterListAwait` 用新解析器重建目录。
+     * 138 → 139 的 AutoMigrationSpec：
+     * 1. `book_character_profiles.traitsJson` 列由 AutoMigration 自动新增（实体上声明了默认空串）。
+     * 2. 旧 epub 目录自愈：build99 之前解析坏掉的本地 epub，目录里会留下大量 `epub-toc://N`
+     *    的叶子章节（只有标题页、没有正文）。把这些书的章节清掉并把 `totalChapterNum` 置 0，
+     *    下次打开阅读器会自动用新解析器重建目录（ReadBookLoadDelegate.loadChapterListAwait）。
      *    只清「叶子 epub-toc 行 ≥ 3 且标题像章节（含「章」）」的书，真正的卷容器（有子章节）不动。
      */
-    private val migration_138_139 = object : Migration(138, 139) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL(
-                "ALTER TABLE `book_character_profiles` ADD COLUMN `traitsJson` TEXT NOT NULL DEFAULT ''"
-            )
+    class Migration_138_139 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """CREATE TEMP TABLE IF NOT EXISTS `_legacy_epub_books` AS
                 SELECT DISTINCT c.bookUrl AS bookUrl FROM chapters c
@@ -56,55 +52,6 @@ object DatabaseMigrations {
                 "UPDATE books SET totalChapterNum = 0 WHERE bookUrl IN (SELECT bookUrl FROM `_legacy_epub_books`)"
             )
             db.execSQL("DROP TABLE IF EXISTS `_legacy_epub_books`")
-        }
-    }
-
-    /**
-     * 127 → 128：正则角色的分组从文本列升级成可嵌套的分组树。
-     *
-     * 迁移前的 `regex_cast_rules.group` 存的是组名字符串（只能一层、改名要全表改写）。
-     * 这里把已有的组名各建成一个根层分组（id 直接用组名，幂等且好认），规则改指 id，
-     * 然后把 rules 整表重建去掉旧列——minSdk 26 的 SQLite 没有 DROP COLUMN（要 3.35），
-     * 与 124→125 同一手法。
-     */
-    private val migration_127_128 = object : Migration(127, 128) {
-        override fun migrate(db: SupportSQLiteDatabase) {
-            db.execSQL(
-                """CREATE TABLE IF NOT EXISTS `regex_cast_groups` (
-                    `id` TEXT NOT NULL, `name` TEXT NOT NULL, `parentId` TEXT NOT NULL DEFAULT '',
-                    `order` INTEGER NOT NULL DEFAULT 0, `enabled` INTEGER NOT NULL DEFAULT 1,
-                    `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`id`))"""
-            )
-            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_regex_cast_groups_parentId_name` ON `regex_cast_groups` (`parentId`, `name`)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_regex_cast_groups_parentId` ON `regex_cast_groups` (`parentId`)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_regex_cast_groups_parentId_order` ON `regex_cast_groups` (`parentId`, `order`)")
-            db.execSQL(
-                """INSERT OR IGNORE INTO regex_cast_groups(id, name, parentId, `order`, enabled, createdAt, updatedAt)
-                SELECT DISTINCT r.`group`, r.`group`, '', 0, 1, r.createdAt, r.updatedAt
-                FROM regex_cast_rules r WHERE r.`group` IS NOT NULL AND TRIM(r.`group`) <> ''"""
-            )
-            db.execSQL("ALTER TABLE regex_cast_rules ADD COLUMN groupId TEXT NOT NULL DEFAULT ''")
-            db.execSQL("UPDATE regex_cast_rules SET groupId = IFNULL(`group`, '')")
-            db.execSQL(
-                """CREATE TABLE regex_cast_rules_new (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL,
-                    pattern TEXT NOT NULL, poolKind TEXT NOT NULL DEFAULT 'role',
-                    poolId TEXT NOT NULL DEFAULT '', itemId TEXT NOT NULL DEFAULT '',
-                    groupId TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
-                    `order` INTEGER NOT NULL DEFAULT 0, scope TEXT, excludeScope TEXT,
-                    createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)"""
-            )
-            db.execSQL(
-                """INSERT INTO regex_cast_rules_new
-                    (id, name, pattern, poolKind, poolId, itemId, groupId, enabled, `order`, scope, excludeScope, createdAt, updatedAt)
-                SELECT id, name, pattern, poolKind, poolId, itemId, groupId, enabled, `order`, scope, excludeScope, createdAt, updatedAt
-                FROM regex_cast_rules"""
-            )
-            db.execSQL("DROP TABLE regex_cast_rules")
-            db.execSQL("ALTER TABLE regex_cast_rules_new RENAME TO regex_cast_rules")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_regex_cast_rules_enabled_order` ON `regex_cast_rules` (`enabled`, `order`)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS `index_regex_cast_rules_groupId_order` ON `regex_cast_rules` (`groupId`, `order`)")
         }
     }
 

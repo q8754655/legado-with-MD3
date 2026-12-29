@@ -295,6 +295,9 @@ val appDb by lazy {
         // 纯建表，AutoMigration 可以处理。
         AutoMigration(from = 136, to = 137),
         AutoMigration(from = 137, to = 138),
+        // 139：book_character_profiles 新增 traitsJson（角色属性行），列增由 AutoMigration 完成；
+        // spec 里顺带清理旧版解析坏掉的 epub 目录行（详见 DatabaseMigrations.Migration_138_139）。
+        AutoMigration(from = 138, to = 139, spec = DatabaseMigrations.Migration_138_139::class),
     ]
 )
 abstract class AppDatabase : RoomDatabase() {
