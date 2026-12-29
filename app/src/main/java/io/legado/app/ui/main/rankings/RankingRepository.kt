@@ -479,7 +479,7 @@ class RankingRepository(
 
     /**
      * 刺猬猫榜单：先按旧版分页页抓满前 100（每页 10 条，共 10 页）；
-     * 旧页被 503 拦掉（部分网络只放行 /reader/*）或改版取不到条目时，
+     * 旧页被 503 拦掉（部分网络只放行 reader 页）或改版取不到条目时，
      * 退回新版单页排行榜 /rank-index：各榜内嵌当前标签（周/月/总）前 10 条。
      */
     private suspend fun fetchCiweimao(chart: String): List<RankBookItem> {
@@ -549,7 +549,7 @@ class RankingRepository(
      * 新版排行榜单页兜底：一次请求拿到所有榜单内嵌的当前标签前 10 条。
      * 结构：div.rank-bd div.J_RecommendBox > h3.title（榜单名）+ ul.tab（第一个为默认标签）；
      * 每条：a[href*=/book/]（书名与 id）、可选 img 封面 / p.author 作者 / b[分类] / span.num 指标。
-     * 全小写 /rank-index 在部分网络被 503（/reader/* 仍正常），首字母大写的 /Rank-index 可放行。
+     * 全小写 /rank-index 在部分网络被 503（reader 页仍正常），首字母大写的 /Rank-index 可放行。
      */
     private suspend fun fetchCiweimaoOverview(chart: String): List<RankBookItem> {
         val spec = ciweimaoOverviewCharts[chart] ?: return emptyList()
