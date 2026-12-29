@@ -110,8 +110,33 @@ object HttpTtsCatalogParser {
         return HttpTtsSpeakerDraft(
             speakerName = name,
             toneID = toneId,
-            tags = stringArray(obj, "tags"),
+            tags = traitList(obj),
         )
+    }
+
+    /**
+     * 音色特质标签：`tags` 为主、`traits` / `trait` 为兼容别名；既接受字符串数组，
+     * 也接受用逗号/顿号/斜杠分隔的一整串（如 `"男,青年,沉稳"`）。
+     *
+     * 这些标签会原样落进 `read_aloud_voices.traitsJson`，克隆音色包导入时据此
+     * 归入声音池，配音页按 traits 自动分配也读它。
+     */
+    private fun traitList(obj: JsonObject): List<String> {
+        for (name in listOf("tags", "traits", "trait")) {
+            val element = obj.get(name) ?: continue
+            if (element.isJsonArray) {
+                return element.asJsonArray.mapNotNull { item ->
+                    item.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            }
+            if (element.isJsonPrimitive) {
+                val text = element.asString
+                return text.split(',', '，', '、', '|', '/', ';', '；')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            }
+        }
+        return emptyList()
     }
 
     private fun emotionFrom(obj: JsonObject): HttpTtsEmotionDraft? {

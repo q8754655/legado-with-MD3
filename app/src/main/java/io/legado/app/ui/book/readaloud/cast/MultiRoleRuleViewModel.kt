@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import io.legado.app.R
 import io.legado.app.base.BaseViewModel
+import io.legado.app.domain.usecase.ImportCloneVoicePackUseCase
 import io.legado.app.help.readaloud.cast.CastGroupRow
 import io.legado.app.help.readaloud.cast.CastPoolRow
 import io.legado.app.help.readaloud.cast.VoicePoolStore
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.update
  */
 class MultiRoleRuleViewModel(
     application: Application,
+    private val importClonePack: ImportCloneVoicePackUseCase,
 ) : BaseViewModel(application) {
 
     private val _uiState = MutableStateFlow(MultiRoleRuleUiState())
@@ -50,6 +52,9 @@ class MultiRoleRuleViewModel(
 
     /** [pendingImport] 是哪一种导出文件，决定确认时的根分组与界面文案。 */
     private var pendingImportSource = CastImportSource.TtsServer
+
+    /** 本次待确认的克隆音色包解析结果（只活在确认对话框这一趟里，不落库）。 */
+    private var pendingClonePack: ImportCloneVoicePackUseCase.Preview? = null
 
     /** 本次拖动的行（key），只在松手回写时用来定位「哪一行换了父级」。 */
     private var draggedKey: String? = null
@@ -393,6 +398,65 @@ class MultiRoleRuleViewModel(
 
             MultiRoleRuleIntent.AskExportPools ->
                 _effects.tryEmit(MultiRoleRuleEffect.SavePoolsTo(EXPORT_FILE_NAME))
+
+            MultiRoleRuleIntent.AskImportClonePack ->
+                _effects.tryEmit(MultiRoleRuleEffect.OpenClonePackPicker)
+
+            is MultiRoleRuleIntent.ClonePackFileRead -> execute {
+                val preview = runCatching { importClonePack.preview(intent.text) }.getOrNull()
+                if (preview == null || preview.isEmpty) {
+                    pendingClonePack = null
+                    _uiState.update { it.copy(clonePackPreview = null) }
+                    _effects.tryEmit(
+                        MultiRoleRuleEffect.ShowToast(
+                            context.getString(R.string.cast_import_clone_pack_empty)
+                        )
+                    )
+                    return@execute
+                }
+                pendingClonePack = preview
+                _uiState.update {
+                    it.copy(
+                        clonePackPreview = ClonePackPreviewUi(
+                            engineCount = preview.engineCount,
+                            voiceCount = preview.voiceCount,
+                            narratorCount = preview.narratorCount,
+                            untaggedCount = preview.untaggedCount,
+                            poolCounts = preview.poolCounts.map { pool ->
+                                ClonePoolCountUi(pool.name, pool.count)
+                            }.toImmutableList(),
+                        )
+                    )
+                }
+            }
+
+            MultiRoleRuleIntent.DismissClonePackImport -> {
+                pendingClonePack = null
+                _uiState.update { it.copy(clonePackPreview = null) }
+            }
+
+            MultiRoleRuleIntent.ConfirmClonePackImport -> execute {
+                val preview = pendingClonePack
+                pendingClonePack = null
+                _uiState.update { it.copy(clonePackPreview = null) }
+                if (preview == null) return@execute
+                val result = runCatching { importClonePack.apply(preview) }.getOrNull()
+                refreshPools()
+                _effects.tryEmit(
+                    MultiRoleRuleEffect.ShowToast(
+                        if (result == null) {
+                            context.getString(R.string.cast_import_clone_pack_failed)
+                        } else {
+                            context.getString(
+                                R.string.cast_import_clone_pack_result,
+                                result.engineCount,
+                                result.voiceCount,
+                                result.poolCounts.size,
+                            )
+                        }
+                    )
+                )
+            }
 
             is MultiRoleRuleIntent.TtsServerFileRead -> readExternalFile(
                 intent.text,

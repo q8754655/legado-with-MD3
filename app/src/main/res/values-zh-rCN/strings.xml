@@ -3321,6 +3321,13 @@
     <string name="cast_import_pools_nothing_new">文件没问题，但里面 %1$d 个声音池本机都已经有了，没有新增</string>
     <string name="cast_export_pools_done">声音池已导出</string>
     <string name="cast_export_pools_failed">导出失败</string>
+    <string name="cast_import_clone_pack">导入克隆音色包</string>
+    <string name="cast_import_clone_pack_counts">%1$d 个引擎 · %2$d 个音色 · 旁白 %3$d · 未识别特质 %4$d</string>
+    <string name="cast_import_clone_pack_pools">按特质自动归池：%1$s</string>
+    <string name="cast_import_clone_pack_hint">支持含 speakersJson 的 HTTP TTS 源 JSON。每个音色的 tags/traits（如「男」「青年」）决定它进哪个声音池（如 男青年），角色档案按池自动选音时就能用上。</string>
+    <string name="cast_import_clone_pack_result">已导入 %1$d 个引擎、%2$d 个音色，按特质归入 %3$d 个声音池</string>
+    <string name="cast_import_clone_pack_empty">文件里没有可导入的音色（需要带 speakerName/toneID 的 speakersJson）</string>
+    <string name="cast_import_clone_pack_failed">克隆音色包导入失败</string>
     <string name="cast_list_separator">、</string>
     <string name="regex_cast_rule">正则角色管理</string>
     <string name="regex_cast_rule_summary">正文命中指定文字时，换成别的音色念，或者不念改成放音效</string>

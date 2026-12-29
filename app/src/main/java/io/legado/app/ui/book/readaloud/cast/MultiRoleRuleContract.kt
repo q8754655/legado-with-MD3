@@ -122,6 +122,8 @@ data class MultiRoleRuleUiState(
      * 猜错就会把音色挂到没装的那个引擎上，整池都不发声。
      */
     val ttsServerEngineChoices: ImmutableList<TtsEngineChoiceUi> = persistentListOf(),
+    /** 待确认的克隆音色包导入（非空 = 确认对话框打开中）。 */
+    val clonePackPreview: ClonePackPreviewUi? = null,
 ) : CastPoolView
 
 /** 导入确认页上的一个引擎候选：[packageName] 落库用，[label] 给人看。 */
@@ -145,6 +147,19 @@ data class TtsServerPreviewUi(
     val skippedDisabled: Int = 0,
     val source: CastImportSource = CastImportSource.TtsServer,
 )
+
+/** 克隆音色包导入确认页：音色数 + 按 traits 预分配的池统计。 */
+@Stable
+data class ClonePackPreviewUi(
+    val engineCount: Int = 0,
+    val voiceCount: Int = 0,
+    val narratorCount: Int = 0,
+    val untaggedCount: Int = 0,
+    val poolCounts: ImmutableList<ClonePoolCountUi> = persistentListOf(),
+)
+
+@Stable
+data class ClonePoolCountUi(val name: String, val count: Int)
 
 /** 外部声音池文件的来源：解析器、根分组名、默认引擎包名都按它分岔。 */
 enum class CastImportSource {
@@ -220,6 +235,11 @@ sealed interface MultiRoleRuleIntent {
     data object AskImportMultiTts : MultiRoleRuleIntent
     data object AskImportPools : MultiRoleRuleIntent
     data object AskExportPools : MultiRoleRuleIntent
+    /** 克隆音色包（HTTP TTS 源 JSON，含 speakersJson）导入：入口 → 选文件 → 确认 → 落库。 */
+    data object AskImportClonePack : MultiRoleRuleIntent
+    data class ClonePackFileRead(val text: String) : MultiRoleRuleIntent
+    data object ConfirmClonePackImport : MultiRoleRuleIntent
+    data object DismissClonePackImport : MultiRoleRuleIntent
     /** TTS Server / multitts 列表文件内容（已读成文本，解析在 VM）。 */
     data class TtsServerFileRead(val text: String) : MultiRoleRuleIntent
     data class MultiTtsFileRead(val text: String) : MultiRoleRuleIntent
@@ -236,5 +256,6 @@ sealed interface MultiRoleRuleEffect {
     data object OpenTtsServerPicker : MultiRoleRuleEffect
     data object OpenMultiTtsPicker : MultiRoleRuleEffect
     data object OpenPoolsPicker : MultiRoleRuleEffect
+    data object OpenClonePackPicker : MultiRoleRuleEffect
     data class SavePoolsTo(val fileName: String) : MultiRoleRuleEffect
 }

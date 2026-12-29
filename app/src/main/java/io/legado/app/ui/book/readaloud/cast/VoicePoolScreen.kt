@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,6 +127,11 @@ fun VoicePoolScreen(
     ) { uri ->
         uri?.let { readDocument(context, it) { onIntent(MultiRoleRuleIntent.ImportPoolsText(it)) } }
     }
+    val clonePackPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { readDocument(context, it) { onIntent(MultiRoleRuleIntent.ClonePackFileRead(it)) } }
+    }
     // multitts 给的是 zip（里面才是 voice_pool.yaml），所以不走 readDocument 的整份按文本读
     val multiTtsPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -151,6 +157,9 @@ fun VoicePoolScreen(
                     arrayOf("application/zip", "application/octet-stream", "text/plain", "*/*")
                 )
                 MultiRoleRuleEffect.OpenPoolsPicker -> poolsPicker.launch(arrayOf("application/json", "*/*"))
+                MultiRoleRuleEffect.OpenClonePackPicker -> clonePackPicker.launch(
+                    arrayOf("application/json", "text/plain", "*/*")
+                )
                 is MultiRoleRuleEffect.SavePoolsTo -> poolsExporter.launch(effect.fileName)
             }
         }
@@ -292,6 +301,10 @@ fun VoicePoolScreen(
         engineChoices = state.ttsServerEngineChoices,
         onIntent = onIntent,
     )
+    ClonePackImportDialog(
+        preview = state.clonePackPreview,
+        onIntent = onIntent,
+    )
 }
 
 /** 公共部件的动作 → 本页意图。部件本身不认识 MultiRoleRuleIntent。 */
@@ -353,6 +366,11 @@ private fun VoicePoolIoSheet(
             onClick = { send(MultiRoleRuleIntent.AskImportMultiTts) },
         )
         OptionCard(
+            icon = Icons.Default.RecordVoiceOver,
+            text = stringResource(R.string.cast_import_clone_pack),
+            onClick = { send(MultiRoleRuleIntent.AskImportClonePack) },
+        )
+        OptionCard(
             icon = Icons.Default.FolderOpen,
             text = stringResource(R.string.cast_import_pools),
             onClick = { send(MultiRoleRuleIntent.AskImportPools) },
@@ -363,6 +381,59 @@ private fun VoicePoolIoSheet(
             onClick = { send(MultiRoleRuleIntent.AskExportPools) },
         )
     }
+}
+
+/** 克隆音色包导入确认：音色数、按 traits 预分配的池统计，确认后才写库。 */
+@Composable
+private fun ClonePackImportDialog(
+    preview: ClonePackPreviewUi?,
+    onIntent: (MultiRoleRuleIntent) -> Unit,
+) {
+    var cached by remember { mutableStateOf(preview) }
+    if (preview != null) cached = preview
+    val current = cached ?: return
+    AppAlertDialog(
+        show = preview != null,
+        onDismissRequest = { onIntent(MultiRoleRuleIntent.DismissClonePackImport) },
+        title = stringResource(R.string.cast_import_clone_pack),
+        content = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                AppText(
+                    text = stringResource(
+                        R.string.cast_import_clone_pack_counts,
+                        current.engineCount,
+                        current.voiceCount,
+                        current.narratorCount,
+                        current.untaggedCount,
+                    ),
+                    style = LegadoTheme.typography.bodyMedium,
+                    color = LegadoTheme.colorScheme.onSurface,
+                )
+                if (current.poolCounts.isNotEmpty()) {
+                    AppText(
+                        text = stringResource(
+                            R.string.cast_import_clone_pack_pools,
+                            current.poolCounts.joinToString(" · ") { "${it.name} × ${it.count}" },
+                        ),
+                        style = LegadoTheme.typography.bodySmall,
+                        color = LegadoTheme.colorScheme.onSurface,
+                    )
+                }
+                AppText(
+                    text = stringResource(R.string.cast_import_clone_pack_hint),
+                    style = LegadoTheme.typography.bodySmall,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmText = stringResource(R.string.cast_import_confirm),
+        onConfirm = { onIntent(MultiRoleRuleIntent.ConfirmClonePackImport) },
+        dismissText = stringResource(R.string.cancel),
+        onDismiss = { onIntent(MultiRoleRuleIntent.DismissClonePackImport) },
+    )
 }
 
 /** 外部格式导入确认：先把「导什么、排除了什么」摆出来，落库要点确认。 */

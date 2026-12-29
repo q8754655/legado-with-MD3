@@ -3326,6 +3326,13 @@
     <string name="cast_import_pools_nothing_new">The file is valid, but its %1$d pool(s) already exist here — nothing was added</string>
     <string name="cast_export_pools_done">Pools exported</string>
     <string name="cast_export_pools_failed">Export failed</string>
+    <string name="cast_import_clone_pack">Import clone voice pack</string>
+    <string name="cast_import_clone_pack_counts">%1$d engine(s) · %2$d voices · %3$d narrator · %4$d without traits</string>
+    <string name="cast_import_clone_pack_pools">Pools by traits: %1$s</string>
+    <string name="cast_import_clone_pack_hint">HTTP TTS source JSON with speakersJson. Each voice's tags/traits (e.g. 男 + 青年) decide which voice pool it joins (男青年), so characters can be cast automatically.</string>
+    <string name="cast_import_clone_pack_result">Imported %1$d engine(s), %2$d voices, filed into %3$d voice pool(s) by traits</string>
+    <string name="cast_import_clone_pack_empty">No importable voices in this file (need speakersJson with speakerName and toneID)</string>
+    <string name="cast_import_clone_pack_failed">Clone voice pack import failed</string>
     <string name="cast_list_separator">, </string>
     <string name="regex_cast_rule">Regex roles</string>
     <string name="regex_cast_rule_summary">When matched text appears, read it with another voice or replace it with a sound effect</string>

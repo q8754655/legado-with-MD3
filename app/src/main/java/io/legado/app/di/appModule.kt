@@ -217,6 +217,7 @@ import io.legado.app.domain.usecase.HomeDashboardUseCase
 import io.legado.app.domain.usecase.CharacterImageSearchUseCase
 import io.legado.app.domain.usecase.IdentifyBookCharactersUseCase
 import io.legado.app.domain.usecase.ImportQidianCharactersUseCase
+import io.legado.app.domain.usecase.ImportCloneVoicePackUseCase
 import io.legado.app.domain.usecase.ImportBookshelfUseCase
 import io.legado.app.domain.usecase.PrepareChapterSpeechPlanUseCase
 import io.legado.app.domain.usecase.RefineSpeechWithAiUseCase
@@ -590,6 +591,7 @@ val appModule = module {
     singleOf(::AiTaskManager)
     singleOf(::IdentifyBookCharactersUseCase)
     singleOf(::ImportQidianCharactersUseCase)
+    singleOf(::ImportCloneVoicePackUseCase)
     singleOf(::CharacterImageSearchUseCase)
     singleOf(::GenerateChapterSummaryUseCase)
     singleOf(::CondenseChapterUseCase)

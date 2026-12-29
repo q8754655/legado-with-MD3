@@ -81,6 +81,12 @@ sealed interface BookVoiceCastingIntent {
 
     /** 按角色名匹配同名音色（克隆音色包导入后，音色名与角色名一致的一键绑定）。 */
     data object AutoMatchByName : BookVoiceCastingIntent
+
+    /**
+     * 按特质自动分配音色：用角色档案的性别/年龄段（声音池）/性格标签匹配音色池与音色
+     * traits，跳过用户已锁定的绑定；没有旁白绑定时顺带把「旁白」音色绑上。
+     */
+    data object AutoAssignByTraits : BookVoiceCastingIntent
 }
 
 sealed interface BookVoiceCastingEffect {
