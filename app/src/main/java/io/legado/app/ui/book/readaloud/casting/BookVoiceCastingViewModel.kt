@@ -175,6 +175,7 @@ class BookVoiceCastingViewModel(
             .toMutableMap()
         val now = System.currentTimeMillis()
         var matched = 0
+        var kept = 0
         var locked = 0
         var noPool = 0
         var narratorAssigned = false
@@ -240,6 +241,12 @@ class BookVoiceCastingViewModel(
                 noPool++
                 continue
             }
+            // 已经配好且音色仍在该池里：保持不动（重复点不轮换用户刚看到的分配）
+            val current = existing?.voiceId?.let(usableById::get)
+            if (current != null && poolVoices.any { it.id == current.id }) {
+                kept++
+                continue
+            }
             // 性格/标签关键词命中 traits 的优先；没人命中就整池里挑
             val charText = profile.personality + " " + profile.tagsJson
             val keywordHits = poolVoices.filter { voice ->
@@ -286,10 +293,17 @@ class BookVoiceCastingViewModel(
         }
         return buildString {
             if (matched == 0 && !narratorAssigned) {
-                append(if (noPool > 0) "没有可用声音池匹配这 $noPool 个角色" else "没有可自动分配的角色或音色")
+                append(
+                    when {
+                        kept > 0 -> "已按特质配好 $kept 个角色，无需调整"
+                        noPool > 0 -> "没有可用声音池匹配这 $noPool 个角色"
+                        else -> "没有可自动分配的角色或音色"
+                    }
+                )
             } else {
                 append("已按特质为 $matched 个角色分配音色")
                 if (narratorAssigned) append("，旁白已绑定")
+                if (kept > 0) append("，$kept 个保持不变")
             }
             if (locked > 0) append("，跳过 $locked 个已锁定")
         }
