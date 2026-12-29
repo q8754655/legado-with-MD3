@@ -239,7 +239,9 @@ object ChapterCommentRepository {
             val comments = data.arr("list").mapNotNull { el ->
                 if (!el.isJsonObject) return@mapNotNull null
                 val o = el.asJsonObject
-                val content = o.str("content").trim()
+                val content = o.str("content")
+                    .replace(Regex("\\[(?:fn|em)=\\d+]"), "")
+                    .trim()
                 if (content.isEmpty()) return@mapNotNull null
                 CommentItem(
                     id = o.str("reviewId"),
@@ -333,7 +335,7 @@ object ChapterCommentRepository {
      * 本地书与起点目录顺序对齐：起点每个分卷都会从「第一章」重新编号，不能按章节号直接查。
      * 按阅读顺序单调推进，用章节名主体做精确 / 前缀匹配，返回 本地章节 index -> (起点 chapterId, 标题)。
      */
-    private suspend fun alignLocalChapters(
+    private fun alignLocalChapters(
         book: Book,
         bookId: String,
     ): Map<Int, Pair<String, String>>? {
@@ -517,14 +519,25 @@ object ChapterCommentRepository {
 
     // ---------------- 通用解析 ----------------
 
-    /** 把章节正文切成段落（用于给段评显示对应原文）。 */
+    /**
+     * 把章节正文切成段落（用于给段评显示对应原文）。
+     * 章节缓存多为纯文本（\r\n 分段），也有 HTML 源；按段落顺序保留 1:1 对应，
+     * 不能先 collapse 空白，否则段落序号会全部错位。
+     */
     fun splitParagraphs(content: String?): List<String> {
         if (content.isNullOrBlank()) return emptyList()
         val doc = runCatching { Jsoup.parse(content) }.getOrNull()
-        val pList = doc?.select("p")?.map { it.text().trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val pList = doc?.select("p")?.map { it.text().trim() }.orEmpty()
         if (pList.isNotEmpty()) return pList
-        val text = doc?.body()?.text() ?: content
-        return text.split(Regex("\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val plain = if (content.contains("<")) {
+            val withBreaks = content
+                .replace(Regex("(?i)<br\\s*/?>"), "\n")
+                .replace(Regex("(?i)</p\\s*>"), "\n")
+            runCatching { Jsoup.parse(withBreaks).body().wholeText() }.getOrNull() ?: content
+        } else {
+            content
+        }
+        return plain.split(Regex("\\r?\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     private fun formatTime(raw: String): String {
