@@ -1,11 +1,15 @@
 package io.legado.app.domain.usecase
 
+import android.content.Context
 import android.net.Uri
+import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import splitties.init.appCtx
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -34,11 +38,50 @@ class CharacterImageSearchUseCase {
         ): Boolean = size > 12
     }
 
+    private val gson = Gson()
+    private val hitListType = object : TypeToken<List<CharacterImageHit>>() {}.type
+    private val prefs by lazy {
+        appCtx.applicationContext.getSharedPreferences("character_image_search_cache_v1", Context.MODE_PRIVATE)
+    }
+
+    /** 结果落盘缓存：同一关键词 24 小时内不再打必应（离线和限流时也能看到上次结果）。 */
+    private fun loadPersisted(query: String): List<CharacterImageHit>? {
+        val at = prefs.getLong(KEY_PREFIX + "at_" + query, 0L)
+        if (at <= 0L || System.currentTimeMillis() - at > CACHE_TTL_MS) return null
+        val raw = prefs.getString(KEY_PREFIX + "data_" + query, null) ?: return null
+        return runCatching { gson.fromJson<List<CharacterImageHit>>(raw, hitListType) }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun persist(query: String, hits: List<CharacterImageHit>) {
+        val now = System.currentTimeMillis()
+        val index = prefs.getString(KEY_PREFIX + "index", null)
+            ?.let { runCatching { gson.fromJson<List<String>>(it, object : TypeToken<List<String>>() {}.type) }.getOrNull() }
+            .orEmpty()
+            .toMutableList()
+        index.remove(query)
+        index.add(query)
+        val editor = prefs.edit()
+        while (index.size > MAX_PERSISTED_QUERIES) {
+            val old = index.removeAt(0)
+            editor.remove(KEY_PREFIX + "data_" + old).remove(KEY_PREFIX + "at_" + old)
+        }
+        editor.putString(KEY_PREFIX + "data_" + query, gson.toJson(hits, hitListType))
+            .putLong(KEY_PREFIX + "at_" + query, now)
+            .putString(KEY_PREFIX + "index", gson.toJson(index))
+            .apply()
+    }
+
     suspend fun search(query: String, limit: Int = 36): List<CharacterImageHit> =
         withContext(Dispatchers.IO) {
             val q = query.trim()
             if (q.isEmpty()) return@withContext emptyList()
             synchronized(cache) { cache[q] }?.let { return@withContext it }
+            loadPersisted(q)?.let { persisted ->
+                synchronized(cache) { cache[q] = persisted }
+                return@withContext persisted
+            }
             val encoded = URLEncoder.encode(q, "UTF-8")
             val url =
                 "https://cn.bing.com/images/search?q=$encoded&form=HDRSC3&first=1&mkt=zh-CN"
@@ -46,6 +89,7 @@ class CharacterImageSearchUseCase {
             val hits = parseHits(html).take(limit)
             if (hits.isNotEmpty()) {
                 synchronized(cache) { cache[q] = hits }
+                persist(q, hits)
             }
             hits
         }
@@ -130,6 +174,9 @@ class CharacterImageSearchUseCase {
         .replace("&amp;", "&")
 
     companion object {
+        private const val KEY_PREFIX = "cis_"
+        private const val MAX_PERSISTED_QUERIES = 40
+        private const val CACHE_TTL_MS = 24L * 60 * 60 * 1000
         private const val UA_DESKTOP =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         private val TAG = Regex("""<a[^>]*?class="iusc"[^>]*>""")

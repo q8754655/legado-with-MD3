@@ -20,6 +20,9 @@ data class BookCharacterProfile(
     val aliasesJson: String = "[]",
     val avatarUri: String? = null,
     val tagsJson: String = "[]",
+    /** 角色属性行（多个属性词，JSON 数组）：如「冷静」「毒舌」「剑修」，详情页可编辑、搜图默认关键词会带上。 */
+    @ColumnInfo(defaultValue = "")
+    val traitsJson: String = "[]",
     val role: String = "",
     @ColumnInfo(defaultValue = "unknown")
     val voiceGender: String = VOICE_GENDER_UNKNOWN,

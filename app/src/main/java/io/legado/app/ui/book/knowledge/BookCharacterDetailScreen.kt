@@ -190,6 +190,13 @@ private fun CharacterDetailContent(
             onRemoveTag = { onIntent(CharacterDetailIntent.RemoveTag(it)) },
             showCloseIcon = true,
         )
+        KnowledgeFlowTagEditor(
+            title = "角色属性",
+            tags = state.traits,
+            onAddTag = { onIntent(CharacterDetailIntent.AddTrait(it)) },
+            onRemoveTag = { onIntent(CharacterDetailIntent.RemoveTrait(it)) },
+            showCloseIcon = true,
+        )
         KnowledgeEditFieldCard(
             label = stringResource(R.string.character_personality),
             value = state.personality,

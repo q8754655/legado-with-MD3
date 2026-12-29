@@ -76,6 +76,24 @@ class BookCharacterDetailViewModel(
                     .toImmutableList())
             }
 
+            is CharacterDetailIntent.SetTraitInput -> _uiState.update { it.copy(traitInput = intent.value) }
+            is CharacterDetailIntent.AddTrait -> {
+                val trait = intent.trait.trim()
+                if (trait.isNotBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            traits = (it.traits + trait).distinct().toImmutableList(),
+                            traitInput = "",
+                        )
+                    }
+                }
+            }
+
+            is CharacterDetailIntent.RemoveTrait -> _uiState.update {
+                it.copy(traits = it.traits.filterIndexed { index, _ -> index != intent.index }
+                    .toImmutableList())
+            }
+
             is CharacterDetailIntent.SetRole -> _uiState.update { it.copy(role = intent.value) }
             is CharacterDetailIntent.SetVoiceGender -> _uiState.update { it.copy(voiceGender = intent.value) }
             is CharacterDetailIntent.SetVoicePool -> _uiState.update { it.copy(voicePool = intent.value) }
@@ -121,6 +139,7 @@ class BookCharacterDetailViewModel(
                         aliasesText = profile?.aliasesJson.toAliasesText(),
                         avatarUri = profile?.avatarUri.orEmpty(),
                         tags = profile?.tagsJson.toTagList(),
+                        traits = profile?.traitsJson.toTagList(),
                         role = profile?.role.orEmpty(),
                         voiceGender = profile?.voiceGender
                             ?: BookCharacterProfile.VOICE_GENDER_UNKNOWN,
@@ -183,6 +202,7 @@ class BookCharacterDetailViewModel(
                     aliasesJson = state.aliasesText.toAliasesJson(),
                     avatarUri = state.avatarUri.trim().takeIf { it.isNotBlank() },
                     tagsJson = state.tags.toTagsJson(),
+                    traitsJson = state.traits.toTagsJson(),
                     role = state.role,
                     voiceGender = state.voiceGender,
                     voiceAgeBand = state.voicePool,

@@ -52,6 +52,8 @@ fun CharacterAvatarSourceSheet(
     onAiGenerate: (() -> Unit)? = null,
     /** 搜图的默认关键词（一般是角色名），可再手动改成「角色名 + 演员」等。 */
     searchName: String? = null,
+    /** 角色标签 / 属性，用于给搜图默认关键词补词（有则拼前两个词，无则用「演员 写真」）。 */
+    searchTags: List<String> = emptyList(),
     /** 搜图选中并下载到本地缓存后的 file:// URI，调用点拿去贴进裁剪弹窗即可。 */
     onPickSearchImage: ((String) -> Unit)? = null,
 ) {
@@ -120,6 +122,7 @@ fun CharacterAvatarSourceSheet(
         CharacterImageSearchDialog(
             show = true,
             initialQuery = searchName.orEmpty(),
+            initialTags = searchTags,
             onDismissRequest = { searchOpen = false },
             onPickImage = { uri ->
                 searchOpen = false

@@ -150,6 +150,7 @@ internal fun ReaderCharacterQuickCard(
                     else -> {
                         val p = profile!!
                         val tags = remember(p.tagsJson) { p.characterTags() }
+                        val traits = remember(p.traitsJson) { p.characterTraits() }
                         val aliases = remember(p.aliasesJson) { p.characterAliases() }
                         val roleText = p.roleLabelRes()?.let { stringResource(it) }.orEmpty()
                         CharacterCardContent(
@@ -157,6 +158,7 @@ internal fun ReaderCharacterQuickCard(
                             roleText = roleText,
                             aliases = aliases,
                             tags = tags,
+                            traits = traits,
                             onDismiss = onDismiss,
                             onOpenAll = onOpenAll,
                             onOpenDetail = { showDetail = true },
@@ -186,6 +188,7 @@ private fun CharacterCardContent(
     roleText: String,
     aliases: List<String>,
     tags: List<String>,
+    traits: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onOpenAll: () -> Unit,
     onOpenDetail: () -> Unit,
@@ -265,6 +268,16 @@ private fun CharacterCardContent(
                     tint = LegadoTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        if (traits.isNotEmpty()) {
+            // 角色属性行：标签之上单独一行，只读展示（编辑在完整档案里）。
+            AppText(
+                text = "属性：" + traits.take(5).joinToString(" · "),
+                style = LegadoTheme.typography.labelMedium,
+                color = LegadoTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (tags.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

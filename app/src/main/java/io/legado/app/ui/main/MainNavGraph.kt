@@ -1720,6 +1720,7 @@ fun MainActivity.mainEntryProvider(
                 pendingAvatarUri = state.avatarUri
             },
             searchName = state.name,
+            searchTags = state.tags + state.traits,
             onPickSearchImage = { uri ->
                 showAvatarSource = false
                 pendingAvatarUri = uri

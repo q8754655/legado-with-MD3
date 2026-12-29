@@ -30,6 +30,12 @@ fun BookCharacterProfile.characterTags(): List<String> =
         .map(String::trim)
         .filter(String::isNotBlank)
 
+/** 角色属性行（traitsJson）：老数据迁移后是空串，解析失败按空列表处理。 */
+fun BookCharacterProfile.characterTraits(): List<String> =
+    GSON.fromJsonArray<String>(traitsJson).getOrNull().orEmpty()
+        .map(String::trim)
+        .filter(String::isNotBlank)
+
 fun BookCharacterProfile.isLeadRole(): Boolean =
     role == BookCharacterProfile.ROLE_MALE_LEAD || role == BookCharacterProfile.ROLE_FEMALE_LEAD
 

@@ -138,7 +138,7 @@ val appDb by lazy {
 }
 
 @Database(
-    version = 138,
+    version = 139,
     exportSchema = true,
     entities = [Book::class, BookSeries::class, BookGroup::class, BookSource::class, BookChapter::class,
         ReplaceRule::class, SearchBook::class, SearchKeyword::class, Cookie::class,

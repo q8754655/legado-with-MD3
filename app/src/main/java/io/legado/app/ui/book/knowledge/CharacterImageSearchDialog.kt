@@ -59,6 +59,7 @@ import java.io.File
 fun CharacterImageSearchDialog(
     show: Boolean,
     initialQuery: String,
+    initialTags: List<String> = emptyList(),
     onDismissRequest: () -> Unit,
     onPickImage: (String) -> Unit,
 ) {
@@ -68,7 +69,10 @@ fun CharacterImageSearchDialog(
     val scope = rememberCoroutineScope()
     val searchUseCase: CharacterImageSearchUseCase = koinInject()
 
-    var query by remember { mutableStateOf(initialQuery.trim()) }
+    val defaultQuery = remember(initialQuery, initialTags) {
+        buildCharacterImageDefaultQuery(initialQuery, initialTags)
+    }
+    var query by remember(initialQuery, initialTags) { mutableStateOf(defaultQuery) }
     var hits by remember { mutableStateOf<List<CharacterImageHit>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
@@ -282,3 +286,25 @@ private fun ImageHitCell(
         }
     }
 }
+
+/**
+ * 搜图默认关键词：有角色标签/属性时拼上最有辨识度的前两个词（「韩立 剑修 冷峻」），
+ * 没有时补「演员 写真」偏向真人形象照。用户仍可在输入框里手动改。
+ */
+internal fun buildCharacterImageDefaultQuery(name: String, tags: List<String>): String {
+    val n = name.trim()
+    if (n.isEmpty()) return ""
+    val words = tags.asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it != n && it.length in 2..8 }
+        .filterNot { it in IMAGE_SEARCH_STOP_TAGS }
+        .distinct()
+        .take(2)
+        .toList()
+    return if (words.isNotEmpty()) "$n ${words.joinToString(" ")}" else "$n 演员 写真"
+}
+
+private val IMAGE_SEARCH_STOP_TAGS = setOf(
+    "男主", "女主", "男配", "女配", "主角", "配角", "龙套", "路人", "未知", "重要配角",
+    "男性", "女性", "男", "女",
+)

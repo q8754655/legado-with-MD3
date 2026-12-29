@@ -468,6 +468,7 @@ fun ReaderCharacterDock(
                 runAiGenerate(sheetProfile)
             },
             searchName = sheetProfile.name,
+            searchTags = sheetProfile.characterTags() + sheetProfile.characterTraits(),
             onPickSearchImage = { uri ->
                 avatarSheetFor = null
                 avatarActionTarget = sheetProfile
@@ -704,6 +705,7 @@ internal fun ReaderCharacterDetailDialog(
             pendingAvatarUri = state.avatarUri
         },
         searchName = state.name,
+        searchTags = state.tags + state.traits,
         onPickSearchImage = { uri ->
             showAvatarSource = false
             pendingAvatarUri = uri

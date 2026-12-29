@@ -15,6 +15,9 @@ data class CharacterDetailUiState(
     val avatarUri: String = "",
     val tags: ImmutableList<String> = persistentListOf(),
     val tagInput: String = "",
+    /** 角色属性行（traitsJson）：冷静 / 毒舌 / 剑修 之类的短词。 */
+    val traits: ImmutableList<String> = persistentListOf(),
+    val traitInput: String = "",
     val role: String = "",
     val voiceGender: String = "unknown",
     /** 声音池名，存放在人物档案的 voiceAgeBand 列里；空 = 未分配。 */
@@ -50,6 +53,9 @@ sealed interface CharacterDetailIntent {
     data class SetTagInput(val value: String) : CharacterDetailIntent
     data class AddTag(val tag: String) : CharacterDetailIntent
     data class RemoveTag(val index: Int) : CharacterDetailIntent
+    data class SetTraitInput(val value: String) : CharacterDetailIntent
+    data class AddTrait(val trait: String) : CharacterDetailIntent
+    data class RemoveTrait(val index: Int) : CharacterDetailIntent
     data class SetRole(val value: String) : CharacterDetailIntent
     data class SetVoiceGender(val value: String) : CharacterDetailIntent
     data class SetVoicePool(val value: String) : CharacterDetailIntent

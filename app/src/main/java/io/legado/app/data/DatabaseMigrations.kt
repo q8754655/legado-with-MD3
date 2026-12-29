@@ -22,7 +22,41 @@ object DatabaseMigrations {
             migration_39_40, migration_40_41, migration_41_42, migration_42_43,
             migration_82_83, migration_98_99, migration_99_100,
             migration_102_103, migration_123_124, migration_124_125, migration_127_128,
+            migration_138_139,
         )
+    }
+
+    /**
+     * 138 → 139：
+     * 1. `book_character_profiles` 新增 `traitsJson`（角色属性行，JSON 字符串数组，默认空串）。
+     * 2. 旧 epub 目录自愈：build99 之前解析坏掉的本地 epub，目录里会留下大量
+     *    `epub-toc://N` 的叶子章节（只有标题页、没有正文）。把这些书的章节清掉并把
+     *    `totalChapterNum` 置 0，下次打开阅读器会自动走 `loadChapterListAwait` 用新解析器重建目录。
+     *    只清「叶子 epub-toc 行 ≥ 3 且标题像章节（含「章」）」的书，真正的卷容器（有子章节）不动。
+     */
+    private val migration_138_139 = object : Migration(138, 139) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `book_character_profiles` ADD COLUMN `traitsJson` TEXT NOT NULL DEFAULT ''"
+            )
+            db.execSQL(
+                """CREATE TEMP TABLE IF NOT EXISTS `_legacy_epub_books` AS
+                SELECT DISTINCT c.bookUrl AS bookUrl FROM chapters c
+                WHERE c.url LIKE 'epub-toc://%' AND c.title LIKE '%章%'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM chapters d
+                      WHERE d.bookUrl = c.bookUrl AND d.url LIKE c.url || '/%'
+                  )
+                GROUP BY c.bookUrl HAVING COUNT(*) >= 3"""
+            )
+            db.execSQL(
+                "DELETE FROM chapters WHERE bookUrl IN (SELECT bookUrl FROM `_legacy_epub_books`)"
+            )
+            db.execSQL(
+                "UPDATE books SET totalChapterNum = 0 WHERE bookUrl IN (SELECT bookUrl FROM `_legacy_epub_books`)"
+            )
+            db.execSQL("DROP TABLE IF EXISTS `_legacy_epub_books`")
+        }
     }
 
     /**
