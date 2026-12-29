@@ -2,8 +2,10 @@ package io.legado.app.model.chaptercomment
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.help.book.BookHelp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -58,6 +60,7 @@ object ChapterCommentRepository {
         val qidianBookId: String = "",
         val chapterTitle: String = "",
         val localBook: Boolean = false,
+        val paragraphs: List<String> = emptyList(),
     )
 
     private data class CacheEntry(val at: Long, val result: Result)
@@ -94,6 +97,16 @@ object ChapterCommentRepository {
         .followRedirects(true)
         .build()
 
+    /**
+     * 按章节索引加载本章说（供 UI 调用，DAO / 正文读取都收在数据层，避免 UI 直连数据库）。
+     */
+    suspend fun loadAt(book: Book, chapterIndex: Int): Result = withContext(Dispatchers.IO) {
+        val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
+            ?: return@withContext Result(ok = false, message = "未找到当前章节")
+        val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        load(book, chapter, content)
+    }
+
     suspend fun load(book: Book, chapter: BookChapter, chapterContent: String?): Result =
         withContext(Dispatchers.IO) {
             val key = "${book.bookUrl}|${chapter.index}"
@@ -101,10 +114,12 @@ object ChapterCommentRepository {
             if (cached != null && System.currentTimeMillis() - cached.at < CACHE_TTL_MS) {
                 return@withContext cached.result
             }
+            val paragraphs = splitParagraphs(chapterContent)
             val result = runCatching { fetch(book, chapter, chapterContent) }
                 .getOrElse { e ->
                     Result(ok = false, message = "本章说获取失败：${e.localizedMessage ?: "网络异常"}")
                 }
+                .copy(paragraphs = paragraphs)
             if (cache.size >= CACHE_MAX) {
                 val oldest = cache.entries.minByOrNull { it.value.at }?.key
                 if (oldest != null) cache.remove(oldest)

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,16 +29,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
-import io.legado.app.help.book.BookHelp
 import io.legado.app.model.chaptercomment.ChapterCommentRepository
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.button.series.SmallTonalButton
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.text.AppText
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * 本章说面板：展示当前章节的章评 / 段评。
@@ -56,25 +51,13 @@ fun ChapterCommentSheet(
 ) {
     var loading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<ChapterCommentRepository.Result?>(null) }
-    var paragraphs by remember { mutableStateOf<List<String>>(emptyList()) }
     var retry by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(show, book.bookUrl, chapterIndex, retry) {
         if (!show) return@LaunchedEffect
         loading = true
         result = null
-        val loaded = withContext(Dispatchers.IO) {
-            val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
-            if (chapter == null) {
-                null to emptyList<String>()
-            } else {
-                val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-                ChapterCommentRepository.load(book, chapter, content) to
-                    ChapterCommentRepository.splitParagraphs(content)
-            }
-        }
-        result = loaded.first
-        paragraphs = loaded.second
+        result = ChapterCommentRepository.loadAt(book, chapterIndex)
         loading = false
     }
 
@@ -117,7 +100,7 @@ fun ChapterCommentSheet(
                     Spacer(Modifier.height(12.dp))
                     val data = result
                     if (data != null && (data.images.isNotEmpty() || data.groups.isNotEmpty())) {
-                        CommentContentBody(data = data, paragraphs = paragraphs)
+                        CommentContentBody(data = data)
                     } else {
                         SmallTonalButton(
                             onClick = { retry++ },
@@ -128,24 +111,21 @@ fun ChapterCommentSheet(
             }
 
             else -> {
-                CommentContentBody(data = result!!, paragraphs = paragraphs)
+                CommentContentBody(data = result!!)
             }
         }
     }
 }
 
 @Composable
-private fun CommentContentBody(
-    data: ChapterCommentRepository.Result,
-    paragraphs: List<String>,
-) {
+private fun CommentContentBody(data: ChapterCommentRepository.Result) {
     val rows = remember(data) {
         buildList<Any> {
             add(HeaderRow(data))
             if (data.images.isNotEmpty()) add(ImageRow(data.images))
             data.groups.forEach { group ->
                 add(GroupHeader(group.paragraphIndex, group.count))
-                val quote = quoteFor(group.paragraphIndex, paragraphs)
+                val quote = quoteFor(group.paragraphIndex, data.paragraphs)
                 if (quote.isNotBlank()) add(QuoteRow(group.paragraphIndex, quote))
                 group.comments.forEach { c ->
                     add(CommentRow(c))
