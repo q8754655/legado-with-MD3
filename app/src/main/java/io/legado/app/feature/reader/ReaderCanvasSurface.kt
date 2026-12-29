@@ -1600,12 +1600,6 @@ fun ReaderCanvasSurface(
                     // 松手前可能发生的窗口替换干扰。
                     val hitPage = downPlacement?.page
                     val hitElement = hitPage?.elementAt(down.position.x, downPageY)
-                    android.util.Log.d(
-                        "ReaderHit",
-                        "tap=(${down.position.x.toInt()},${down.position.y.toInt()}) pageY=${downPageY.toInt()} " +
-                            "hit=${hitElement?.javaClass?.simpleName} page=${hitPage?.id?.chapterIndex}/${hitPage?.id?.pageIndex} " +
-                            "bubbles=${hitPage?.elements?.filterIsInstance<ReaderElement.ParagraphComment>()?.joinToString(";") { "${it.paragraphIndex}:${it.count}@[${it.bounds.left.toInt()},${it.bounds.top.toInt()},${it.bounds.right.toInt()},${it.bounds.bottom.toInt()}]" }}",
-                    )
                     val elementHandled = if (
                         hitPage != null && hitElement is ReaderElement.Text &&
                         hitElement.markingId != null

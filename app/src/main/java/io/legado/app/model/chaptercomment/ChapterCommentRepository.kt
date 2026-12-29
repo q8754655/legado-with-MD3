@@ -6,7 +6,6 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.book.BookHelp
-import io.legado.app.help.book.isLocal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -153,14 +152,11 @@ object ChapterCommentRepository {
         }
         val result: Map<Int, Int> = try {
             val target = resolveTarget(book, chapter)
-            android.util.Log.d("CmtDiag", "counts key=$key local=${book.isLocal} target=${target?.bookId}/${target?.chapterId}/${target?.local} align=${alignCache[book.bookUrl + "|" + target?.bookId]?.size}")
-            if (target == null) emptyMap() else {
+            if (target == null) {
+                emptyMap()
+            } else {
                 val data = qidianSummary(target)
-                if (data == null) {
-                    android.util.Log.d("CmtDiag", "counts summary null key=$key")
-                    emptyMap()
-                } else if (data.int("enableReview") == 0) {
-                    android.util.Log.d("CmtDiag", "counts enableReview=0 key=$key")
+                if (data == null || data.int("enableReview") == 0) {
                     emptyMap()
                 } else {
                     val map = HashMap<Int, Int>()
@@ -171,12 +167,10 @@ object ChapterCommentRepository {
                         val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
                         if (pid > 0 && count > 0) map[pid] = count
                     }
-                    android.util.Log.d("CmtDiag", "counts ok key=$key size=${map.size} sample=${map.entries.take(5)}")
                     map
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.d("CmtDiag", "counts fail key=$key err=${e.javaClass.simpleName}:${e.message}")
             // 网络/解析异常不落缓存：下次进入该章还能重试，不能把一次失败钉死 10 分钟无气泡。
             return@withContext emptyMap()
         }

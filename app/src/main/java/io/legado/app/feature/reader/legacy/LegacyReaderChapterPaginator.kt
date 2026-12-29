@@ -270,7 +270,6 @@ object LegacyReaderChapterPaginator {
             block is ReaderChapterSourceBlock.Paragraph &&
                 block.items.any { it is ReaderChapterInlineSource.ParagraphComment }
         }
-        android.util.Log.d("CmtDiag", "paginate ch=${chapter.index} srcCh=${source.chapterIndex} commentEnabled=$commentEnabled blocks=${source.blocks.size}")
         val commentLabelPaint = if (commentEnabled) android.graphics.Paint(bodyPaint).apply {
             textSize = bodyPaint.textSize * ParagraphCommentGeometry.TEXT_SCALE
         } else null
