@@ -1386,6 +1386,8 @@ sealed interface ReadBookSheet {
     data object TextProcessing : ReadBookSheet
     data object ContentEdit : ReadBookSheet
     data object ChapterSummary : ReadBookSheet
+    /** 本章说（章评 / 段评）面板。 */
+    data object ChapterComments : ReadBookSheet
     /** AI 浓缩灌水章节面板（比例选择 / 进度 / 重新生成）。 */
     data object AiCondense : ReadBookSheet
     /** AI 前情回顾面板。 */

@@ -1,0 +1,467 @@
+package io.legado.app.model.chaptercomment
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * 本章说（段评 / 章评）抓取。
+ *
+ * 目前接入：起点（m.qidian.com 的 reviewsummary4m / reviewlist4m，匿名可读，VIP 章同样可读）。
+ * 本地同名书：按书名 + 作者在起点搜书页找 bookId，再按章节名匹配目录，段落评论按段落序号对齐。
+ * 其他站点（番茄需设备签名、刺猬猫需登录 token、飞卢网页只有整本书评）后续再扩展。
+ */
+object ChapterCommentRepository {
+
+    data class CommentItem(
+        val id: String,
+        val paragraphIndex: Int,
+        val nickName: String,
+        val avatar: String,
+        val content: String,
+        val likeCount: Int,
+        val time: String,
+        val quoteContent: String,
+    )
+
+    data class ParagraphGroup(
+        val paragraphIndex: Int,
+        val count: Int,
+        val comments: List<CommentItem>,
+    )
+
+    data class Result(
+        val ok: Boolean,
+        val site: String = "",
+        val message: String = "",
+        val total: Int = 0,
+        val groups: List<ParagraphGroup> = emptyList(),
+        val images: List<String> = emptyList(),
+        val qidianBookId: String = "",
+        val chapterTitle: String = "",
+        val localBook: Boolean = false,
+    )
+
+    private data class CacheEntry(val at: Long, val result: Result)
+
+    private const val CACHE_TTL_MS = 10 * 60 * 1000L
+    private const val CACHE_MAX = 40
+    private const val UA_MOBILE =
+        "Mozilla/5.0 (Linux; Android 14; 23116PN5BC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    private val PAGE_CONTEXT =
+        Regex("""vite-plugin-ssr_pageContext"\s+type="application/json">([\s\S]*?)</script>""")
+    private val DATE_FORMAT = SimpleDateFormat("MM-dd", Locale.CHINA)
+
+    private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val bookIdCache = ConcurrentHashMap<String, String>()
+
+    private val cookieJar = object : CookieJar {
+        private val store = HashMap<String, MutableList<Cookie>>()
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            val list = store.getOrPut(url.host) { mutableListOf() }
+            cookies.forEach { c ->
+                list.removeAll { it.name == c.name }
+                list.add(c)
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            store[url.host].orEmpty().filter { it.expiresAt > System.currentTimeMillis() }
+    }
+
+    private val client = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    suspend fun load(book: Book, chapter: BookChapter, chapterContent: String?): Result =
+        withContext(Dispatchers.IO) {
+            val key = "${book.bookUrl}|${chapter.index}"
+            val cached = cache[key]
+            if (cached != null && System.currentTimeMillis() - cached.at < CACHE_TTL_MS) {
+                return@withContext cached.result
+            }
+            val result = runCatching { fetch(book, chapter, chapterContent) }
+                .getOrElse { e ->
+                    Result(ok = false, message = "本章说获取失败：${e.localizedMessage ?: "网络异常"}")
+                }
+            if (cache.size >= CACHE_MAX) {
+                val oldest = cache.entries.minByOrNull { it.value.at }?.key
+                if (oldest != null) cache.remove(oldest)
+            }
+            cache[key] = CacheEntry(System.currentTimeMillis(), result)
+            result
+        }
+
+    private fun fetch(book: Book, chapter: BookChapter, chapterContent: String?): Result {
+        val onlineBookId = qidianBookIdFromUrl(book.bookUrl)
+        if (onlineBookId != null) {
+            val chapterId = qidianChapterIdFromUrl(chapter.url)
+                ?: return Result(ok = false, site = "起点", message = "无法识别起点章节 ID")
+            return fetchQidian(onlineBookId, chapterId, chapterContent, book, local = false, chapter = chapter)
+        }
+        // 本地书：按书名 + 作者匹配起点同名书
+        if (!book.bookUrl.startsWith("http", ignoreCase = true)) {
+            val matchedBookId = bookIdCache[book.bookUrl]
+                ?: searchQidianBookId(book.name, book.author)?.also { bookIdCache[book.bookUrl] = it }
+                ?: return Result(
+                    ok = false,
+                    site = "起点",
+                    message = "本地书未在起点找到同名同作者的作品，无法获取本章说",
+                    localBook = true,
+                )
+            val chapterId = matchQidianChapter(matchedBookId, chapter)?.first
+                ?: return Result(
+                    ok = false,
+                    site = "起点",
+                    message = "起点目录中未匹配到本章（${chapter.title}）",
+                    qidianBookId = matchedBookId,
+                    localBook = true,
+                )
+            return fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
+        }
+        return Result(
+            ok = false,
+            message = "当前书源暂不支持本章说（已支持：起点；番茄/刺猬猫/飞卢待接入）",
+        )
+    }
+
+    // ---------------- 起点 ----------------
+
+    private fun qidianBookIdFromUrl(url: String): String? {
+        if (!url.contains("qidian.com", ignoreCase = true)) return null
+        val patterns = listOf(
+            Regex("""qidian\.com/(?:book|info|chapter)/(\d{5,})"""),
+            Regex("""[?&]bookId=(\d{5,})"""),
+        )
+        return patterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
+    }
+
+    private fun qidianChapterIdFromUrl(url: String): String? {
+        if (url.isBlank()) return null
+        val patterns = listOf(
+            Regex("""chapter/\d+/(\d{5,})"""),
+            Regex("""[?&]cid=(\d{5,})"""),
+            Regex("""/(\d{6,})/?$"""),
+        )
+        return patterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
+    }
+
+    private fun fetchQidian(
+        bookId: String,
+        chapterId: String,
+        chapterContent: String?,
+        book: Book,
+        local: Boolean,
+        chapter: BookChapter,
+    ): Result {
+        val csrf = ensureQidianCsrf(bookId)
+        val referer = "https://m.qidian.com/chapter/$bookId/$chapterId/"
+        val summaryUrl =
+            "https://m.qidian.com/webcommon/chapterreview/reviewsummary4m?bookId=$bookId&chapterId=$chapterId&_csrfToken=$csrf"
+        val summaryJson = getQidianJson(summaryUrl, referer)
+        val summaryData = summaryJson.obj("data")
+            ?: return Result(ok = false, site = "起点", message = "起点本章说接口无数据", qidianBookId = bookId, localBook = local)
+        if (summaryData.int("enableReview") == 0) {
+            return Result(
+                ok = false,
+                site = "起点",
+                message = "本章未开启本章说",
+                qidianBookId = bookId,
+                localBook = local,
+            )
+        }
+        val total = summaryData.int("total")
+        data class Segment(val paragraphId: Int, val count: Int)
+        val segments = summaryData.arr("list").mapNotNull { el ->
+            if (!el.isJsonObject) return@mapNotNull null
+            val o = el.asJsonObject
+            val pid = o.int("paragraphId")
+            val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
+            if (count <= 0) null else Segment(pid, count)
+        }
+        // 段落评论优先展示多的段落；-1 为章评，永远保留
+        val targets = segments
+            .filter { it.paragraphId == -1 || it.paragraphId > 0 }
+            .sortedWith(compareByDescending<Segment> { it.paragraphId == -1 }.thenByDescending { it.count })
+            .take(12)
+        val paragraphs = splitParagraphs(chapterContent)
+        val groups = mutableListOf<ParagraphGroup>()
+
+        // 本地书：取正版章节页的插图（仅免费可读章节）
+        val images = if (local) extractQidianImages(bookId, chapterId) else emptyList()
+
+        for (seg in targets) {
+            val listUrl =
+                "https://m.qidian.com/webcommon/chapterreview/reviewlist4m?bookId=$bookId&chapterId=$chapterId&paragraphId=${seg.paragraphId}&page=1&_csrfToken=$csrf"
+            val json = runCatching { getQidianJson(listUrl, referer) }.getOrNull() ?: continue
+            val data = json.obj("data") ?: continue
+            val comments = data.arr("list").mapNotNull { el ->
+                if (!el.isJsonObject) return@mapNotNull null
+                val o = el.asJsonObject
+                val content = o.str("content").trim()
+                if (content.isEmpty()) return@mapNotNull null
+                CommentItem(
+                    id = o.str("reviewId"),
+                    paragraphIndex = seg.paragraphId,
+                    nickName = o.str("nickName").ifBlank { "书友" },
+                    avatar = o.str("avatar"),
+                    content = content,
+                    likeCount = o.int("likeCount"),
+                    time = formatTime(o.str("createTime")),
+                    quoteContent = o.str("quoteContent"),
+                )
+            }
+            if (comments.isNotEmpty()) {
+                groups.add(ParagraphGroup(seg.paragraphId, seg.count, comments))
+            }
+        }
+        val message = if (groups.isEmpty()) "本章暂无本章说" else ""
+        return Result(
+            ok = groups.isNotEmpty(),
+            site = "起点",
+            message = message,
+            total = total,
+            groups = groups,
+            images = images,
+            qidianBookId = bookId,
+            chapterTitle = chapter.title,
+            localBook = local,
+        )
+    }
+
+    private fun ensureQidianCsrf(bookId: String): String {
+        val base = "https://m.qidian.com/".toHttpUrlOrNull()!!
+        cookieJar.loadForRequest(base).firstOrNull { it.name == "_csrfToken" }?.value
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        // 访问书籍页拿 _csrfToken cookie（匿名即可）
+        runCatching {
+            val req = Request.Builder()
+                .url("https://m.qidian.com/book/$bookId/")
+                .header("User-Agent", UA_MOBILE)
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .build()
+            client.newCall(req).execute().use { resp -> resp.body?.string() }
+        }
+        return cookieJar.loadForRequest(base).firstOrNull { it.name == "_csrfToken" }?.value.orEmpty()
+    }
+
+    private fun getQidianJson(url: String, referer: String): JsonObject {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA_MOBILE)
+            .header("Referer", referer)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+                ?: error("起点接口返回非 JSON（HTTP ${resp.code}）")
+            val code = root.get("code")?.let { runCatching { it.asInt }.getOrNull() } ?: -1
+            if (code != 0) {
+                val msg = root.str("msg").ifBlank { "code=$code" }
+                error("起点接口错误：$msg")
+            }
+            return root
+        }
+    }
+
+    /** 本地书匹配起点章节：优先按章节名，其次按目录位置。返回 chapterId 与标题。 */
+    private fun matchQidianChapter(bookId: String, chapter: BookChapter): Pair<String, String>? {
+        val chapters = runCatching { qidianChapterList(bookId) }.getOrNull().orEmpty()
+        if (chapters.isEmpty()) return null
+        val localTitle = chapter.title.trim()
+        val normLocal = normalizeTitle(localTitle)
+        if (normLocal.isNotBlank()) {
+            chapters.firstOrNull { normalizeTitle(it.second) == normLocal }?.let { return it.first to it.second }
+            chapters.firstOrNull { (_, t) ->
+                val n = normalizeTitle(t)
+                n.length >= 4 && normLocal.length >= 4 && (n.contains(normLocal) || normLocal.contains(n))
+            }?.let { return it.first to it.second }
+        }
+        // 章节号匹配（"第0001章 机心" / "第一章 机心" 都能对上）
+        val localNo = parseChapterNumber(localTitle)
+        if (localNo != null) {
+            chapters.firstOrNull { parseChapterNumber(it.second) == localNo }?.let { return it.first to it.second }
+        }
+        // 位置兜底：本地目录去掉卷名后按顺序对齐
+        return chapters.getOrNull(chapter.index)
+    }
+
+    /** 提取「第XXX章/节/回」里的章节号，支持阿拉伯数字与中文数字。 */
+    private fun parseChapterNumber(title: String): Int? {
+        val m = Regex("""第\s*([0-9０-９零〇一二两三四五六七八九十百千万]+)\s*[章节回话]""").find(title)
+            ?: return null
+        val raw = m.groupValues[1].map { c ->
+            if (c in '０'..'９') ('0' + (c - '０')) else c
+        }.joinToString("")
+        raw.toIntOrNull()?.let { return it }
+        val digits = mapOf(
+            '零' to 0, '〇' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4,
+            '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9,
+        )
+        val units = mapOf('十' to 10, '百' to 100, '千' to 1000, '万' to 10000)
+        var total = 0
+        var section = 0
+        var number = 0
+        for (c in raw) {
+            val d = digits[c]
+            if (d != null) {
+                number = d
+            } else {
+                val unit = units[c] ?: continue
+                if (unit == 10000) {
+                    total = (total + section + number) * unit
+                    section = 0
+                    number = 0
+                } else {
+                    if (number == 0 && unit == 10) number = 1
+                    section += number * unit
+                    number = 0
+                }
+            }
+        }
+        val result = total + section + number
+        return if (result > 0) result else null
+    }
+
+    private fun qidianChapterList(bookId: String): List<Pair<String, String>> {
+        val csrf = ensureQidianCsrf(bookId)
+        val url = "https://m.qidian.com/majax/book/category?bookId=$bookId&_csrfToken=$csrf"
+        val root = getQidianJson(url, "https://m.qidian.com/book/$bookId/")
+        val vs = root.obj("data")?.arr("vs") ?: return emptyList()
+        val list = mutableListOf<Pair<String, String>>()
+        vs.forEach { v ->
+            if (v.isJsonObject) {
+                v.asJsonObject.arr("cs").forEach { c ->
+                    if (c.isJsonObject) {
+                        val o = c.asJsonObject
+                        val id = o.str("id")
+                        if (id.isNotBlank()) list.add(id to o.str("cN"))
+                    }
+                }
+            }
+        }
+        return list
+    }
+
+    private fun extractQidianImages(bookId: String, chapterId: String): List<String> {
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://m.qidian.com/chapter/$bookId/$chapterId/")
+                .header("User-Agent", UA_MOBILE)
+                .header("Referer", "https://m.qidian.com/book/$bookId/")
+                .build()
+            val html = client.newCall(req).execute().use { it.body?.string().orEmpty() }
+            val main = Jsoup.parse(html).selectFirst("main#c-$chapterId") ?: return emptyList()
+            main.select("img").mapNotNull { img ->
+                val src = img.absUrl("src").ifBlank { img.attr("src") }
+                if (src.startsWith("http", ignoreCase = true) &&
+                    !src.contains("qidian.com") && !src.contains("yuewen.com") &&
+                    !src.contains("qpic.cn")
+                ) src else null
+            }.distinct().filter { !it.endsWith(".gif", ignoreCase = true) }.take(8)
+        }.getOrDefault(emptyList())
+    }
+
+    /** 起点搜书：解析 m.qidian.com/soushu/<kw>.html 的 pageData.bookInfo.records */
+    private fun searchQidianBookId(bookName: String, author: String): String? {
+        if (bookName.isBlank()) return null
+        return runCatching {
+            val keyword = URLEncoder.encode(bookName.trim(), "UTF-8")
+            val req = Request.Builder()
+                .url("https://m.qidian.com/soushu/$keyword.html")
+                .header("User-Agent", UA_MOBILE)
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .header("Referer", "https://m.qidian.com/")
+                .build()
+            val html = client.newCall(req).execute().use { it.body?.string().orEmpty() }
+            val match = PAGE_CONTEXT.find(html) ?: return null
+            val root = JsonParser.parseString(match.groupValues[1]).asJsonObject
+            val data = root.obj("pageContext")?.obj("pageProps")?.obj("pageData") ?: return null
+            val records = data.obj("bookInfo")?.arr("records") ?: return null
+            data class Candidate(val bid: String, val name: String, val author: String)
+            val candidates = records.mapNotNull { el ->
+                if (!el.isJsonObject) return@mapNotNull null
+                val o = el.asJsonObject
+                val bid = o.str("bid").ifBlank { o.str("bookId") }
+                val name = o.str("bName").trim()
+                if (bid.isBlank() || name.isBlank()) null
+                else Candidate(bid, name, o.str("bAuth").trim())
+            }
+            val targetName = normalizeName(bookName)
+            val targetAuthor = normalizeName(author)
+            fun authorOk(c: Candidate) = targetAuthor.isBlank() || normalizeName(c.author) == targetAuthor
+            candidates.firstOrNull { normalizeName(it.name) == targetName && authorOk(it) }?.bid
+                ?: candidates.firstOrNull {
+                    authorOk(it) && (normalizeName(it.name).contains(targetName) || targetName.contains(normalizeName(it.name)))
+                }?.bid
+        }.getOrNull()
+    }
+
+    private fun normalizeName(raw: String): String =
+        raw.lowercase().replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}]"), "")
+
+    private fun normalizeTitle(raw: String): String =
+        raw.lowercase().replace(Regex("[\\s\\p{Z}\\p{P}\\p{S}]"), "")
+
+    // ---------------- 通用解析 ----------------
+
+    /** 把章节正文切成段落（用于给段评显示对应原文）。 */
+    fun splitParagraphs(content: String?): List<String> {
+        if (content.isNullOrBlank()) return emptyList()
+        val doc = runCatching { Jsoup.parse(content) }.getOrNull()
+        val pList = doc?.select("p")?.map { it.text().trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (pList.isNotEmpty()) return pList
+        val text = doc?.body()?.text() ?: content
+        return text.split(Regex("\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun formatTime(raw: String): String {
+        if (raw.isBlank()) return ""
+        val ms = raw.toLongOrNull() ?: return raw
+        return runCatching {
+            synchronized(DATE_FORMAT) { DATE_FORMAT.format(Date(ms)) }
+        }.getOrDefault(raw)
+    }
+
+    private fun JsonObject.obj(key: String): JsonObject? {
+        val el = get(key) ?: return null
+        return if (el.isJsonObject) el.asJsonObject else null
+    }
+
+    private fun JsonObject.arr(key: String) =
+        get(key)?.takeIf { it.isJsonArray }?.asJsonArray ?: com.google.gson.JsonArray()
+
+    private fun JsonObject.str(key: String): String {
+        val el = get(key) ?: return ""
+        return if (el.isJsonPrimitive) runCatching { el.asString }.getOrDefault("") else ""
+    }
+
+    private fun JsonObject.int(key: String): Int {
+        val el = get(key) ?: return 0
+        return if (el.isJsonPrimitive) runCatching { el.asInt }.getOrDefault(0) else 0
+    }
+}

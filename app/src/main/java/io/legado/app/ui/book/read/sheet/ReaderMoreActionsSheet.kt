@@ -124,6 +124,11 @@ fun ReaderMoreActionsSheet(
         } else {
             MoreActionsPager(
                 actions = orderedVisibleActions(config, specs) + MoreActionSpec(
+                    id = "chapter_comments",
+                    label = "本章说",
+                    icon = Icons.Default.Comment,
+                    onClick = { dispatch(ReadBookIntent.ShowSheet(ReadBookSheet.ChapterComments)) },
+                ) + MoreActionSpec(
                     id = "configure_more_actions",
                     label = stringResource(R.string.more_actions_config),
                     icon = Icons.Default.Settings,

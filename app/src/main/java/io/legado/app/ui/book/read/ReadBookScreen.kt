@@ -27,6 +27,7 @@ import io.legado.app.ui.book.read.sheet.AiTextCleanSheet
 import io.legado.app.ui.book.read.sheet.AiTextRewriteSheet
 import io.legado.app.ui.book.read.sheet.BgTextConfigSheet
 import io.legado.app.ui.book.read.sheet.ChangeChapterSourceSheet
+import io.legado.app.ui.book.read.sheet.ChapterCommentSheet
 import io.legado.app.ui.book.read.sheet.ChapterSummarySheet
 import io.legado.app.ui.book.read.sheet.CharsetConfigSheet
 import io.legado.app.ui.book.read.sheet.ClickActionConfigSheet
@@ -668,6 +669,17 @@ private fun ReadBookSheetContent(
             onIntent = onIntent,
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ChapterSummary>()),
         )
+    }
+    if (state.activeSheet is ReadBookSheet.ChapterComments) {
+        val commentBook = state.book
+        if (commentBook != null) {
+            ChapterCommentSheet(
+                show = visibleState.findSheet<ReadBookSheet.ChapterComments>() != null,
+                book = commentBook,
+                chapterIndex = state.durChapterIndex,
+                onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.ChapterComments>()),
+            )
+        }
     }
     if (state.activeSheet is ReadBookSheet.AiRecap) {
         AiRecapSheet(
