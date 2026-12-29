@@ -2143,7 +2143,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             reloadCurrentThemeChapter(themeLoadGeneration, chapter, upContent, resetPageOffset, preserveReadAloudPosition)
             return
         }
-        if (!isCurrentLocalChapter(chapter) || !publishReaderChapterInput(readerChapterInput, themeLoadGeneration)) return
+        val cmtPublished = isCurrentLocalChapter(chapter) && publishReaderChapterInput(readerChapterInput, themeLoadGeneration)
+        android.util.Log.d("CmtDiag", "publish ch=${chapter.index} ok=$cmtPublished")
+        if (!cmtPublished) return
         renderCallBack?.readerChapterInputChanged()
         when (val offset = chapter.index - durChapterIndex) {
             0 -> {

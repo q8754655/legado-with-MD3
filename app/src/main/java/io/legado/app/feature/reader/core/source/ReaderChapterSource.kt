@@ -267,6 +267,13 @@ object ReaderChapterSourceParser {
             recordParagraph()
             inputPosition += rawParagraph.length + 1
         }
+        run {
+            val bubbleBlocks = result.count { b ->
+                b is ReaderChapterSourceBlock.Paragraph &&
+                    b.items.any { it is ReaderChapterInlineSource.ParagraphComment }
+            }
+            android.util.Log.d("CmtDiag", "parse ch=$chapterIndex paragraphs=${paragraphs.size} nonEmpty=$ordinal mapSize=${paragraphComments.size} bubbleBlocks=$bubbleBlocks")
+        }
         val source = ReaderChapterSource(chapterIndex, title, result, position, semanticContent.toString(), sourceParagraphs)
         if (projection == null) return source
         projection.replace(edits)
