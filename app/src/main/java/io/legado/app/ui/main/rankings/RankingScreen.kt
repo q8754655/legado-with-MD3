@@ -499,7 +499,8 @@ fun RankingScreen(
                         SmallChip(label, selected, state.platform) { onSetGender(key) }
                     }
                 }
-                items(state.categories, key = { it.key }) { cat ->
+                // 「百万在读榜」为全站跨分类精选，不显示分类筛选
+                items(if (state.chart == "million") emptyList() else state.categories, key = { it.key }) { cat ->
                     val selected = state.category == cat.key
                     SmallChip(cat.title, selected, state.platform) { onSelectCategory(cat.key) }
                 }

@@ -69,6 +69,13 @@ class RankingRepository(
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> =
             store[url.host].orEmpty().filter { it.expiresAt > System.currentTimeMillis() }
+
+        /** 站点用 JS 下发校验 cookie（如飞卢 C3VK）时手动写入。 */
+        fun put(host: String, cookie: Cookie) {
+            val list = store.getOrPut(host) { mutableListOf() }
+            list.removeAll { it.name == cookie.name }
+            list.add(cookie)
+        }
     }
 
     private val client = OkHttpClient.Builder()
@@ -225,7 +232,10 @@ class RankingRepository(
         gender: String,
         force: Boolean = false,
     ): RankFetchResult = withContext(Dispatchers.IO) {
-        val key = cacheKey(platform, chart, category, gender)
+        // 番茄「百万在读榜」为全站跨分类精选（自建榜），不按分类缓存/请求
+        val isMillion = platform == RankingPlatform.FANQIE && chart == "million"
+        val effCategory = if (isMillion) "" else category
+        val key = cacheKey(platform, chart, effCategory, gender)
         val cachedRaw = prefs.getString(key, null)
         val cachedAt = prefs.getLong("${key}_at", 0L)
         val cached = cachedRaw?.let {
@@ -235,9 +245,10 @@ class RankingRepository(
         if (fresh && !force) return@withContext cached!!.copy(updatedAt = cachedAt)
 
         val remote = runCatching {
-            fetchRemote(platform, chart, category, gender)
+            fetchRemote(platform, chart, effCategory, gender)
         }
-        val result = remote.getOrNull()?.takeIf { it.items.isNotEmpty() }
+        // 百万在读榜「没有读到 ≥100 万的作品」是合法空结果（如女频），走空态而不是报错
+        val result = remote.getOrNull()?.takeIf { it.items.isNotEmpty() || isMillion }
         if (result != null) {
             val saved = result.copy(updatedAt = System.currentTimeMillis())
             prefs.edit()
@@ -288,14 +299,38 @@ class RankingRepository(
         referer: String? = null,
         charset: Charset? = null,
     ): String {
-        val builder = Request.Builder().url(url).header("User-Agent", ua)
-            .header("Accept-Language", "zh-CN,zh;q=0.9")
-            .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
-        if (!referer.isNullOrBlank()) builder.header("Referer", referer)
-        client.newCall(builder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val bytes = resp.body?.bytes() ?: ByteArray(0)
-            return String(bytes, charset ?: Charsets.UTF_8)
+        var attempt = 0
+        while (true) {
+            val builder = Request.Builder().url(url).header("User-Agent", ua)
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
+            if (!referer.isNullOrBlank()) builder.header("Referer", referer)
+            val text = client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                String(bytes, charset ?: Charsets.UTF_8)
+            }
+            // 飞卢等站点首次请求返回 JS 挑战页：document.cookie="C3VK=xxx; max-age=300"，
+            // 带上该 cookie 重发一次即可拿到正常页面。
+            if (attempt == 0 && text.length < 2048 && text.contains("C3VK=") &&
+                (text.contains("document.cookie") || text.contains("window.open"))
+            ) {
+                val token = Regex("C3VK=([0-9A-Za-z]{4,})").find(text)?.groupValues?.get(1)
+                val httpUrl = url.toHttpUrlOrNull()
+                if (!token.isNullOrBlank() && httpUrl != null) {
+                    cookieJar.put(
+                        httpUrl.host,
+                        Cookie.Builder()
+                            .name("C3VK").value(token)
+                            .domain(httpUrl.host).path("/")
+                            .expiresAt(System.currentTimeMillis() + 300_000L)
+                            .build()
+                    )
+                    attempt++
+                    continue
+                }
+            }
+            return text
         }
     }
 
@@ -355,47 +390,70 @@ class RankingRepository(
     private suspend fun fetchFanqie(chart: String, category: String, gender: String): List<RankBookItem> {
         val g = if (gender == "female") "2" else "1"
         val mold = if (chart == "newbook") "1" else "2"
-        val catId = category.ifBlank { "261" }
-        val raw = mutableListOf<RankBookItem>()
-        // 番茄官方榜单 total_num = 100（每分类固定 100 位），按 20 条/页拉满 5 页
-        for (offset in 0 until 100 step 20) {
-            val url = "https://fanqienovel.com/api/rank/category/list?app_id=1967&rank_list_type=3" +
-                    "&offset=$offset&limit=20&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
-            val body = getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
-            val root = JsonParser.parseString(body).asJsonObject
-            if (root["code"]?.asInt != 0) break
-            val list = root["data"]?.asJsonObject?.get("book_list")?.asJsonArray ?: break
-            if (list.size() == 0) break
-            list.forEach { el ->
-                val o = el.asJsonObject
-                val id = o.s("bookId")
-                if (id.isBlank()) return@forEach
-                val readRaw = o.s("read_count").ifBlank { o.s("readCount") }
-                val read = parseCount(readRaw)
-                val words = o.s("wordNumber").toLongOrNull() ?: 0L
-                raw.add(
-                    RankBookItem(
-                        id = "fanqie:$id",
-                        platform = RankingPlatform.FANQIE,
-                        name = o.s("bookName"),
-                        author = o.s("author"),
-                        cover = o.s("thumbUri"),
-                        intro = o.s("abstract"),
-                        category = "",
-                        metricText = formatReadCount(read),
-                        metricValue = read,
-                        extra = if (words > 0) formatWordCount(words) else "",
+
+        suspend fun fetchCategoryItems(catId: String): List<RankBookItem> {
+            val out = mutableListOf<RankBookItem>()
+            // 番茄官方榜单 total_num = 100（每分类固定 100 位），按 20 条/页拉满 5 页
+            for (offset in 0 until 100 step 20) {
+                val url = "https://fanqienovel.com/api/rank/category/list?app_id=1967&rank_list_type=3" +
+                        "&offset=$offset&limit=20&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
+                val body = runCatching {
+                    getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
+                }.getOrNull() ?: break
+                val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: break
+                val code = root.get("code")?.takeIf { !it.isJsonNull }?.asInt ?: -1
+                if (code != 0) break
+                val list = root["data"]?.asJsonObject?.get("book_list")?.asJsonArray ?: break
+                if (list.size() == 0) break
+                list.forEach { el ->
+                    val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
+                    val id = o.s("bookId")
+                    if (id.isBlank()) return@forEach
+                    val readRaw = o.s("read_count").ifBlank { o.s("readCount") }
+                    val read = parseCount(readRaw)
+                    val words = o.s("wordNumber").toLongOrNull() ?: 0L
+                    out.add(
+                        RankBookItem(
+                            id = "fanqie:$id",
+                            platform = RankingPlatform.FANQIE,
+                            name = o.s("bookName"),
+                            author = o.s("author"),
+                            cover = o.s("thumbUri"),
+                            intro = o.s("abstract"),
+                            category = "",
+                            metricText = formatReadCount(read),
+                            metricValue = read,
+                            extra = if (words > 0) formatWordCount(words) else "",
+                        )
                     )
-                )
+                }
+                if (list.size() < 20) break
             }
-            if (list.size() < 20) break
+            return out
         }
-        val picked = when (chart) {
-            "million" -> raw.filter { it.metricValue >= 1_000_000L }
+
+        if (chart == "million") {
+            // 百万在读榜为全站自建精选：扫当前性别全部分类（并发 6），汇总在读 ≥100 万的作品按在读降序
+            val cats = loadFanqieCategories(if (gender == "female") "female" else "male")
+                .map { it.key }.ifEmpty { listOf(category.ifBlank { "261" }) }
+            val sem = Semaphore(6)
+            val all = coroutineScope {
+                cats.map { catId ->
+                    async(Dispatchers.IO) {
+                        sem.withPermit {
+                            runCatching { fetchCategoryItems(catId) }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+            val picked = all.filter { it.metricValue >= 1_000_000L }
+                .distinctBy { it.id }
                 .sortedByDescending { it.metricValue }
-            else -> raw
+                .take(100)
+            return deobfuscateFanqie(picked)
         }
-        return deobfuscateFanqie(picked.take(100))
+        val raw = fetchCategoryItems(category.ifBlank { "261" })
+        return deobfuscateFanqie(raw.take(100))
     }
 
     private val fanqieCache by lazy {
@@ -857,18 +915,19 @@ class RankingRepository(
      */
     private suspend fun fetchFeilu(chart: String): List<RankBookItem> = coroutineScope {
         val base = feiluChartBases[chart] ?: error("未知飞卢榜单：$chart")
-        val pages = (1..4).map { page ->
-            async(Dispatchers.IO) {
-                runCatching {
-                    getText(
-                        "https://b.faloo.com/${base}_$page.html",
-                        UA_DESKTOP,
-                        referer = "https://b.faloo.com/",
-                        charset = Charset.forName("GBK"),
-                    )
-                }.getOrNull()
-            }
-        }.awaitAll()
+        suspend fun fetchPage(page: Int): String? = withContext(Dispatchers.IO) {
+            runCatching {
+                getText(
+                    "https://b.faloo.com/${base}_$page.html",
+                    UA_DESKTOP,
+                    referer = "https://b.faloo.com/",
+                    charset = Charset.forName("GBK"),
+                )
+            }.getOrNull()
+        }
+        // 先串行拉第 1 页（首次可能触发 C3VK 挑战，getText 内自动带 cookie 重试），再并发拉 2~4 页
+        val first = fetchPage(1)
+        val pages = listOf(first) + (2..4).map { page -> async { fetchPage(page) } }.awaitAll()
         val map = LinkedHashMap<String, RankBookItem>()
         pages.forEach pageLoop@{ html ->
             if (html.isNullOrBlank()) return@pageLoop
@@ -905,6 +964,7 @@ class RankingRepository(
                 )
             }
         }
+        if (map.isEmpty()) error("飞卢榜单暂时无法获取，请稍后重试")
         map.values.take(100).toList()
     }
 
