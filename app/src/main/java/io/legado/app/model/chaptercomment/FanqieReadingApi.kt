@@ -229,7 +229,11 @@ object FanqieReadingApi {
 
     // ---------------------------------------------------------------- 段评接口
 
-    /** 每段评论数：para_index（1 起，与正文段落一一对应）→ 数量；不含 0 / 10000 两个特殊位。 */
+    /**
+     * 每段评论数：para_index → 数量。
+     * 番茄的 para_index 从 0 起、与正文段落（不含章节标题）0-based 一一对应（0 = 第一段）；
+     * 10000 一类特殊位不是段落，跳过。
+     */
     @Synchronized
     fun commentStats(itemId: String): Map<Int, Int> {
         val dev = device()
@@ -243,7 +247,7 @@ object FanqieReadingApi {
         val out = HashMap<Int, Int>()
         for ((k, v) in data.entrySet()) {
             val idx = k.toIntOrNull() ?: continue
-            if (idx <= 0 || idx >= 10000) continue
+            if (idx < 0 || idx >= 10000) continue
             if (!v.isJsonObject) continue
             val count = v.asJsonObject.int("count")
             if (count > 0) out[idx] = count

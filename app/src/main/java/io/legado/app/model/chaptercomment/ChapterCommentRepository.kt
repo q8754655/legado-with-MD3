@@ -186,7 +186,7 @@ object ChapterCommentRepository {
                             emptyMap<String, ParagraphCommentStat>()
                         } else {
                             val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-                            fanqieStatMap(stats, splitParagraphs(content))
+                            fanqieStatMap(stats, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
                         }
                     }
                 } else {
@@ -243,7 +243,9 @@ object ChapterCommentRepository {
             if (target == null) {
                 val fq = resolveFanqieTarget(book, chapter)
                 if (fq != null) {
-                    return@withContext loadFanqieParagraph(fq, chapter, paragraphIndex, paragraphs)
+                    return@withContext loadFanqieParagraph(
+                        fq, chapter, paragraphIndex, fanqieBodyParagraphs(chapter, paragraphs)
+                    )
                 }
                 return@withContext Result(
                     ok = false,
@@ -819,16 +821,35 @@ object ChapterCommentRepository {
     }
 
     /** 番茄段评统计（para_index → count）按段落文本映射成气泡表。 */
-    private fun fanqieStatMap(stats: Map<Int, Int>, paragraphs: List<String>): Map<String, ParagraphCommentStat> {
-        val keys = paragraphs.map { paragraphKey(it) }
+    /**
+     * 番茄正文段落：本地书正文常带首行章节标题（阅读器渲染时会去掉），番茄 para_index
+     * 是对正文段（不含标题）从 0 起编号的；这里把标题行剥掉，让「第 N 段」与番茄一致。
+     */
+    private fun fanqieBodyParagraphs(chapter: BookChapter, paragraphs: List<String>): List<String> {
+        if (paragraphs.isEmpty()) return paragraphs
+        val titleKey = paragraphKey(chapter.title)
+        if (titleKey.isEmpty()) return paragraphs
+        val firstKey = paragraphKey(paragraphs[0])
+        if (firstKey == titleKey || (firstKey.length <= titleKey.length + 6 && firstKey.contains(titleKey))) {
+            return paragraphs.drop(1)
+        }
+        return paragraphs
+    }
+
+    /**
+     * 番茄段评落点：para_index 从 0 起，对应正文段（不含标题）0-based。
+     * 阅读器气泡的 paragraphId 统一按 1 起编号：paragraphId = para_index + 1。
+     */
+    private fun fanqieStatMap(stats: Map<Int, Int>, bodyParagraphs: List<String>): Map<String, ParagraphCommentStat> {
+        val keys = bodyParagraphs.map { paragraphKey(it) }
         val dup = HashMap<String, Int>()
         keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
         val map = HashMap<String, ParagraphCommentStat>()
-        stats.forEach { (pid, count) ->
-            if (pid > 0 && count > 0) {
-                val pk = keys.getOrNull(pid - 1).orEmpty()
+        stats.forEach { (paraIndex, count) ->
+            if (paraIndex >= 0 && count > 0) {
+                val pk = keys.getOrNull(paraIndex).orEmpty()
                 // 同章重复段落无法区分，宁可不显示也不能张冠李戴
-                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(pid, count)
+                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(paraIndex + 1, count)
             }
         }
         return map
@@ -854,12 +875,16 @@ object ChapterCommentRepository {
         paragraphs: List<String>,
     ): Result {
         return try {
+            val paraIndex = paragraphIndex - 1
+            if (paraIndex < 0) {
+                return Result(ok = false, site = "番茄", message = "段落序号无效", paragraphs = paragraphs, localBook = target.local)
+            }
             val all = ArrayList<FanqieReadingApi.FanqieComment>()
             var cursor = ""
             var total = 0
             var pages = 0
             while (pages < 3) {
-                val page = FanqieReadingApi.commentList(target.bookId, target.chapterId, paragraphIndex, cursor)
+                val page = FanqieReadingApi.commentList(target.bookId, target.chapterId, paraIndex, cursor)
                 if (pages == 0) total = page.total
                 all.addAll(page.comments)
                 pages++
@@ -896,17 +921,18 @@ object ChapterCommentRepository {
         chapterContent: String?,
         local: Boolean,
     ): Result {
-        val paragraphs = splitParagraphs(chapterContent)
+        val paragraphs = fanqieBodyParagraphs(chapter, splitParagraphs(chapterContent))
         return try {
             val stats = FanqieReadingApi.commentStats(target.chapterId)
             if (stats.isEmpty()) {
                 return Result(ok = false, site = "番茄", message = "本章暂无本章说", paragraphs = paragraphs, localBook = local)
             }
             val groups = mutableListOf<ParagraphGroup>()
-            stats.entries.sortedByDescending { it.value }.take(12).forEach { (pid, cnt) ->
+            stats.entries.sortedByDescending { it.value }.take(12).forEach { (paraIndex, cnt) ->
                 val page = runCatching {
-                    FanqieReadingApi.commentList(target.bookId, target.chapterId, pid)
+                    FanqieReadingApi.commentList(target.bookId, target.chapterId, paraIndex)
                 }.getOrNull() ?: return@forEach
+                val pid = paraIndex + 1
                 val comments = page.comments.map { fanqieCommentItem(it, pid) }
                 if (comments.isNotEmpty()) groups.add(ParagraphGroup(pid, cnt, comments))
             }
