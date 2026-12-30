@@ -270,16 +270,10 @@ object LegacyReaderChapterPaginator {
             block is ReaderChapterSourceBlock.Paragraph &&
                 block.items.any { it is ReaderChapterInlineSource.ParagraphComment }
         }
-        val commentLabelPaint = if (commentEnabled) android.graphics.Paint(bodyPaint).apply {
-            textSize = bodyPaint.textSize * ParagraphCommentGeometry.TEXT_SCALE
-        } else null
-
-        fun commentWidthOf(count: Int): Float {
-            val paint = commentLabelPaint ?: return 0f
-            return ParagraphCommentGeometry.widthPx(
-                bodyPaint.textSize,
-                paint.measureText(ParagraphCommentGeometry.label(count)),
-            )
+        fun commentWidthOf(@Suppress("UNUSED_PARAMETER") count: Int): Float {
+            if (!commentEnabled) return 0f
+            // 固定尺寸：不管这段有几条评论，气泡宽高都一致。
+            return ParagraphCommentGeometry.widthPx(bodyPaint.textSize)
         }
         val measurer = ReaderChapterBlockMeasurer(
             bodyShaper = AndroidReaderTextShaper(bodyPaint),

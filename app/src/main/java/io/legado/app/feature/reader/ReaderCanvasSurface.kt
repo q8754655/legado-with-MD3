@@ -3907,15 +3907,23 @@ private fun drawParagraphComment(
         color = rgb or (28 shl 24)
     }
     native.drawRoundRect(b.left, b.top, b.right, b.bottom, radius, radius, fill)
+    val text = geo.label(e.count)
+    val baseTextSize = h / geo.HEIGHT_RATIO * geo.TEXT_SCALE
     val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        color = rgb or (232 shl 24)
-        textSize = h / geo.HEIGHT_RATIO * geo.TEXT_SCALE
+        color = rgb or (224 shl 24)
+        textSize = baseTextSize
         textAlign = android.graphics.Paint.Align.CENTER
         isFakeBoldText = true
     }
+    // 气泡宽度固定：位数多了自动缩字号塞进同一尺寸，保持整页气泡大小统一。
+    val maxTextWidth = (b.width - h * geo.TEXT_PAD_RATIO * 2f).coerceAtLeast(1f)
+    val measured = label.measureText(text)
+    if (measured > maxTextWidth) {
+        label.textSize = baseTextSize * (maxTextWidth / measured)
+    }
     val fm = label.fontMetrics
     native.drawText(
-        geo.label(e.count),
+        text,
         (b.left + b.right) / 2f,
         (b.top + b.bottom) / 2f - (fm.ascent + fm.descent) / 2f,
         label,
