@@ -1,5 +1,6 @@
 package io.legado.app.ui.book.read.sheet
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,7 +38,7 @@ import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.text.AppText
 
 /**
- * 本章说面板：展示当前章节的章评 / 段评。
+ * 本章说面板（更多操作 → 本章说）：展示当前章节的章评 / 段评。
  *
  * 在线书直接按书源站点读取；本地同名书按书名 + 作者匹配起点作品，按章节名对齐章节、
  * 按段落序号对齐段评，并把正版章节里的插图一并取回展示。
@@ -79,6 +80,7 @@ fun ChapterCommentSheet(
                         Spacer(Modifier.height(12.dp))
                         AppText(
                             text = "正在获取本章说…",
+                            style = LegadoTheme.typography.bodySmall,
                             color = LegadoTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -87,6 +89,7 @@ fun ChapterCommentSheet(
 
             result == null || !result!!.ok -> {
                 val msg = result?.message?.ifBlank { null } ?: "本章暂无本章说"
+                val data = result
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -95,10 +98,10 @@ fun ChapterCommentSheet(
                 ) {
                     AppText(
                         text = msg,
+                        style = LegadoTheme.typography.bodyMedium,
                         color = LegadoTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(12.dp))
-                    val data = result
                     if (data != null && (data.images.isNotEmpty() || data.groups.isNotEmpty())) {
                         CommentContentBody(data = data)
                     } else {
@@ -137,31 +140,44 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 600.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.Top,
     ) {
         items(rows.size, key = { idx -> rows[idx].let { r -> "${r.javaClass.simpleName}_$idx" } }) { idx ->
             when (val row = rows[idx]) {
                 is HeaderRow -> {
-                    AppText(
-                        text = buildString {
-                            append(row.data.site)
-                            append(" · 共 ")
-                            append(row.data.total)
-                            append(" 条")
-                            if (row.data.localBook) append(" · 已匹配起点同名书")
-                        },
-                        style = LegadoTheme.typography.labelMedium,
-                        color = LegadoTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CommentTag(row.data.site.ifBlank { "起点" })
+                        Spacer(Modifier.width(8.dp))
+                        AppText(
+                            text = "共 ${row.data.total} 条",
+                            style = LegadoTheme.typography.labelMedium,
+                            color = LegadoTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (row.data.localBook) {
+                            AppText(
+                                text = "已匹配起点同名书",
+                                style = LegadoTheme.typography.labelSmall,
+                                color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 is ImageRow -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         AppText(
-                            text = "本章插图（来自正版章节）",
-                            style = LegadoTheme.typography.labelMedium,
-                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            text = "本章插图 · 来自正版章节",
+                            style = LegadoTheme.typography.labelSmall,
+                            color = LegadoTheme.colorScheme.primary,
                         )
                         Row(
                             modifier = Modifier
@@ -176,7 +192,8 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(width = 96.dp, height = 132.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(LegadoTheme.colorScheme.surfaceContainerHigh),
                                 )
                             }
                         }
@@ -184,69 +201,40 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                 }
 
                 is GroupHeader -> {
-                    AppText(
-                        text = if (row.paragraphIndex == -1) {
-                            "章评 · ${row.count} 条"
-                        } else {
-                            "段落 ${row.paragraphIndex} · ${row.count} 条"
-                        },
-                        style = LegadoTheme.typography.titleSmall,
-                        color = LegadoTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CommentTag(
+                            if (row.paragraphIndex == -1) "章评" else "段落 ${row.paragraphIndex}",
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        AppText(
+                            text = "${row.count} 条",
+                            style = LegadoTheme.typography.labelMedium,
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 is QuoteRow -> {
-                    AppText(
+                    CommentQuoteCard(
                         text = row.quote,
-                        style = LegadoTheme.typography.bodySmall,
-                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        label = "原文",
                         maxLines = 2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                 }
 
                 is CommentRow -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            AppText(
-                                text = row.item.nickName,
-                                style = LegadoTheme.typography.labelMedium,
-                                color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (row.item.likeCount > 0 || row.item.time.isNotBlank()) {
-                                AppText(
-                                    text = buildString {
-                                        if (row.item.likeCount > 0) append("赞 ${row.item.likeCount}")
-                                        if (row.item.likeCount > 0 && row.item.time.isNotBlank()) append(" · ")
-                                        if (row.item.time.isNotBlank()) append(row.item.time)
-                                    },
-                                    style = LegadoTheme.typography.labelSmall,
-                                    color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        AppText(
-                            text = row.item.content,
-                            style = LegadoTheme.typography.bodyMedium,
-                        )
-                        if (row.item.quoteContent.isNotBlank()) {
-                            AppText(
-                                text = "回复：${row.item.quoteContent}",
-                                style = LegadoTheme.typography.labelSmall,
-                                color = LegadoTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                            )
-                        }
-                    }
+                    CommentEntry(row.item)
+                    if (rows.getOrNull(idx + 1) is CommentRow) CommentDivider()
                 }
             }
         }
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 

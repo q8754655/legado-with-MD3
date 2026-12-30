@@ -1008,7 +1008,9 @@ internal class ReaderPaginationSession(
                     }
 
                     is ReaderMeasuredInlineItem.ParagraphComment -> {
-                        val capTop = y + (actualLineHeight - item.heightPx) / 2f
+                        // 略上提，像段末角标；bounds 即绘制/命中区域，绘制侧直接用同一份 bounds。
+                        val capTop = y + (actualLineHeight - item.heightPx).coerceAtLeast(0f) *
+                            ParagraphCommentGeometry.LIFT_RATIO
                         elements += ReaderElement.ParagraphComment(
                             bounds = ReaderRect(
                                 x,

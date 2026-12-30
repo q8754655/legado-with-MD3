@@ -3899,22 +3899,19 @@ private fun drawParagraphComment(
     val h = b.height
     if (h <= 0f || b.width <= 0f) return
     val geo = io.legado.app.feature.reader.core.layout.ParagraphCommentGeometry
-    val radius = h * 0.32f
+    // 纯色细胶囊：无描边、全圆角、淡主题色底，和正文同色系的数字，像给段落打的角标。
+    val radius = h / 2f
+    val rgb = colorArgb and 0x00FFFFFF
     val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.FILL
-        color = (colorArgb and 0x00FFFFFF) or (26 shl 24)
+        color = rgb or (28 shl 24)
     }
     native.drawRoundRect(b.left, b.top, b.right, b.bottom, radius, radius, fill)
-    val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeWidth = (h * 0.06f).coerceAtLeast(1f)
-        color = (colorArgb and 0x00FFFFFF) or (120 shl 24)
-    }
-    native.drawRoundRect(b.left, b.top, b.right, b.bottom, radius, radius, stroke)
     val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        color = colorArgb
+        color = rgb or (232 shl 24)
         textSize = h / geo.HEIGHT_RATIO * geo.TEXT_SCALE
         textAlign = android.graphics.Paint.Align.CENTER
+        isFakeBoldText = true
     }
     val fm = label.fontMetrics
     native.drawText(
