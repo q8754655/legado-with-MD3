@@ -176,7 +176,7 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         AppText(
-                            text = "本章插图 · 来自正版章节",
+                            text = "书友配图 · 来自本章说",
                             style = LegadoTheme.typography.labelSmall,
                             color = LegadoTheme.colorScheme.primary,
                         )

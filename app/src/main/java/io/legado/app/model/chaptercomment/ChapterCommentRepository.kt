@@ -56,6 +56,8 @@ object ChapterCommentRepository {
         val site: String = "",
         val message: String = "",
         val total: Int = 0,
+        /** 本次实际拉到的评论条数（与 total 口径不同：total 与气泡同源，loaded 是已加载）。 */
+        val loaded: Int = 0,
         val groups: List<ParagraphGroup> = emptyList(),
         val images: List<String> = emptyList(),
         val qidianBookId: String = "",
@@ -268,6 +270,12 @@ object ChapterCommentRepository {
             }
             val csrf = ensureQidianCsrf(target.bookId)
             val referer = "https://m.qidian.com/chapter/${target.bookId}/${target.chapterId}/"
+            // 与段末气泡同源：气泡数字取自 reviewsummary4m 的 textCount/reviewNum
+            val summaryCount = data.arr("list").firstOrNull { el ->
+                el.isJsonObject && el.asJsonObject.int("paragraphId") == paragraphIndex
+            }?.asJsonObject?.let { o ->
+                o.int("textCount").let { c -> if (c > 0) c else o.int("reviewNum") }
+            } ?: 0
             val comments = mutableListOf<CommentItem>()
             for (page in 1..3) {
                 val url = "https://m.qidian.com/webcommon/chapterreview/reviewlist4m" +
@@ -305,7 +313,8 @@ object ChapterCommentRepository {
                 ok = comments.isNotEmpty(),
                 site = "起点",
                 message = if (comments.isEmpty()) "该段暂无书友评论" else "",
-                total = comments.size,
+                total = if (summaryCount > 0) summaryCount else comments.size,
+                loaded = comments.size,
                 groups = groups,
                 qidianBookId = target.bookId,
                 chapterTitle = chapter.title,
@@ -457,8 +466,9 @@ object ChapterCommentRepository {
         val paragraphs = splitParagraphs(chapterContent)
         val groups = mutableListOf<ParagraphGroup>()
 
-        // 本地书：取正版章节页的插图（仅免费可读章节）
-        val images = if (local) extractQidianImages(bookId, chapterId) else emptyList()
+        // 书友在章评/段评里发的配图（reviewlist 的 imagePre/imageDetail，实测可直连下载）。
+        // 起点章节正文的插图（彩蛋章）网页匿名端不下发（只有「如图」），拿不到，改展示本章说配图。
+        val images = LinkedHashSet<String>()
 
         for (seg in targets) {
             val listUrl =
@@ -468,6 +478,8 @@ object ChapterCommentRepository {
             val comments = data.arr("list").mapNotNull { el ->
                 if (!el.isJsonObject) return@mapNotNull null
                 val o = el.asJsonObject
+                val img = o.str("imagePre").ifBlank { o.str("imageDetail") }
+                if (img.startsWith("http", ignoreCase = true) && images.size < 8) images.add(img)
                 val content = o.str("content")
                     .replace(Regex("\\[(?:fn|em)=\\d+]"), "")
                     .trim()
@@ -494,7 +506,7 @@ object ChapterCommentRepository {
             message = message,
             total = total,
             groups = groups,
-            images = images,
+            images = images.toList(),
             qidianBookId = bookId,
             chapterTitle = chapter.title,
             localBook = local,
@@ -697,25 +709,6 @@ object ChapterCommentRepository {
         return list
     }
 
-    private fun extractQidianImages(bookId: String, chapterId: String): List<String> {
-        return runCatching {
-            val req = Request.Builder()
-                .url("https://m.qidian.com/chapter/$bookId/$chapterId/")
-                .header("User-Agent", UA_MOBILE)
-                .header("Referer", "https://m.qidian.com/book/$bookId/")
-                .build()
-            val html = client.newCall(req).execute().use { it.body?.string().orEmpty() }
-            val main = Jsoup.parse(html).selectFirst("main#c-$chapterId") ?: return emptyList()
-            main.select("img").mapNotNull { img ->
-                val src = img.absUrl("src").ifBlank { img.attr("src") }
-                if (src.startsWith("http", ignoreCase = true) &&
-                    !src.contains("qidian.com") && !src.contains("yuewen.com") &&
-                    !src.contains("qpic.cn")
-                ) src else null
-            }.distinct().filter { !it.endsWith(".gif", ignoreCase = true) }.take(8)
-        }.getOrDefault(emptyList())
-    }
-
     // ---------------- 番茄（App 端 commentapi，匿名设备签名） ----------------
 
     private data class FanqieTarget(val bookId: String, val chapterId: String, val local: Boolean)
@@ -891,6 +884,10 @@ object ChapterCommentRepository {
                 if (!page.hasMore || page.cursor.isBlank() || page.cursor == cursor || page.comments.isEmpty()) break
                 cursor = page.cursor
             }
+            // 与段末气泡同源：气泡数字取自 idea/list 的 count
+            val summaryCount = runCatching {
+                FanqieReadingApi.commentStats(target.chapterId)[paraIndex] ?: 0
+            }.getOrDefault(0)
             val comments = all.map { fanqieCommentItem(it, paragraphIndex) }
             val groups = if (comments.isEmpty()) emptyList() else listOf(
                 ParagraphGroup(paragraphIndex, comments.size, comments)
@@ -899,7 +896,12 @@ object ChapterCommentRepository {
                 ok = comments.isNotEmpty(),
                 site = "番茄",
                 message = if (comments.isEmpty()) "该段暂无书友评论" else "",
-                total = if (total > 0) total else comments.size,
+                total = when {
+                    summaryCount > 0 -> summaryCount
+                    total > 0 -> total
+                    else -> comments.size
+                },
+                loaded = comments.size,
                 groups = groups,
                 chapterTitle = chapter.title,
                 localBook = target.local,

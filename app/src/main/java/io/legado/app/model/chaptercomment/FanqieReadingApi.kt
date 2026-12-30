@@ -8,9 +8,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
 import splitties.init.appCtx
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.zip.GZIPInputStream
+import java.util.zip.Inflater
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -21,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.random.Random
 
 /**
- * 番茄小说 App 端 reading / commentapi 协议（只读：段评统计 + 段评列表）。
+ * 番茄小说 App 端 reading / commentapi 协议（只读：段评统计 + 段评列表 + 章节正文）。
  *
  * 匿名即可读取：首次运行向 log.snssdk.com 注册本机设备身份（device_id / install_id）并持久化，
  * 之后每个请求带 X-Khronos / X-Ladon / X-Helios / X-Argus 签名。签名算法移植自公开项目
@@ -319,6 +323,162 @@ object FanqieReadingApi {
         )
     }
 
+    // ---------------------------------------------------------------- 章节正文（App 协议）
+
+    data class ChapterText(val title: String, val text: String)
+
+    /** registerkey 的 AES 固定密钥（公开协议常量，非账号凭据）。 */
+    private const val CRYPT_KEY = "ac25c67ddd8f38c1b37a2348828e222e"
+
+    /**
+     * 拉取并解密一章正文（返回纯文本，段首全角缩进、段落之间换行）。
+     * 流程与段评共用同一设备身份与四神签名：registerkey 换 v1_key → batch_full 拉密文 → AES-CBC 解密。
+     * 失败返回 null（调用方回退/提示）。
+     */
+    @Synchronized
+    fun chapterText(bookId: String, itemId: String): ChapterText? {
+        val dev = runCatching { device() }.getOrNull() ?: return null
+        val cached = prefs.getString("v1_key", null)
+        fetchChapterText(dev, bookId, itemId, cached)?.let { return it }
+        if (!cached.isNullOrBlank()) {
+            // v1_key 可能过期：清掉缓存重取一次
+            prefs.edit().remove("v1_key").apply()
+            fetchChapterText(dev, bookId, itemId, null)?.let { return it }
+        }
+        return null
+    }
+
+    private fun fetchChapterText(dev: Device, bookId: String, itemId: String, key: String?): ChapterText? {
+        val v1Key = key?.takeIf { it.isNotBlank() } ?: fetchV1Key(dev)?.also {
+            prefs.edit().putString("v1_key", it).apply()
+        } ?: return null
+        val (code, text) = signedCall(
+            "GET", "/reading/reader/batch_full/v", dev, body = null,
+            extraQuery = linkedMapOf(
+                "item_ids" to itemId,
+                "key_register_ts" to "0",
+                "book_id" to bookId,
+                "req_type" to "1",
+            ),
+        )
+        if (code != 200) return null
+        val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull() ?: return null
+        if (root.int("code") != 0) return null
+        val data = root.obj("data") ?: return null
+        val rawEl = data.get(itemId) ?: return null
+        val item: JsonObject? = when {
+            rawEl.isJsonObject -> rawEl.asJsonObject
+            rawEl.isJsonArray && rawEl.asJsonArray.size() > 0 && rawEl.asJsonArray[0].isJsonObject ->
+                rawEl.asJsonArray[0].asJsonObject
+            else -> null
+        } ?: return null
+        val html = runCatching { decodeChapterContent(item, v1Key) }.getOrNull().orEmpty()
+        val paragraphs = parseChapterParagraphs(html)
+        if (paragraphs.isEmpty()) return null
+        return ChapterText(
+            title = item.str("title"),
+            text = paragraphs.joinToString("\n") { "　　$it" },
+        )
+    }
+
+    /** registerkey：payload = LE64(deviceId) || LE64(0)，AES-CBC(CRYPT_KEY, iv=16 位 ASCII hex)，base64(iv+密文)。 */
+    private fun fetchV1Key(dev: Device): String? {
+        val deviceId = dev.deviceId.toLongOrNull() ?: return null
+        val ivText = randomHex(8)
+        val iv = ivText.toByteArray(StandardCharsets.US_ASCII)
+        val payload = ByteArray(16)
+        writeLeU64(payload, 0, deviceId)
+        writeLeU64(payload, 8, 0L)
+        val ct = aesCbcEncrypt(payload, hex(CRYPT_KEY), iv)
+        val content = b64(iv + ct)
+        val body = JsonObject().apply {
+            addProperty("content", content)
+            addProperty("keyver", 1)
+        }
+        val (code, text) = signedCall(
+            "POST", "/reading/crypt/registerkey", dev,
+            body = gson.toJson(body), extraQuery = null,
+        )
+        if (code != 200) return null
+        val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull() ?: return null
+        if (root.int("code") != 0) return null
+        val keyB64 = root.obj("data")?.str("key").orEmpty()
+        if (keyB64.isBlank()) return null
+        val raw = runCatching { Base64.getDecoder().decode(keyB64) }.getOrNull() ?: return null
+        if (raw.size < 17) return null
+        val pt = runCatching {
+            aesCbcDecrypt(raw.copyOfRange(16, raw.size), hex(CRYPT_KEY), raw.copyOfRange(0, 16))
+        }.getOrNull() ?: return null
+        return pt.joinToString("") { "%02X".format(it) }
+    }
+
+    /** 章节密文：base64(IV(16) || AES-CBC(v1_key, 密文))；非密文直接 UTF-8；再按 gzip/zlib/raw-deflate 解压。 */
+    private fun decodeChapterContent(item: JsonObject, v1KeyHex: String): String {
+        val contentStr = item.str("content").ifBlank { item.str("origin_content") }
+        if (contentStr.isBlank() || contentStr == "Invalid") return ""
+        val cryptStatus = item.int("crypt_status")
+        val compressStatus = item.int("compress_status")
+        val raw = if (cryptStatus == 0 && v1KeyHex.isNotBlank()) {
+            val bytes = Base64.getDecoder().decode(contentStr)
+            if (bytes.size < 17) return ""
+            aesCbcDecrypt(
+                bytes.copyOfRange(16, bytes.size),
+                hex(v1KeyHex.lowercase()),
+                bytes.copyOfRange(0, 16),
+            )
+        } else {
+            contentStr.toByteArray(StandardCharsets.UTF_8)
+        }
+        return String(maybeDecompress(raw, compressStatus), StandardCharsets.UTF_8)
+    }
+
+    private fun maybeDecompress(data: ByteArray, compressStatus: Int): ByteArray {
+        if (data.isEmpty()) return data
+        if (data.size >= 2 && data[0] == 0x1f.toByte() && data[1] == 0x8b.toByte()) {
+            runCatching {
+                GZIPInputStream(ByteArrayInputStream(data)).use { it.readBytes() }
+            }.getOrNull()?.let { return it }
+        }
+        if (data[0] == 0x78.toByte()) {
+            runCatching { inflate(data, false) }.getOrNull()?.let { return it }
+        }
+        if (compressStatus > 0) {
+            runCatching { inflate(data, true) }.getOrNull()?.let { return it }
+        }
+        return data
+    }
+
+    private fun inflate(data: ByteArray, raw: Boolean): ByteArray? {
+        val inf = Inflater(raw)
+        try {
+            inf.setInput(data)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (!inf.finished()) {
+                val n = inf.inflate(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        } finally {
+            inf.end()
+        }
+    }
+
+    /** 正文 HTML（<p idx="N">…）→ 段落文本列表（跳过空占位段）。 */
+    private fun parseChapterParagraphs(html: String): List<String> {
+        if (html.isBlank()) return emptyList()
+        val doc = runCatching { Jsoup.parse(html) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<String>()
+        for (p in doc.select("p")) {
+            val t = p.text().trim()
+            if (t.isNotEmpty()) out.add(t)
+        }
+        if (out.isNotEmpty()) return out
+        return doc.body()?.text()?.split(Regex("\\r?\\n"))
+            ?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+    }
+
     // ---------------------------------------------------------------- 签名请求
 
     private var lastSignedAt = 0L
@@ -493,6 +653,12 @@ object FanqieReadingApi {
     private fun aesCbcEncrypt(data: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        return cipher.doFinal(data)
+    }
+
+    private fun aesCbcDecrypt(data: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
         return cipher.doFinal(data)
     }
 

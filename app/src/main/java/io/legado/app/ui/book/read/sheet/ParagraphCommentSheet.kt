@@ -128,8 +128,11 @@ fun ParagraphCommentSheet(
                     ) {
                         CommentTag(data.site.ifBlank { "起点" })
                         Spacer(Modifier.width(8.dp))
+                        val loadedHint = if (data.loaded > 0 && data.loaded != data.total) {
+                            " · 已加载 ${data.loaded} 条"
+                        } else ""
                         AppText(
-                            text = "本段 ${data.total} 条书友评论",
+                            text = "本段 ${data.total} 条书友评论$loadedHint",
                             style = LegadoTheme.typography.labelMedium,
                             color = LegadoTheme.colorScheme.onSurface,
                         )

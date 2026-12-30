@@ -199,6 +199,22 @@ object BookContent {
         return ChapterContentResult(contentStr, theme?.fingerprint, writeError)
     }
 
+    /** 非书源规则路径（如番茄 App 协议）直接拿到纯文本正文时，按同一套缓存/配色指纹落盘。 */
+    @Throws(Exception::class)
+    internal suspend fun savePlainContent(
+        book: Book,
+        bookChapter: BookChapter,
+        content: String,
+        needSave: Boolean = true,
+    ): ChapterContentResult {
+        if (!bookChapter.isVolume && content.isBlank()) {
+            throw ContentEmptyException("内容为空")
+        }
+        val theme = coroutineContext[ChapterCacheTheme]
+        val writeError = if (needSave) BookHelp.saveContent(book, bookChapter, content, theme) else null
+        return ChapterContentResult(content, theme?.fingerprint, writeError)
+    }
+
     @Throws(Exception::class)
     private suspend fun analyzeContent(
         book: Book,

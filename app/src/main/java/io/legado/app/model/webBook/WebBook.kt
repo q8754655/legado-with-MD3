@@ -15,6 +15,7 @@ import io.legado.app.help.http.StrResponse
 import io.legado.app.help.source.getBookType
 import io.legado.app.model.Debug
 import io.legado.app.model.analyzeRule.AnalyzeRule
+import io.legado.app.model.chaptercomment.FanqieReadingApi
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.RuleData
@@ -470,6 +471,34 @@ object WebBook {
         }
     }
 
+    /**
+     * 番茄在线书正文改走 App 协议（与段评同一设备身份 + 四神签名）：
+     * 网页端 `fanqienovel.com/reader/...` 在部分出口被「验证码中间页」拦截，这里直接
+     * 用 batch_full 拉密文 + v1_key 解密。仅接管番茄书源 + `/reader/{itemId}` 章节；
+     * 接口失败返回 null 回退原书源规则。
+     */
+    private suspend fun fetchFanqieNative(
+        bookSource: BookSource,
+        book: Book,
+        bookChapter: BookChapter,
+        needSave: Boolean,
+    ): ChapterContentResult? {
+        val sourceUrl = bookSource.bookSourceUrl
+        val isFanqie = sourceUrl.contains("fanqienovel", true) || book.origin.contains("fanqienovel", true)
+        if (!isFanqie) return null
+        val itemId = Regex("""fanqienovel\.com/reader/(\d{5,})""")
+            .find(bookChapter.url)?.groupValues?.get(1) ?: return null
+        val bookId = Regex("""[?&]bookId=(\d{5,})""").find(book.bookUrl)?.groupValues?.get(1)
+            ?: Regex("""fanqienovel\.com/(?:page|book|info)/(\d{5,})""")
+                .find(book.bookUrl)?.groupValues?.get(1)
+            ?: return null
+        val chapter = withContext(Dispatchers.IO) {
+            runCatching { FanqieReadingApi.chapterText(bookId, itemId) }.getOrNull()
+        } ?: return null
+        Debug.log(bookSource.bookSourceUrl, "≡番茄 App 协议正文 ${chapter.text.length} 字")
+        return BookContent.savePlainContent(book, bookChapter, chapter.text, needSave)
+    }
+
     private suspend fun fetchContent(
         bookSource: BookSource,
         book: Book,
@@ -477,6 +506,7 @@ object WebBook {
         nextChapterUrl: String? = null,
         needSave: Boolean = true
     ): ChapterContentResult {
+        fetchFanqieNative(bookSource, book, bookChapter, needSave)?.let { return it }
         val fingerprint = coroutineContext[ChapterCacheTheme]?.fingerprint
         if (bookSource.getContentRule().content.isNullOrEmpty()) {
             Debug.log(bookSource.bookSourceUrl, "⇒正文规则为空,使用章节链接:${bookChapter.url}")
