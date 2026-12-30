@@ -248,12 +248,16 @@ object ReaderChapterSourceParser {
                     position += castText.length
                 }
             }
-            if (inlineItems.isNotEmpty() && paragraphIndex > 0) {
-                val commentCount = paragraphComments[paragraphIndex] ?: 0
+            if (inlineItems.isNotEmpty() && paragraphIndex >= 0) {
+                // 起点段评序号（paragraphId）从 1 起、与正文非空段落 1:1；
+                // 本解析器内部 paragraphIndex（ordinal）从 0 起，所以这里 +1 再查表，
+                // 否则气泡会错挂到下一段（数量与点开的段落都错一位）。
+                val commentSeq = paragraphIndex + 1
+                val commentCount = paragraphComments[commentSeq] ?: 0
                 if (commentCount > 0) {
                     inlineItems += ReaderChapterInlineSource.ParagraphComment(
                         chapterPosition = position,
-                        paragraphIndex = paragraphIndex,
+                        paragraphIndex = commentSeq,
                         count = commentCount,
                     )
                 }
