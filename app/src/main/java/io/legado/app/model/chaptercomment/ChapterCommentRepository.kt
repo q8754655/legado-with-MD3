@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 本章说（段评 / 章评）抓取。
  *
- * 目前接入：起点（m.qidian.com 的 reviewsummary4m / reviewlist4m，匿名可读，VIP 章同样可读）。
+ * 目前接入：起点（m.qidian.com 的 reviewsummary4m / reviewlist4m，匿名可读，VIP 章同样可读）、
+ * 番茄（App 端 commentapi idea/list + comment/list，匿名设备注册 + 签名，见 FanqieReadingApi）。
  * 本地同名书：按书名 + 作者在起点搜书页找 bookId，再按章节名匹配目录，段落评论按段落序号对齐。
  * 其他站点（番茄需设备签名、刺猬猫需登录 token、飞卢网页只有整本书评）后续再扩展。
  */
@@ -94,6 +95,8 @@ object ChapterCommentRepository {
     private val countsCache = ConcurrentHashMap<String, Pair<Long, Map<String, ParagraphCommentStat>>>()
     private val bookIdCache = ConcurrentHashMap<String, String>()
     private val alignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
+    private val fanqieBookIdCache = ConcurrentHashMap<String, String>()
+    private val fanqieAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
 
     private val cookieJar = object : CookieJar {
         private val store = HashMap<String, MutableList<Cookie>>()
@@ -173,7 +176,19 @@ object ChapterCommentRepository {
             val result: Map<String, ParagraphCommentStat> = try {
                 val target = resolveTarget(book, chapter)
                 if (target == null) {
-                    emptyMap()
+                    // 起点未命中（在线番茄书 / 本地书）→ 番茄段评
+                    val fq = resolveFanqieTarget(book, chapter)
+                    if (fq == null) {
+                        emptyMap<String, ParagraphCommentStat>()
+                    } else {
+                        val stats = FanqieReadingApi.commentStats(fq.chapterId)
+                        if (stats.isEmpty()) {
+                            emptyMap<String, ParagraphCommentStat>()
+                        } else {
+                            val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+                            fanqieStatMap(stats, splitParagraphs(content))
+                        }
+                    }
                 } else {
                     val data = qidianSummary(target)
                     if (data == null || data.int("enableReview") == 0) {
@@ -225,13 +240,19 @@ object ChapterCommentRepository {
         val localBook = !book.bookUrl.startsWith("http", ignoreCase = true)
         try {
             val target = resolveTarget(book, chapter)
-                ?: return@withContext Result(
+            if (target == null) {
+                val fq = resolveFanqieTarget(book, chapter)
+                if (fq != null) {
+                    return@withContext loadFanqieParagraph(fq, chapter, paragraphIndex, paragraphs)
+                }
+                return@withContext Result(
                     ok = false,
-                    site = "起点",
-                    message = if (localBook) "本地书未在起点找到同名同作者的作品" else "当前书源暂不支持本章说（已支持：起点）",
+                    site = "",
+                    message = if (localBook) "本地书未在起点/番茄找到同名同作者的作品" else "当前书源暂不支持本章说（已支持：起点、番茄）",
                     localBook = localBook,
                     paragraphs = paragraphs,
                 )
+            }
             val data = qidianSummary(target)
                 ?: return@withContext Result(
                     ok = false, site = "起点", message = "起点本章说接口无数据",
@@ -340,12 +361,16 @@ object ChapterCommentRepository {
         if (!book.bookUrl.startsWith("http", ignoreCase = true)) {
             val matchedBookId = bookIdCache[book.bookUrl]
                 ?: searchQidianBookId(book.name, book.author)?.also { bookIdCache[book.bookUrl] = it }
-                ?: return Result(
+            if (matchedBookId == null) {
+                val fq = resolveFanqieTarget(book, chapter)
+                if (fq != null) return fetchFanqie(fq, chapter, chapterContent, local = true)
+                return Result(
                     ok = false,
-                    site = "起点",
-                    message = "本地书未在起点找到同名同作者的作品，无法获取本章说",
+                    site = "",
+                    message = "本地书未在起点/番茄找到同名同作者的作品，无法获取本章说",
                     localBook = true,
                 )
+            }
             val alignKey = "${book.bookUrl}|$matchedBookId"
             val aligned = alignCache[alignKey]
                 ?: alignLocalChapters(book, matchedBookId)?.also { alignCache[alignKey] = it }
@@ -360,9 +385,11 @@ object ChapterCommentRepository {
                 )
             return fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
         }
+        val fq = resolveFanqieTarget(book, chapter)
+        if (fq != null) return fetchFanqie(fq, chapter, chapterContent, local = false)
         return Result(
             ok = false,
-            message = "当前书源暂不支持本章说（已支持：起点；番茄/刺猬猫/飞卢待接入）",
+            message = "当前书源暂不支持本章说（已支持：起点、番茄；刺猬猫/飞卢待接入）",
         )
     }
 
@@ -540,6 +567,13 @@ object ChapterCommentRepository {
         bookId: String,
     ): Map<Int, Pair<String, String>>? {
         val qidian = runCatching { qidianChapterList(bookId) }.getOrNull()
+        return alignLocalToRemote(book, qidian)
+    }
+
+    private fun alignLocalToRemote(
+        book: Book,
+        qidian: List<Pair<String, String>>?,
+    ): Map<Int, Pair<String, String>>? {
         if (qidian.isNullOrEmpty()) return null
         val local = runCatching { appDb.bookChapterDao.getChapterList(book.bookUrl) }.getOrNull()
         if (local.isNullOrEmpty()) return null
@@ -581,6 +615,10 @@ object ChapterCommentRepository {
     /** 本地书匹配起点章节：优先按章节名，其次按目录位置。返回 chapterId 与标题。 */
     private fun matchQidianChapter(bookId: String, chapter: BookChapter): Pair<String, String>? {
         val chapters = runCatching { qidianChapterList(bookId) }.getOrNull().orEmpty()
+        return matchRemoteChapter(chapters, chapter)
+    }
+
+    private fun matchRemoteChapter(chapters: List<Pair<String, String>>, chapter: BookChapter): Pair<String, String>? {
         if (chapters.isEmpty()) return null
         val localTitle = chapter.title.trim()
         val normLocal = normalizeTitle(localTitle)
@@ -674,6 +712,221 @@ object ChapterCommentRepository {
                 ) src else null
             }.distinct().filter { !it.endsWith(".gif", ignoreCase = true) }.take(8)
         }.getOrDefault(emptyList())
+    }
+
+    // ---------------- 番茄（App 端 commentapi，匿名设备签名） ----------------
+
+    private data class FanqieTarget(val bookId: String, val chapterId: String, val local: Boolean)
+
+    private fun fanqieBookIdFromUrl(url: String): String? {
+        if (!url.contains("fanqie", ignoreCase = true)) return null
+        val patterns = listOf(
+            Regex("""[?&]bookId=(\d{5,})"""),
+            Regex("""fanqienovel\.com/(?:page|book|info)/(\d{5,})"""),
+        )
+        return patterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
+    }
+
+    private fun fanqieChapterIdFromUrl(url: String): String? {
+        if (url.isBlank()) return null
+        val patterns = listOf(
+            Regex("""fanqienovel\.com/reader/(\d{5,})"""),
+            Regex("""[?&](?:itemId|item_id|chapterId)=(\d{5,})"""),
+            Regex("""/(\d{6,})/?$"""),
+        )
+        return patterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
+    }
+
+    /** 解析番茄 bookId/itemId（在线番茄书 或 本地书匹配番茄同名书）。 */
+    private fun resolveFanqieTarget(book: Book, chapter: BookChapter): FanqieTarget? {
+        val online = book.bookUrl.startsWith("http", ignoreCase = true)
+        if (online) {
+            val bookId = fanqieBookIdFromUrl(book.bookUrl) ?: return null
+            val chapterId = fanqieChapterIdFromUrl(chapter.url) ?: return null
+            return FanqieTarget(bookId, chapterId, false)
+        }
+        val matched = fanqieBookIdCache[book.bookUrl]
+            ?: searchFanqieBookId(book.name, book.author)?.also { fanqieBookIdCache[book.bookUrl] = it }
+            ?: return null
+        val alignKey = "${book.bookUrl}|$matched"
+        val aligned = fanqieAlignCache[alignKey]
+            ?: alignLocalToRemote(book, runCatching { fanqieChapterList(matched) }.getOrNull())
+                ?.also { fanqieAlignCache[alignKey] = it }
+        val chapterId = (aligned?.get(chapter.index) ?: matchRemoteChapter(fanqieChapterList(matched), chapter))?.first
+            ?: return null
+        return FanqieTarget(matched, chapterId, true)
+    }
+
+    /** 番茄搜书：SSDK 公开搜索接口，按书名 + 作者匹配。 */
+    private fun searchFanqieBookId(bookName: String, author: String): String? {
+        if (bookName.isBlank()) return null
+        return runCatching {
+            val keyword = URLEncoder.encode(bookName.trim(), "UTF-8")
+            val url = "https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/" +
+                "?aid=1967&app_name=novelapp&device_platform=android&version_code=57700" +
+                "&update_version_code=57700&channel=0&version_name=5.7.7&q=$keyword&count=10&offset=0"
+            val req = Request.Builder().url(url)
+                .header("User-Agent", UA_MOBILE)
+                .header("Referer", "https://api.fanqiesdk.com/")
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+            val body = client.newCall(req).execute().use { it.body?.string().orEmpty() }
+            val root = JsonParser.parseString(body).asJsonObject
+            val arr = root.obj("data")?.arr("ret_data") ?: return null
+            data class Candidate(val bid: String, val name: String, val author: String)
+            val candidates = arr.mapNotNull { el ->
+                if (!el.isJsonObject) return@mapNotNull null
+                val o = el.asJsonObject
+                val bid = o.str("book_id")
+                val name = o.str("title").trim()
+                if (bid.isBlank() || name.isBlank()) null else Candidate(bid, name, o.str("author").trim())
+            }
+            val targetName = normalizeName(bookName)
+            val targetAuthor = normalizeName(author)
+            fun authorOk(c: Candidate) = targetAuthor.isBlank() || normalizeName(c.author) == targetAuthor
+            candidates.firstOrNull { normalizeName(it.name) == targetName && authorOk(it) }?.bid
+                ?: candidates.firstOrNull {
+                    authorOk(it) && (normalizeName(it.name).contains(targetName) || targetName.contains(normalizeName(it.name)))
+                }?.bid
+        }.getOrNull()
+    }
+
+    private fun fanqieChapterList(bookId: String): List<Pair<String, String>> {
+        val url = "https://fanqienovel.com/api/reader/directory/detail?bookId=$bookId&enter_from=0"
+        val req = Request.Builder().url(url)
+            .header("User-Agent", UA_MOBILE)
+            .header("Referer", "https://fanqienovel.com/")
+            .header("Accept", "application/json, text/plain, */*")
+            .build()
+        val body = client.newCall(req).execute().use { it.body?.string().orEmpty() }
+        val root = JsonParser.parseString(body).asJsonObject
+        val data = root.obj("data") ?: return emptyList()
+        val vols = data.get("chapterListWithVolume")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: return emptyList()
+        val list = mutableListOf<Pair<String, String>>()
+        vols.forEach { vol ->
+            if (vol.isJsonArray) {
+                vol.asJsonArray.forEach { ch ->
+                    if (ch.isJsonObject) {
+                        val o = ch.asJsonObject
+                        val id = o.str("itemId")
+                        if (id.isNotBlank()) list.add(id to o.str("title"))
+                    }
+                }
+            }
+        }
+        return list
+    }
+
+    /** 番茄段评统计（para_index → count）按段落文本映射成气泡表。 */
+    private fun fanqieStatMap(stats: Map<Int, Int>, paragraphs: List<String>): Map<String, ParagraphCommentStat> {
+        val keys = paragraphs.map { paragraphKey(it) }
+        val dup = HashMap<String, Int>()
+        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
+        val map = HashMap<String, ParagraphCommentStat>()
+        stats.forEach { (pid, count) ->
+            if (pid > 0 && count > 0) {
+                val pk = keys.getOrNull(pid - 1).orEmpty()
+                // 同章重复段落无法区分，宁可不显示也不能张冠李戴
+                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(pid, count)
+            }
+        }
+        return map
+    }
+
+    private fun fanqieCommentItem(c: FanqieReadingApi.FanqieComment, paragraphIndex: Int): CommentItem =
+        CommentItem(
+            id = c.id,
+            paragraphIndex = paragraphIndex,
+            nickName = c.nickName,
+            avatar = c.avatar,
+            content = c.content,
+            likeCount = c.likeCount,
+            time = formatTime((c.timeSec * 1000).toString()),
+            quoteContent = "",
+        )
+
+    /** 单段番茄段评（最多翻 3 页，每页 20 条）。 */
+    private fun loadFanqieParagraph(
+        target: FanqieTarget,
+        chapter: BookChapter,
+        paragraphIndex: Int,
+        paragraphs: List<String>,
+    ): Result {
+        return try {
+            val all = ArrayList<FanqieReadingApi.FanqieComment>()
+            var cursor = ""
+            var total = 0
+            var pages = 0
+            while (pages < 3) {
+                val page = FanqieReadingApi.commentList(target.bookId, target.chapterId, paragraphIndex, cursor)
+                if (pages == 0) total = page.total
+                all.addAll(page.comments)
+                pages++
+                if (!page.hasMore || page.cursor.isBlank() || page.cursor == cursor || page.comments.isEmpty()) break
+                cursor = page.cursor
+            }
+            val comments = all.map { fanqieCommentItem(it, paragraphIndex) }
+            val groups = if (comments.isEmpty()) emptyList() else listOf(
+                ParagraphGroup(paragraphIndex, comments.size, comments)
+            )
+            Result(
+                ok = comments.isNotEmpty(),
+                site = "番茄",
+                message = if (comments.isEmpty()) "该段暂无书友评论" else "",
+                total = if (total > 0) total else comments.size,
+                groups = groups,
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = paragraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "番茄",
+                message = "番茄本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = paragraphs, localBook = target.local,
+            )
+        }
+    }
+
+    /** 整章番茄本章说（更多操作 → 本章说）：评论最多的前 12 段。 */
+    private fun fetchFanqie(
+        target: FanqieTarget,
+        chapter: BookChapter,
+        chapterContent: String?,
+        local: Boolean,
+    ): Result {
+        val paragraphs = splitParagraphs(chapterContent)
+        return try {
+            val stats = FanqieReadingApi.commentStats(target.chapterId)
+            if (stats.isEmpty()) {
+                return Result(ok = false, site = "番茄", message = "本章暂无本章说", paragraphs = paragraphs, localBook = local)
+            }
+            val groups = mutableListOf<ParagraphGroup>()
+            stats.entries.sortedByDescending { it.value }.take(12).forEach { (pid, cnt) ->
+                val page = runCatching {
+                    FanqieReadingApi.commentList(target.bookId, target.chapterId, pid)
+                }.getOrNull() ?: return@forEach
+                val comments = page.comments.map { fanqieCommentItem(it, pid) }
+                if (comments.isNotEmpty()) groups.add(ParagraphGroup(pid, cnt, comments))
+            }
+            Result(
+                ok = groups.isNotEmpty(),
+                site = "番茄",
+                message = if (groups.isEmpty()) "本章暂无本章说" else "",
+                total = stats.values.sum(),
+                groups = groups,
+                chapterTitle = chapter.title,
+                localBook = local,
+                paragraphs = paragraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "番茄",
+                message = "番茄本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = paragraphs, localBook = local,
+            )
+        }
     }
 
     /** 起点搜书：解析 m.qidian.com/soushu/<kw>.html 的 pageData.bookInfo.records */

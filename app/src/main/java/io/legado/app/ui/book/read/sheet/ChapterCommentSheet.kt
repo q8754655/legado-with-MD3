@@ -50,7 +50,7 @@ fun ChapterCommentSheet(
     chapterIndex: Int,
     onDismissRequest: () -> Unit,
 ) {
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var result by remember { mutableStateOf<ChapterCommentRepository.Result?>(null) }
     var retry by remember { mutableIntStateOf(0) }
 
@@ -72,7 +72,7 @@ fun ChapterCommentSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
+                        .height(commentSheetBodyHeight()),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -90,21 +90,22 @@ fun ChapterCommentSheet(
             result == null || !result!!.ok -> {
                 val msg = result?.message?.ifBlank { null } ?: "本章暂无本章说"
                 val data = result
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    AppText(
-                        text = msg,
-                        style = LegadoTheme.typography.bodyMedium,
-                        color = LegadoTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    if (data != null && (data.images.isNotEmpty() || data.groups.isNotEmpty())) {
-                        CommentContentBody(data = data)
-                    } else {
+                if (data != null && (data.images.isNotEmpty() || data.groups.isNotEmpty())) {
+                    CommentContentBody(data = data)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(commentSheetBodyHeight()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        AppText(
+                            text = msg,
+                            style = LegadoTheme.typography.bodyMedium,
+                            color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
                         SmallTonalButton(
                             onClick = { retry++ },
                             text = "重试",
@@ -139,7 +140,7 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 600.dp),
+            .height(commentSheetBodyHeight()),
         verticalArrangement = Arrangement.Top,
     ) {
         items(rows.size, key = { idx -> rows[idx].let { r -> "${r.javaClass.simpleName}_$idx" } }) { idx ->
@@ -161,7 +162,7 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                         Spacer(Modifier.weight(1f))
                         if (row.data.localBook) {
                             AppText(
-                                text = "已匹配起点同名书",
+                                text = "已匹配${row.data.site.ifBlank { "起点" }}同名书",
                                 style = LegadoTheme.typography.labelSmall,
                                 color = LegadoTheme.colorScheme.onSurfaceVariant,
                             )

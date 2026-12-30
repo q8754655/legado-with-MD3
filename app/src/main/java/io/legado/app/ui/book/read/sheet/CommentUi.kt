@@ -26,6 +26,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -39,6 +41,13 @@ import io.legado.app.ui.widget.components.text.AppText
  * 本章说弹层（整章 / 单段）共用的小组件：头像、原文引用卡、站点标签、单条评论、分隔线。
  * 统一放在这里，两处弹层观感一致，避免一边改了另一边还是旧样子。
  */
+
+/** 本章说弹层固定正文高度：不管 1 条还是 50 条评论，面板高度不变（对齐起点原版）。 */
+@Composable
+internal fun commentSheetBodyHeight(): Dp {
+    val containerHeight = LocalWindowInfo.current.containerSize.height
+    return with(LocalDensity.current) { containerHeight.toDp() } * 0.62f
+}
 
 /** 圆形头像：图片加载完成前/失败时显示昵称首字 + 主题色底，不留空洞。 */
 @Composable

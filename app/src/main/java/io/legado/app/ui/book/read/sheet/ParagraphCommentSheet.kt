@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,7 +41,7 @@ fun ParagraphCommentSheet(
     paragraphIndex: Int,
     onDismissRequest: () -> Unit,
 ) {
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var result by remember { mutableStateOf<ChapterCommentRepository.Result?>(null) }
     var retry by remember { mutableIntStateOf(0) }
 
@@ -66,7 +65,7 @@ fun ParagraphCommentSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp),
+                        .height(commentSheetBodyHeight()),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -85,8 +84,9 @@ fun ParagraphCommentSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 24.dp),
+                        .height(commentSheetBodyHeight()),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     if (quote.isNotBlank()) {
                         CommentQuoteCard(
@@ -110,7 +110,11 @@ fun ParagraphCommentSheet(
 
             else -> {
                 val comments = data.groups.firstOrNull()?.comments.orEmpty()
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(commentSheetBodyHeight()),
+                ) {
                     if (quote.isNotBlank()) {
                         CommentQuoteCard(
                             text = quote,
@@ -132,7 +136,7 @@ fun ParagraphCommentSheet(
                         Spacer(Modifier.weight(1f))
                         if (data.localBook) {
                             AppText(
-                                text = "已匹配起点同名书",
+                                text = "已匹配${data.site.ifBlank { "起点" }}同名书",
                                 style = LegadoTheme.typography.labelSmall,
                                 color = LegadoTheme.colorScheme.onSurfaceVariant,
                             )
@@ -143,7 +147,7 @@ fun ParagraphCommentSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(140.dp),
+                                .weight(1f),
                             contentAlignment = Alignment.Center,
                         ) {
                             AppText(
@@ -156,7 +160,7 @@ fun ParagraphCommentSheet(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 540.dp),
+                                .weight(1f),
                             verticalArrangement = Arrangement.Top,
                         ) {
                             items(comments.size, key = { idx -> comments[idx].id.ifBlank { "c$idx" } }) { idx ->
