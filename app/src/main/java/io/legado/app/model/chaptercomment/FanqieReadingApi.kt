@@ -366,12 +366,12 @@ object FanqieReadingApi {
         if (root.int("code") != 0) return null
         val data = root.obj("data") ?: return null
         val rawEl = data.get(itemId) ?: return null
-        val item: JsonObject? = when {
+        val item: JsonObject = when {
             rawEl.isJsonObject -> rawEl.asJsonObject
             rawEl.isJsonArray && rawEl.asJsonArray.size() > 0 && rawEl.asJsonArray[0].isJsonObject ->
                 rawEl.asJsonArray[0].asJsonObject
-            else -> null
-        } ?: return null
+            else -> return null
+        }
         val html = runCatching { decodeChapterContent(item, v1Key) }.getOrNull().orEmpty()
         val paragraphs = parseChapterParagraphs(html)
         if (paragraphs.isEmpty()) return null
