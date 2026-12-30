@@ -120,15 +120,15 @@ class RankingRepository(
         )
 
         RankingPlatform.CIWEIMIAO -> listOf(
-            RankChartSpec("no-vip-click", "点击榜", "官方榜 · 周点击 · 120 位"),
-            RankChartSpec("yp", "月票榜", "官方榜 · 当月月票 · 120 位"),
-            RankChartSpec("recommend", "推荐榜", "官方榜 · 编辑与读者推荐 · 120 位"),
-            RankChartSpec("favor", "收藏榜", "官方榜 · 收藏量 · 120 位"),
-            RankChartSpec("blade", "刀片榜", "官方榜 · 刀片数 · 120 位"),
-            RankChartSpec("buy", "订阅榜", "官方榜 · 订阅热度 · 120 位"),
-            RankChartSpec("tsukkomi", "吐槽榜", "官方榜 · 吐槽热度 · 120 位"),
-            RankChartSpec("get-update-most-week", "更新榜", "官方榜 · 周更新活跃 · 120 位"),
-            RankChartSpec("yp_new", "新书榜", "官方榜 · 新书月票 · 120 位"),
+            RankChartSpec("no-vip-click", "点击榜", "官方榜 · 周点击 · 150 位"),
+            RankChartSpec("yp", "月票榜", "官方榜 · 当月月票 · 150 位"),
+            RankChartSpec("recommend", "推荐榜", "官方榜 · 编辑与读者推荐 · 150 位"),
+            RankChartSpec("favor", "收藏榜", "官方榜 · 收藏量 · 150 位"),
+            RankChartSpec("blade", "刀片榜", "官方榜 · 刀片数 · 150 位"),
+            RankChartSpec("buy", "订阅榜", "官方榜 · 订阅热度 · 150 位"),
+            RankChartSpec("tsukkomi", "吐槽榜", "官方榜 · 吐槽热度 · 150 位"),
+            RankChartSpec("get-update-most-week", "更新榜", "官方榜 · 周更新活跃 · 150 位"),
+            RankChartSpec("yp_new", "新书榜", "官方榜 · 新书月票 · 150 位"),
         )
 
         RankingPlatform.FEILU -> listOf(

@@ -1567,11 +1567,14 @@ private fun RankRow(
         Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 rank.toString(),
-                modifier = Modifier.width(24.dp),
+                modifier = Modifier.width(32.dp),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                lineHeight = 16.sp,
             )
             RankCover(item, width = 42, height = 58)
             Spacer(Modifier.width(10.dp))
