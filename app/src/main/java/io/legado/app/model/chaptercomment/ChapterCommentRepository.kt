@@ -74,7 +74,24 @@ object ChapterCommentRepository {
     private val DATE_FORMAT = SimpleDateFormat("MM-dd", Locale.CHINA)
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
-    private val countsCache = ConcurrentHashMap<String, Pair<Long, Map<Int, Int>>>()
+    /**
+     * 段评气泡落点：起点段评序号（paragraphId，1 起，与 splitParagraphs 段落一一对应）+ 评论数。
+     * 用归一化段落文本当 key，比用序号可靠——本地 EPUB 缓存正文带章节标题行、
+     * 阅读器 ContentProcessor 又会去掉标题/重分段，两边序号会差好几位。
+     */
+    data class ParagraphCommentStat(val paragraphId: Int, val count: Int)
+
+    /** 段落归一化 key：去掉所有空白（含全角空格/换行），只用于匹配同一段。 */
+    fun paragraphKey(text: String): String {
+        if (text.isEmpty()) return ""
+        val sb = StringBuilder(text.length)
+        for (c in text) {
+            if (!c.isWhitespace()) sb.append(c)
+        }
+        return sb.toString()
+    }
+
+    private val countsCache = ConcurrentHashMap<String, Pair<Long, Map<String, ParagraphCommentStat>>>()
     private val bookIdCache = ConcurrentHashMap<String, String>()
     private val alignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
 
@@ -134,52 +151,66 @@ object ChapterCommentRepository {
     private data class Target(val bookId: String, val chapterId: String, val local: Boolean)
 
     /** 仅供阅读页同步取缓存（整书分页循环里不能联网）。 */
-    fun cachedCounts(bookUrl: String, chapterIndex: Int): Map<Int, Int> {
+    fun cachedCounts(bookUrl: String, chapterIndex: Int): Map<String, ParagraphCommentStat> {
         val cached = countsCache["$bookUrl|$chapterIndex"] ?: return emptyMap()
         if (System.currentTimeMillis() - cached.first >= CACHE_TTL_MS) return emptyMap()
         return cached.second
     }
 
     /**
-     * 本章各段评论数（段落序号 → 数量，仅 pid > 0 的段评；章评 -1 不进正文气泡）。
+     * 本章各段评论（归一化段落文本 → 段评序号 + 数量，仅 pid > 0 的段评；章评 -1 不进正文气泡）。
      * 供阅读页在段落末尾画「本章说」气泡。未支持的书源 / 未匹配的本地书返回空表。
+     * 段评序号取自 chapterContent 按 splitParagraphs 切分的 1-based 序号（起点 paragraphId 与其一致），
+     * 点击弹窗时用 record 里的 paragraphId 拉 reviewlist 和原文引用。
      */
-    suspend fun counts(book: Book, chapter: BookChapter): Map<Int, Int> = withContext(Dispatchers.IO) {
-        val key = "${book.bookUrl}|${chapter.index}"
-        val cached = countsCache[key]
-        if (cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
-            return@withContext cached.second
-        }
-        val result: Map<Int, Int> = try {
-            val target = resolveTarget(book, chapter)
-            if (target == null) {
-                emptyMap()
-            } else {
-                val data = qidianSummary(target)
-                if (data == null || data.int("enableReview") == 0) {
+    suspend fun counts(book: Book, chapter: BookChapter): Map<String, ParagraphCommentStat> =
+        withContext(Dispatchers.IO) {
+            val key = "${book.bookUrl}|${chapter.index}"
+            val cached = countsCache[key]
+            if (cached != null && System.currentTimeMillis() - cached.first < CACHE_TTL_MS) {
+                return@withContext cached.second
+            }
+            val result: Map<String, ParagraphCommentStat> = try {
+                val target = resolveTarget(book, chapter)
+                if (target == null) {
                     emptyMap()
                 } else {
-                    val map = HashMap<Int, Int>()
-                    data.arr("list").forEach { el ->
-                        if (!el.isJsonObject) return@forEach
-                        val o = el.asJsonObject
-                        val pid = o.int("paragraphId")
-                        val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
-                        if (pid > 0 && count > 0) map[pid] = count
+                    val data = qidianSummary(target)
+                    if (data == null || data.int("enableReview") == 0) {
+                        emptyMap()
+                    } else {
+                        val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+                        val paragraphs = splitParagraphs(content)
+                        val keys = paragraphs.map { paragraphKey(it) }
+                        val dup = HashMap<String, Int>()
+                        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
+                        val map = HashMap<String, ParagraphCommentStat>()
+                        data.arr("list").forEach { el ->
+                            if (!el.isJsonObject) return@forEach
+                            val o = el.asJsonObject
+                            val pid = o.int("paragraphId")
+                            val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
+                            if (pid > 0 && count > 0) {
+                                val pk = keys.getOrNull(pid - 1).orEmpty()
+                                // 同一章里文本完全相同的段落无法确定是哪一段，宁可不显示也不能张冠李戴。
+                                if (pk.isNotEmpty() && dup[pk] == 1) {
+                                    map[pk] = ParagraphCommentStat(pid, count)
+                                }
+                            }
+                        }
+                        map
                     }
-                    map
                 }
+            } catch (e: Exception) {
+                // 网络/解析异常不落缓存：下次进入该章还能重试，不能把一次失败钉死 10 分钟无气泡。
+                return@withContext emptyMap()
             }
-        } catch (e: Exception) {
-            // 网络/解析异常不落缓存：下次进入该章还能重试，不能把一次失败钉死 10 分钟无气泡。
-            return@withContext emptyMap()
+            if (countsCache.size >= CACHE_MAX) {
+                countsCache.entries.minByOrNull { it.value.first }?.let { countsCache.remove(it.key) }
+            }
+            countsCache[key] = System.currentTimeMillis() to result
+            result
         }
-        if (countsCache.size >= CACHE_MAX) {
-            countsCache.entries.minByOrNull { it.value.first }?.let { countsCache.remove(it.key) }
-        }
-        countsCache[key] = System.currentTimeMillis() to result
-        result
-    }
 
     /** 单段本章说（阅读页点段落末尾气泡弹窗用）：返回该段评论列表与段落引用。 */
     suspend fun loadParagraphAt(

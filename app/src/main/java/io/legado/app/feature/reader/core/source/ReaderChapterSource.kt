@@ -1,6 +1,7 @@
 package io.legado.app.feature.reader.core.source
 
 import io.legado.app.domain.model.TextProjection
+import io.legado.app.model.chaptercomment.ChapterCommentRepository
 import io.legado.app.feature.reader.core.cast.CastMarkers
 import io.legado.app.feature.reader.core.semantic.ReaderSemanticContract
 
@@ -156,10 +157,10 @@ object ReaderChapterSourceParser {
          */
         bgmScenes: Map<Int, Pair<String, String>> = emptyMap(),
         /**
-         * 段落本章说：段落序号（与正文段落 1:1，非空段落从 1 起）→ 评论数。
+         * 段落本章说：归一化段落文本（见 ChapterCommentRepository.paragraphKey）→ 段评序号 + 评论数。
          * 只在段末追加视觉气泡，不向正文注入任何字符。
          */
-        paragraphComments: Map<Int, Int> = emptyMap(),
+        paragraphComments: Map<String, ChapterCommentRepository.ParagraphCommentStat> = emptyMap(),
         localPresentation: ReaderLocalPresentation? = null,
     ): ReaderChapterSource {
         val appearance = localPresentation?.bind(if (paragraphs.isEmpty()) "" else paragraphs.joinToString("\n", postfix = "\n"))
@@ -248,17 +249,15 @@ object ReaderChapterSourceParser {
                     position += castText.length
                 }
             }
-            if (inlineItems.isNotEmpty() && paragraphIndex >= 0) {
-                // 起点段评序号（paragraphId）从 1 起、与正文非空段落 1:1；
-                // 本解析器内部 paragraphIndex（ordinal）从 0 起，所以这里 +1 再查表，
-                // 否则气泡会错挂到下一段（数量与点开的段落都错一位）。
-                val commentSeq = paragraphIndex + 1
-                val commentCount = paragraphComments[commentSeq] ?: 0
-                if (commentCount > 0) {
+            if (inlineItems.isNotEmpty()) {
+                // 按段落文本匹配段评：起点段评序号（paragraphId）与 chapterContent 的 1-based 段落序号一致，
+                // 但阅读器一侧可能去掉标题行/重分段（本地 EPUB 尤其明显），不能依赖 ordinal 对齐。
+                val commentStat = paragraphComments[ChapterCommentRepository.paragraphKey(rawParagraph)]
+                if (commentStat != null && commentStat.count > 0) {
                     inlineItems += ReaderChapterInlineSource.ParagraphComment(
                         chapterPosition = position,
-                        paragraphIndex = commentSeq,
-                        count = commentCount,
+                        paragraphIndex = commentStat.paragraphId,
+                        count = commentStat.count,
                     )
                 }
             }
