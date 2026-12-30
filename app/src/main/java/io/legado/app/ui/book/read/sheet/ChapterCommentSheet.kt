@@ -41,7 +41,7 @@ import io.legado.app.ui.widget.components.text.AppText
  * 本章说面板（更多操作 → 本章说）：展示当前章节的章评 / 段评。
  *
  * 在线书直接按书源站点读取；本地同名书按书名 + 作者匹配起点作品，按章节名对齐章节、
- * 按段落序号对齐段评，并把正版章节里的插图一并取回展示。
+ * 按段落序号对齐段评，并把本章说里书友发的配图一并取回展示。
  */
 @Composable
 fun ChapterCommentSheet(
