@@ -82,6 +82,8 @@ import io.legado.app.ui.book.knowledge.BookCharacterListScreen
 import io.legado.app.ui.book.knowledge.BookCharacterListViewModel
 import io.legado.app.ui.book.knowledge.BookCharacterNetworkScreen
 import io.legado.app.ui.book.knowledge.BookCharacterNetworkViewModel
+import io.legado.app.ui.book.archive.BookArchiveScreen
+import io.legado.app.ui.book.archive.BookArchiveViewModel
 import io.legado.app.ui.book.summary.BookSummaryScreen
 import io.legado.app.ui.book.summary.BookSummaryViewModel
 import io.legado.app.ui.book.knowledge.BookEventDetailScreen
@@ -1687,7 +1689,7 @@ fun MainActivity.mainEntryProvider(
                 onNavigateToRoute(MainRouteBookEventList(bookUrl))
             },
             onOpenBookSummary = { bookUrl ->
-                onNavigateToRoute(MainRouteBookSummary(bookUrl))
+                onNavigateToRoute(MainRouteBookArchive(bookUrl))
             },
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = LocalNavAnimatedContentScope.current,
@@ -1705,6 +1707,38 @@ fun MainActivity.mainEntryProvider(
             onBack = { onNavigateBack() },
             onRegenerate = viewModel::regenerate,
             onRetry = viewModel::retry,
+            onJumpToChapter = { chapterIndex ->
+                onNavigateToRoute(
+                    MainRouteReadBook(
+                        bookUrl = route.bookUrl,
+                        chapterIndex = chapterIndex,
+                        chapterPos = 0,
+                        chapterChanged = true,
+                    )
+                )
+            },
+        )
+    }
+
+    entry<MainRouteBookArchive> { route ->
+        val viewModel = koinViewModel<BookArchiveViewModel>(
+            key = "BookArchive:${route.bookUrl}",
+            parameters = { parametersOf(route.bookUrl) }
+        )
+        BookArchiveScreen(
+            state = viewModel.state.collectAsStateWithLifecycle().value,
+            onBack = { onNavigateBack() },
+            onRefreshAll = viewModel::refreshAll,
+            onRegenerate = viewModel::regenerate,
+            onRetry = viewModel::retry,
+            onSelectTab = viewModel::selectTab,
+            onSelectStage = viewModel::selectStage,
+            onCycleFrame = viewModel::cycleFrame,
+            onOpenChar = viewModel::openChar,
+            onCloseChar = viewModel::closeChar,
+            onSetCharMode = viewModel::setCharMode,
+            onSetRelMode = viewModel::setRelMode,
+            onSetRelCenter = viewModel::setRelCenter,
             onJumpToChapter = { chapterIndex ->
                 onNavigateToRoute(
                     MainRouteReadBook(

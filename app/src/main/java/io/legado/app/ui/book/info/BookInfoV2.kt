@@ -478,8 +478,8 @@ internal fun BookInfoActionsV2(
                 QuickBlockCard(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Default.AutoAwesome,
-                    title = "全本总结",
-                    subtitle = "年代时间线",
+                    title = "伴读档案",
+                    subtitle = "边读边记 · 阶段/人物/关系",
                     onClick = onOpenSummary,
                 )
             } else {

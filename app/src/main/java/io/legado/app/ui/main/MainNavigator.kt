@@ -208,7 +208,8 @@ object MainNavigator {
                 if (
                     currentRoute == MainRouteHome ||
                     currentRoute is MainRouteBookInfo ||
-                    currentRoute is MainRouteBookSummary
+                    currentRoute is MainRouteBookSummary ||
+                    currentRoute is MainRouteBookArchive
                 ) {
                     backStack.add(route)
                 } else {
@@ -301,6 +302,7 @@ object MainNavigator {
             is MainRouteBookCharacterNetwork,
             is MainRouteBookCharacterList,
             is MainRouteBookSummary,
+            is MainRouteBookArchive,
             is MainRouteBookVoiceCasting,
             is MainRouteCloudTtsEngines,
             MainRouteTtsCache,
@@ -314,6 +316,7 @@ object MainNavigator {
                     currentRoute is MainRouteBookCharacterNetwork ||
                     currentRoute is MainRouteBookCharacterList ||
                     currentRoute is MainRouteBookSummary ||
+                    currentRoute is MainRouteBookArchive ||
                     currentRoute is MainRouteBookVoiceCasting ||
                     currentRoute is MainRouteCloudTtsEngines ||
                     currentRoute == MainRouteTtsCache ||

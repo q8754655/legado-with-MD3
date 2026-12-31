@@ -1,0 +1,920 @@
+package io.legado.app.domain.usecase
+
+import android.util.Log
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import io.legado.app.data.entities.AiArtifact
+import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.repository.BookRepository
+import io.legado.app.domain.gateway.AiArtifactGateway
+import io.legado.app.domain.gateway.AiProfileGateway
+import io.legado.app.domain.gateway.AiTextGateway
+import io.legado.app.domain.model.AiGenerateRequest
+import io.legado.app.domain.model.AiMessage
+import io.legado.app.domain.model.AiMessageRole
+import io.legado.app.domain.model.AiTaskPresetConfig
+import io.legado.app.domain.model.AiTaskType
+import io.legado.app.domain.model.ArchiveCharacter
+import io.legado.app.domain.model.ArchiveDelta
+import io.legado.app.domain.model.ArchiveEvent
+import io.legado.app.domain.model.ArchivePalette
+import io.legado.app.domain.model.ArchiveRelation
+import io.legado.app.domain.model.ArchiveStage
+import io.legado.app.domain.model.ArchiveTheme
+import io.legado.app.domain.model.BookArchive
+import io.legado.app.domain.model.DeltaChange
+import io.legado.app.domain.model.DeltaIntro
+import io.legado.app.domain.model.DeltaRel
+import io.legado.app.domain.model.ItemState
+import io.legado.app.domain.model.RelChange
+import io.legado.app.domain.model.StageState
+import io.legado.app.domain.model.TechState
+import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.ContentProcessor
+import io.legado.app.help.book.isLocal
+import io.legado.app.utils.MD5Utils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * 伴读档案（边读边总结）用例 —— 机制 M1 + 阶段划分 J4（卷界 → AI 弧信号 → 硬边界 20/80 章）。
+ *
+ * 流程：
+ *  1. 本地书按每 10 章切一块；每块让 AI 抽「事件 / 人物变化(境界·功法·物品) / 关系变化 / 新人物 / 弧信号」→ 存 delta（断点续跑）
+ *  2. 全部 delta 在代码层折叠出档案：阶段、人物（L2 核心/L1 重点/L0 其他）、关系、时间线、配色
+ *  3. 阅读器每翻一章回调 [autoExtend]：已读满一块就后台把这一块分析掉（边读边总结）
+ *
+ * 存储复用 ai_artifacts：块 delta（archive_delta / chapterIndex=块序）+ 档案终稿（archive_final）。
+ */
+class GenerateBookArchiveUseCase(
+    private val aiProfileGateway: AiProfileGateway,
+    private val aiTextGateway: AiTextGateway,
+    private val aiArtifactGateway: AiArtifactGateway,
+    private val bookRepository: BookRepository,
+) {
+
+    data class Progress(
+        val stage: String,
+        val done: Int = 0,
+        val total: Int = 0,
+    )
+
+    /** 读取已缓存档案；没有或解析失败返回 null。 */
+    suspend fun loadCached(bookUrl: String): BookArchive? {
+        val art = runCatching {
+            aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_FINAL).first()
+        }.getOrNull().orEmpty()
+            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() && it.promptHash == VERSION }
+            .maxByOrNull { it.updatedAt }
+            ?: return null
+        return runCatching { BookArchive.fromJson(art.output.orEmpty()) }.getOrNull()
+    }
+
+    /**
+     * 生成 / 增量更新档案。
+     * @param upTo 分析到第几章（含）；默认整本。只会处理「整块已覆盖」的块，不足一块时至少处理第一块。
+     * @param force true = 忽略块缓存重新抽取（重新生成）。
+     */
+    suspend fun generate(
+        book: Book,
+        upTo: Int = Int.MAX_VALUE,
+        force: Boolean = false,
+        onProgress: (Progress) -> Unit = {},
+    ): BookArchive = withContext(Dispatchers.IO) {
+        if (!book.isLocal) error("伴读档案仅支持本地 EPUB / TXT 书籍")
+        val preset = resolvePreset()
+            ?: error("还没有配置 AI 模型，请先在「AI 设置」中添加文本模型并设为默认")
+        val allChapters = bookRepository.getChapters(book.bookUrl).sortedBy { it.index }
+        val chapters = allChapters.filter { !it.isVolume }
+        if (chapters.isEmpty()) error("这本书还没有解析出章节，请先打开一次书籍刷新目录后再试")
+        val totalCh = chapters.size
+        val blocks = buildBlocks(chapters)
+        val volBreaks = allChapters.filter { it.isVolume }.map { it.index }.toSet()
+
+        val targets: List<Block> = if (upTo >= Int.MAX_VALUE) blocks
+        else blocks.filter { it.to <= upTo }.ifEmpty { listOf(blocks.first()) }
+
+        val cached = loadDeltaCache(book.bookUrl)
+        val deltas = ConcurrentHashMap<Int, ArchiveDelta>()
+        blocks.forEach { b -> cached[b.order]?.let { deltas[b.order] = it } }
+
+        onProgress(Progress("正在读取章节正文…", 0, targets.size))
+        var readCount = 0
+        targets.forEach { b ->
+            readBlockText(book, b)
+            readCount++
+            if (readCount % 2 == 0 || readCount == targets.size) {
+                onProgress(Progress("正在读取章节正文…", readCount, targets.size))
+            }
+        }
+
+        val todo = targets.filter { b ->
+            force || cached[b.order]?.second != "${b.hashKey()}|$VERSION"
+        }
+        Log.i(TAG, "blocks=${blocks.size} targets=${targets.size} cached=${cached.size} todo=${todo.size} force=$force")
+
+        val sem = Semaphore(2)
+        val doneCount = AtomicInteger(targets.size - todo.size)
+        val failedRanges = CopyOnWriteArrayList<String>()
+        val lastError = AtomicReference<String?>(null)
+        val known = popularNames(deltas.values.toList())
+
+        coroutineScope {
+            todo.map { b ->
+                async {
+                    sem.withPermit {
+                        onProgress(Progress("正在分析剧情…（${doneCount.get()}/${targets.size}）", doneCount.get(), targets.size))
+                        val delta = extractBlock(preset, book, b, known, lastError)
+                        if (delta != null) {
+                            deltas[b.order] = delta
+                            persistDelta(book.bookUrl, b, preset.model, delta)
+                            val done = doneCount.incrementAndGet()
+                            Log.i(TAG, "block#${b.order} ${b.from}-${b.to} ok ev=${delta.events.size} chg=${delta.changes.size} rel=${delta.rels.size} new=${delta.intros.size} arc=${delta.arcEnd}/${delta.arcName}")
+                            onProgress(Progress("正在分析剧情…（$done/${targets.size}）", done, targets.size))
+                        } else {
+                            failedRanges.add("第 ${b.from}–${b.to} 章")
+                            Log.w(TAG, "block#${b.order} ${b.from}-${b.to} FAILED: ${lastError.get()}")
+                        }
+                    }
+                }
+            }.forEach { it.await() }
+        }
+
+        val ordered = blocks.mapNotNull { deltas[it.order] }.sortedBy { it.from }
+        if (ordered.isEmpty()) {
+            error("AI 分析失败：${lastError.get()?.takeIf { it.isNotBlank() } ?: "没有返回可用内容"}，请稍后重试")
+        }
+        val archive = buildArchive(ordered, totalCh, volBreaks, book.bookUrl)
+        persistFinal(book.bookUrl, preset.model, archive)
+        Log.i(TAG, "archive analyzedTo=${archive.analyzedTo}/$totalCh stages=${archive.stages.size} chars=${archive.characters.size} rels=${archive.relations.size} events=${archive.events.size} hero=${archive.theme.protagonist} hue=${archive.theme.hue} sem=${archive.theme.semantic}")
+        if (failedRanges.isNotEmpty()) {
+            error("${failedRanges.joinToString("、")}分析失败（${lastError.get()?.takeIf { it.isNotBlank() } ?: "AI 未返回可用内容"}）。已完成的部分已缓存，重试只会补失败的部分。")
+        }
+        archive
+    }
+
+    /**
+     * 阅读器翻章回调（M1）：读到足够章节就把已读完的块在后台分析掉。
+     * @param readChapter 1-based 章节号（Chapter.index + 1）
+     */
+    suspend fun autoExtend(book: Book, readChapter: Int): BookArchive? {
+        if (!book.isLocal) return null
+        if (running.get()) return loadCached(book.bookUrl)
+        if (resolvePreset() == null) return null
+        running.set(true)
+        try {
+            val chapters = bookRepository.getChapters(book.bookUrl).filter { !it.isVolume }.sortedBy { it.index }
+            if (chapters.isEmpty()) return loadCached(book.bookUrl)
+            val blocks = buildBlocks(chapters)
+            val target = blocks.filter { it.to <= readChapter }.lastOrNull() ?: return loadCached(book.bookUrl)
+            val cached = loadCached(book.bookUrl)
+            if (cached != null && cached.analyzedTo >= target.to) return cached
+            Log.i(TAG, "autoExtend read=$readChapter target<=${target.to} cachedTo=${cached?.analyzedTo}")
+            return runCatching { generate(book, upTo = target.to, force = false) }
+                .onFailure { Log.w(TAG, "autoExtend failed: ${it.message}") }
+                .getOrNull()
+        } finally {
+            running.set(false)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 块
+    // ---------------------------------------------------------------------
+
+    private data class Block(
+        val order: Int,
+        val from: Int,
+        val to: Int,
+        val chapters: List<BookChapter>,
+        var text: String = "",
+    ) {
+        fun hashKey(): String = MD5Utils.md5Encode("$from-$to\n$text")
+    }
+
+    private fun buildBlocks(chapters: List<BookChapter>): List<Block> =
+        chapters.chunked(BLOCK_CHAPTERS).mapIndexed { i, group ->
+            Block(
+                order = i,
+                from = group.first().index + 1,
+                to = group.last().index + 1,
+                chapters = group,
+            )
+        }
+
+    private suspend fun readBlockText(book: Book, block: Block) {
+        if (block.text.isNotEmpty()) return
+        block.text = buildString {
+            block.chapters.forEach { ch ->
+                val body = readPlainContent(book, ch)
+                if (body.isNotBlank()) {
+                    append("第 ${ch.index + 1} 章 《${ch.title.trim()}》\n")
+                    append(body.trim())
+                    append("\n\n")
+                }
+            }
+        }.trim()
+    }
+
+    private suspend fun readPlainContent(book: Book, chapter: BookChapter): String {
+        val raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        if (raw.isNullOrBlank()) return ""
+        return runCatching {
+            ContentProcessor.get(book).getContent(
+                book = book,
+                chapter = chapter,
+                content = raw,
+                includeTitle = false,
+                useReplace = false,
+                chineseConvert = false,
+                reSegment = false,
+            ).toString()
+        }.getOrDefault(raw).trim()
+    }
+
+    // ---------------------------------------------------------------------
+    // 缓存（ai_artifacts）
+    // ---------------------------------------------------------------------
+
+    private suspend fun loadDeltaCache(bookUrl: String): Map<Int, ArchiveDelta> {
+        val list = runCatching {
+            aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_DELTA).first()
+        }.getOrDefault(emptyList())
+        val out = HashMap<Int, ArchiveDelta>()
+        list.filter {
+            it.status == AiArtifact.STATUS_SUCCESS && it.chapterIndex != null &&
+                !it.output.isNullOrBlank() && it.promptHash == VERSION
+        }.sortedBy { it.updatedAt }.forEach { art ->
+            val idx = art.chapterIndex ?: return@forEach
+            val delta = runCatching { ArchiveDelta.fromJson(art.output.orEmpty()) }.getOrNull() ?: return@forEach
+            out[idx] = delta
+        }
+        return out
+    }
+
+    private suspend fun persistDelta(bookUrl: String, block: Block, modelId: String, delta: ArchiveDelta) {
+        val now = System.currentTimeMillis()
+        runCatching {
+            aiArtifactGateway.upsertArtifact(
+                AiArtifact(
+                    id = "${bookUrl}_${TASK_DELTA}_${block.order}",
+                    taskType = TASK_DELTA,
+                    bookUrl = bookUrl,
+                    chapterIndex = block.order,
+                    contentHash = "${block.hashKey()}|$VERSION",
+                    promptHash = VERSION,
+                    modelProfileId = modelId,
+                    status = AiArtifact.STATUS_SUCCESS,
+                    output = delta.toJson(),
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+    }
+
+    private suspend fun persistFinal(bookUrl: String, modelId: String, archive: BookArchive) {
+        val now = System.currentTimeMillis()
+        runCatching {
+            aiArtifactGateway.upsertArtifact(
+                AiArtifact(
+                    id = "${bookUrl}_${TASK_FINAL}",
+                    taskType = TASK_FINAL,
+                    bookUrl = bookUrl,
+                    chapterIndex = archive.analyzedTo,
+                    contentHash = VERSION,
+                    promptHash = VERSION,
+                    modelProfileId = modelId,
+                    status = AiArtifact.STATUS_SUCCESS,
+                    output = archive.toJson(),
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 单块抽取
+    // ---------------------------------------------------------------------
+
+    private suspend fun extractBlock(
+        preset: AiTaskPresetConfig,
+        book: Book,
+        block: Block,
+        knownNames: List<String>,
+        lastError: AtomicReference<String?>,
+    ): ArchiveDelta? {
+        if (block.text.isBlank()) return ArchiveDelta(from = block.from, to = block.to)
+        var attempt = 0
+        while (attempt < 2) {
+            attempt++
+            val user = buildString {
+                append("《").append(book.name).append("》第 ").append(block.from).append("–").append(block.to).append(" 章正文：\n")
+                if (knownNames.isNotEmpty()) {
+                    append("（前文已出现的人物，仅供统一姓名用：").append(knownNames.joinToString("、")).append("）\n")
+                }
+                append(block.text.take(MAX_BLOCK_CHARS))
+            }
+            val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 2200, lastError) ?: continue
+            val delta = parseDelta(out.text, block.from, block.to)
+            if (delta != null) return delta
+            Log.w(TAG, "block#${block.order} parse fail attempt=$attempt head=${out.text.take(120).replace("\n", " ")}")
+            delay(600L)
+        }
+        return null
+    }
+
+    private suspend fun callAi(
+        preset: AiTaskPresetConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int,
+        lastError: AtomicReference<String?>?,
+    ): AiOutcome? {
+        var attempt = 0
+        var lastMessage: String? = null
+        while (attempt < 2) {
+            attempt++
+            val request = AiGenerateRequest(
+                model = preset.model,
+                messages = listOf(
+                    AiMessage(AiMessageRole.SYSTEM, systemPrompt),
+                    AiMessage(AiMessageRole.USER, userPrompt),
+                ),
+                params = preset.params.copy(
+                    temperature = 0.2f,
+                    maxOutputTokens = maxTokens,
+                ),
+                timeoutMillis = REQUEST_TIMEOUT_MS,
+            )
+            val result = runCatching { aiTextGateway.generate(request).getOrThrow() }
+            val response = result.getOrNull()
+            if (response != null && response.text.isNotBlank()) {
+                return AiOutcome(response.text)
+            }
+            val msg = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "AI 返回了空内容"
+            Log.w(TAG, "callAi attempt=$attempt failed: ${msg.take(160)}")
+            lastMessage = msg
+            if (attempt < 2) {
+                val rateLimited = msg.contains("429") || msg.contains("rate", true) ||
+                    msg.contains("限流") || msg.contains("too many", true)
+                delay(if (rateLimited) 5000L else 1500L)
+            }
+        }
+        if (lastMessage != null) lastError?.set(lastMessage)
+        return null
+    }
+
+    private data class AiOutcome(val text: String)
+
+    private suspend fun resolvePreset(): AiTaskPresetConfig? =
+        aiProfileGateway.getTaskPreset(AiTaskType.SUMMARIZE_BOOK)
+            ?: aiProfileGateway.getTaskPreset(AiTaskType.RECAP)
+            ?: aiProfileGateway.getTaskPreset(AiTaskType.SUMMARIZE_CHAPTER)
+            ?: aiProfileGateway.getTaskPreset(AiTaskType.CHAT)
+            ?: aiProfileGateway.getTaskPreset(AiTaskType.TRANSLATE_CHAPTER)
+
+    // ---------------------------------------------------------------------
+    // delta 解析
+    // ---------------------------------------------------------------------
+
+    private fun parseDelta(text: String, from: Int, to: Int): ArchiveDelta? {
+        val json = extractJson(text, '{', '}') ?: return null
+        val root = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null
+        fun clampC(raw: Int): Int = if (raw in from..to) raw else from
+
+        val events = ArrayList<ArchiveEvent>()
+        root.optArr("ev").forEach { el ->
+            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val x = o.jStr("x").ifBlank { o.jStr("text") }
+            if (x.isBlank()) return@forEach
+            val people = o.jStrList("p").map { cleanName(it) }.filter { it.isNotEmpty() }.distinct().take(4)
+            events.add(
+                ArchiveEvent(
+                    chapter = clampC(o.jInt("c")),
+                    type = o.jStr("ty").ifBlank { "其他" }.take(6),
+                    people = people,
+                    text = x.take(90),
+                )
+            )
+        }
+        val changes = ArrayList<DeltaChange>()
+        root.optArr("chg").forEach { el ->
+            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val who = cleanName(o.jStr("n"))
+            if (who.isEmpty()) return@forEach
+            val techs = ArrayList<TechState>()
+            o.optArr("tech").forEach { te ->
+                val t = te.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+                val n = t.jStr("n").trim()
+                if (n.isNotEmpty()) {
+                    techs.add(TechState(n.take(20), t.jStr("lv").trim().take(16), "", clampC(t.jInt("c"))))
+                }
+            }
+            val items = ArrayList<ItemState>()
+            o.optArr("items").forEach { ie ->
+                val t = ie.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+                val n = t.jStr("n").trim()
+                if (n.isNotEmpty()) {
+                    items.add(
+                        ItemState(
+                            name = n.take(20),
+                            kind = t.jStr("k").trim().take(8).ifBlank { "杂物" },
+                            act = t.jStr("act").trim().take(4).ifBlank { "得" },
+                            chapter = clampC(t.jInt("c")),
+                            note = t.jStr("note").trim().take(24),
+                        )
+                    )
+                }
+            }
+            changes.add(
+                DeltaChange(
+                    who = who,
+                    identity = o.jStr("id").trim().take(30),
+                    realm = o.jStr("realm").trim().take(24),
+                    realmChapter = clampC(o.jInt("rc").takeIf { it > 0 } ?: 0),
+                    techs = techs.distinctBy { it.name }.take(6),
+                    items = items.distinctBy { it.name }.take(8),
+                )
+            )
+        }
+        val rels = ArrayList<DeltaRel>()
+        root.optArr("rel").forEach { el ->
+            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val a = cleanName(o.jStr("a"))
+            val b = cleanName(o.jStr("b"))
+            if (a.isEmpty() || b.isEmpty() || a == b) return@forEach
+            rels.add(
+                DeltaRel(
+                    a = a,
+                    b = b,
+                    kind = o.jStr("k").trim().take(8).ifBlank { "其他" },
+                    change = normalizeRelChange(o.jStr("s")),
+                    chapter = clampC(o.jInt("c")),
+                    note = o.jStr("note").trim().take(40),
+                )
+            )
+        }
+        val intros = ArrayList<DeltaIntro>()
+        root.optArr("new").forEach { el ->
+            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val n = cleanName(o.jStr("n"))
+            if (n.isEmpty()) return@forEach
+            intros.add(
+                DeltaIntro(
+                    name = n,
+                    semantic = ArchivePalette.normalizeSemantic(o.jStr("sem")),
+                    temperament = ArchivePalette.normalizeTemperament(o.jStr("tem")),
+                    identity = o.jStr("id").trim().take(30),
+                    imp = o.jInt("imp").coerceIn(1, 3),
+                )
+            )
+        }
+        val arc = root.get("arc")?.takeIf { it.isJsonObject }?.asJsonObject
+        val arcEnd = arc?.jBool("e") ?: root.jBool("arcEnd")
+        val arcName = (arc?.jStr("n") ?: root.jStr("arcName")).trim().take(12)
+        if (events.isEmpty() && changes.isEmpty() && rels.isEmpty() && intros.isEmpty()) return null
+        return ArchiveDelta(
+            from = from,
+            to = to,
+            events = events.distinctBy { it.chapter to it.text }.take(MAX_EVENTS_PER_BLOCK),
+            changes = changes.distinctBy { it.who }.take(10),
+            rels = rels.take(10),
+            intros = intros.distinctBy { it.name }.take(8),
+            arcEnd = arcEnd,
+            arcName = arcName,
+        )
+    }
+
+    private fun normalizeRelChange(raw: String): String {
+        val t = raw.trim()
+        return when {
+            t.contains("断") || t.contains("绝裂") || t.contains("反目") || t.contains("结束") -> "断"
+            t.contains("变") || t.contains("改") || t.contains("升") || t.contains("转") -> "变"
+            else -> "新"
+        }
+    }
+
+    private fun extractJson(text: String, open: Char, close: Char): String? {
+        val s = text.indexOf(open)
+        if (s < 0) return null
+        val e = text.lastIndexOf(close)
+        if (e <= s) return null
+        return text.substring(s, e + 1)
+    }
+
+    // ---------------------------------------------------------------------
+    // 聚合（代码折叠 delta → 档案）
+    // ---------------------------------------------------------------------
+
+    private fun buildArchive(
+        deltas: List<ArchiveDelta>,
+        totalCh: Int,
+        volBreaks: Set<Int>,
+        seed: String,
+    ): BookArchive {
+        val ds = deltas.sortedBy { it.from }
+        val analyzedTo = ds.maxOf { it.to }
+
+        // ---------- 1) 阶段（J4 混合） ----------
+        val stageList = ArrayList<ArchiveStage>()
+        var start = 1
+        var pendingArc = ""
+        ds.forEach { d ->
+            val len = d.to - start + 1
+            if (d.arcName.isNotBlank()) pendingArc = d.arcName
+            val crossVol = volBreaks.any { it in start until d.to }
+            val arcHit = d.arcEnd && len >= MIN_STAGE
+            val hardHit = len >= MAX_STAGE
+            val volHit = crossVol && len >= MIN_STAGE
+            if (arcHit || hardHit || volHit) {
+                val name = pendingArc.ifBlank { "第 ${stageList.size + 1} 阶段" }
+                stageList.add(ArchiveStage(stageList.size, name.take(14), start, d.to, open = false))
+                start = d.to + 1
+                pendingArc = ""
+            }
+        }
+        if (start <= analyzedTo) {
+            val name = pendingArc.ifBlank { "第 ${stageList.size + 1} 阶段" }
+            stageList.add(ArchiveStage(stageList.size, name.take(14), start, analyzedTo, open = false))
+        }
+        val stages = stageList.mapIndexed { i, s ->
+            if (i == stageList.lastIndex && s.to < totalCh) s.copy(open = true) else s
+        }
+        fun stageIdx(ch: Int): Int = stages.indexOfLast { ch >= it.from }.coerceAtLeast(0)
+
+        // ---------- 2) 人物简介 ----------
+        val introMap = LinkedHashMap<String, DeltaIntro>()
+        fun pushIntro(raw: DeltaIntro) {
+            val n = cleanName(raw.name)
+            if (n.isEmpty()) return
+            val sem = ArchivePalette.normalizeSemantic(raw.semantic)
+            val tem = ArchivePalette.normalizeTemperament(raw.temperament)
+            val old = introMap[n]
+            introMap[n] = if (old == null) {
+                raw.copy(name = n, semantic = sem, temperament = tem)
+            } else {
+                old.copy(
+                    semantic = if (old.semantic.isBlank() || old.semantic == "无") sem else old.semantic,
+                    temperament = old.temperament.ifBlank { tem },
+                    identity = old.identity.ifBlank { raw.identity.trim() },
+                    imp = maxOf(old.imp, raw.imp),
+                )
+            }
+        }
+        ds.forEach { d -> d.intros.forEach { pushIntro(it) } }
+
+        // ---------- 3) 事件 ----------
+        val allEvents = ArrayList<ArchiveEvent>()
+        ds.forEach { d ->
+            d.events.forEach { ev ->
+                val text = ev.text.trim()
+                if (text.isBlank()) return@forEach
+                val c = ev.chapter.takeIf { it in d.from..d.to } ?: d.from
+                val people = ev.people.map { cleanName(it) }.filter { it.isNotEmpty() }.distinct()
+                allEvents.add(
+                    ArchiveEvent(
+                        chapter = c,
+                        type = ev.type.trim().ifBlank { "其他" },
+                        people = people,
+                        text = text.take(80),
+                        stage = stageIdx(c),
+                    )
+                )
+            }
+        }
+        val events = allEvents.sortedBy { it.chapter }.distinctBy { it.chapter to it.text }
+
+        // ---------- 4) 人物集合 ----------
+        val names = LinkedHashSet<String>()
+        introMap.keys.forEach { names.add(it) }
+        ds.forEach { d ->
+            d.changes.forEach { val n = cleanName(it.who); if (n.isNotEmpty()) names.add(n) }
+            d.rels.forEach {
+                val a = cleanName(it.a); val b = cleanName(it.b)
+                if (a.isNotEmpty()) names.add(a)
+                if (b.isNotEmpty()) names.add(b)
+            }
+            d.events.forEach { ev -> ev.people.forEach { val n = cleanName(it); if (n.isNotEmpty()) names.add(n) } }
+        }
+        if (names.isEmpty()) names.add("主角")
+
+        // ---------- 5) 关系 ----------
+        val relMap = LinkedHashMap<String, ArchiveRelation>()
+        ds.forEach { d ->
+            d.rels.forEach { r ->
+                val a = cleanName(r.a)
+                val b = cleanName(r.b)
+                if (a.isEmpty() || b.isEmpty() || a == b) return@forEach
+                val key = if (a < b) "$a|$b" else "$b|$a"
+                val c = r.chapter.takeIf { it in d.from..d.to } ?: d.from
+                val kind = r.kind.trim().ifBlank { "其他" }
+                val old = relMap[key]
+                relMap[key] = if (old == null) {
+                    ArchiveRelation(
+                        a = a, b = b, kind = kind, note = r.note.trim().take(40),
+                        since = c, until = if (r.change == "断") c else 0,
+                        active = r.change != "断", stage = stageIdx(c),
+                    )
+                } else {
+                    old.copy(
+                        kind = kind.ifBlank { old.kind },
+                        note = r.note.trim().ifBlank { old.note }.take(40),
+                        active = when (r.change) {
+                            "断" -> false
+                            "新", "变" -> true
+                            else -> old.active
+                        },
+                        until = when (r.change) {
+                            "断" -> c
+                            "新", "变" -> 0
+                            else -> old.until
+                        },
+                    )
+                }
+            }
+        }
+        val relations = relMap.values.toList()
+
+        // ---------- 6) 主角 ----------
+        val identityLatest = HashMap<String, String>()
+        ds.forEach { d ->
+            d.changes.forEach { ch ->
+                val n = cleanName(ch.who)
+                if (n.isNotEmpty() && ch.identity.isNotBlank()) identityLatest[n] = ch.identity.trim()
+            }
+        }
+        val hero = introMap.entries.firstOrNull { it.value.identity.contains("主角") }?.key
+            ?: identityLatest.entries.firstOrNull { it.value.contains("主角") }?.key
+            ?: names.maxByOrNull { n -> events.count { it.people.contains(n) } }
+            ?: names.first()
+
+        fun relKindOf(name: String): String {
+            val list = relations.filter { (it.a == name && it.b == hero) || (it.b == name && it.a == hero) }
+            return (list.firstOrNull { it.active } ?: list.lastOrNull())?.kind.orEmpty()
+        }
+
+        // ---------- 7) 人物 + 分层 ----------
+        val rawChars = names.map { name ->
+            val intro = introMap[name]
+            val role = identityLatest[name]?.ifBlank { intro?.identity } ?: intro?.identity.orEmpty()
+            val evs = events.filter { it.people.contains(name) }
+            val rk = relKindOf(name)
+            val relChapters = relations.filter { it.a == name || it.b == name }.map { it.since }
+            val changeChapters = ds.filter { d -> d.changes.any { cleanName(it.who) == name } }.map { it.from }
+            val firstCh = (evs.map { it.chapter } + relChapters + changeChapters).minOrNull() ?: 1
+            val stageSpan = if (evs.isNotEmpty()) evs.maxOf { it.stage } - evs.minOf { it.stage } + 1 else 1
+            val score = ArchivePalette.relWeight(rk) + evs.size + stageSpan * 2 + (intro?.imp ?: 0) * 3
+            ArchiveCharacter(
+                name = name,
+                role = role.take(24),
+                tier = 0,
+                semantic = intro?.semantic?.takeIf { it.isNotBlank() } ?: "无",
+                temperament = intro?.temperament.orEmpty(),
+                oneLine = "",
+                imp = intro?.imp ?: 0,
+                relKind = rk,
+                firstChapter = firstCh,
+                score = score,
+            )
+        }
+        val ranked = rawChars.sortedWith(
+            compareByDescending<ArchiveCharacter> { it.name == hero }
+                .thenByDescending { it.score }
+                .thenBy { it.firstChapter }
+        )
+        val tierMap = HashMap<String, Int>()
+        ranked.forEachIndexed { idx, c ->
+            tierMap[c.name] = when {
+                c.name == hero -> 2
+                idx in 1..L2_MAX && c.score >= 5 -> 2
+                c.score >= 3 -> 1
+                else -> 0
+            }
+        }
+        val withTier = ranked.map { it.copy(tier = tierMap[it.name] ?: 0) }
+
+        // ---------- 8) 主题色 + 人物色 ----------
+        val heroIntro = introMap[hero]
+        val heroSem = ArchivePalette.normalizeSemantic(heroIntro?.semantic.orEmpty())
+        val hasSem = ArchivePalette.bandOf(heroSem) != null
+        val themeHue = ArchivePalette.themeHue(heroSem, seed)
+        val theme = ArchiveTheme(
+            hue = themeHue,
+            semantic = if (hasSem) heroSem else "",
+            protagonist = hero,
+            source = if (hasSem) "semantic" else "fallback",
+        )
+        val colored = ArchivePalette.assignColors(withTier, themeHue, hero)
+
+        // ---------- 9) 各人物按阶段的状态 ----------
+        val characters = colored.map { c ->
+            if (c.tier < 1) {
+                c
+            } else {
+                c.copy(states = buildStageStates(c.name, stages, ds, introMap[c.name]?.identity.orEmpty(), stageIdx(c.firstChapter)))
+            }
+        }.sortedWith(compareByDescending<ArchiveCharacter> { it.tier }.thenByDescending { it.score }.thenBy { it.firstChapter })
+
+        return BookArchive(
+            theme = theme,
+            analyzedTo = analyzedTo,
+            totalChapters = totalCh,
+            stages = stages,
+            characters = characters,
+            relations = relations,
+            events = events,
+        )
+    }
+
+    private fun buildStageStates(
+        name: String,
+        stages: List<ArchiveStage>,
+        ds: List<ArchiveDelta>,
+        introIdentity: String,
+        appearStage: Int,
+    ): List<StageState> {
+        val out = ArrayList<StageState>()
+        var identity = introIdentity
+        var realm = ""
+        var realmCh = 0
+        val techMap = LinkedHashMap<String, TechState>()
+        stages.forEach { st ->
+            val stageItems = ArrayList<ItemState>()
+            val stageRels = ArrayList<RelChange>()
+            ds.forEach { d ->
+                if (d.to < st.from || d.from > st.to) return@forEach
+                d.changes.forEach { ch ->
+                    if (cleanName(ch.who) != name) return@forEach
+                    if (ch.identity.isNotBlank()) identity = ch.identity.trim()
+                    if (ch.realm.isNotBlank()) {
+                        realm = ch.realm.trim()
+                        realmCh = ch.realmChapter.takeIf { it in d.from..d.to } ?: d.from
+                    }
+                    ch.techs.forEach { t ->
+                        if (t.name.isBlank()) return@forEach
+                        val prev = techMap[t.name]?.level.orEmpty()
+                        val ch2 = t.chapter.takeIf { it in d.from..d.to } ?: d.from
+                        techMap[t.name] = TechState(t.name.trim().take(20), t.level.trim().take(16), prev, ch2)
+                    }
+                    ch.items.forEach { item ->
+                        if (item.name.isBlank()) return@forEach
+                        stageItems.add(
+                            item.copy(
+                                name = item.name.trim().take(20),
+                                chapter = item.chapter.takeIf { it in d.from..d.to } ?: d.from,
+                            )
+                        )
+                    }
+                }
+                d.rels.forEach { r ->
+                    val a = cleanName(r.a)
+                    val b = cleanName(r.b)
+                    if (a == name || b == name) {
+                        val other = if (a == name) b else a
+                        if (other.isNotBlank()) {
+                            stageRels.add(
+                                RelChange(
+                                    other = other,
+                                    kind = r.kind.trim().ifBlank { "其他" },
+                                    change = r.change.trim().ifBlank { "新" },
+                                    chapter = r.chapter.takeIf { it in d.from..d.to } ?: d.from,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            if (st.index >= appearStage) {
+                out.add(
+                    StageState(
+                        stage = st.index,
+                        identity = identity,
+                        realm = realm,
+                        realmChapter = realmCh,
+                        techs = techMap.values.toList(),
+                        items = stageItems.distinctBy { it.name + it.act },
+                        rels = stageRels.distinctBy { it.other + it.kind + it.change },
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun popularNames(deltas: List<ArchiveDelta>): List<String> {
+        val counter = HashMap<String, Int>()
+        deltas.forEach { d ->
+            d.intros.forEach { val n = cleanName(it.name); if (n.isNotEmpty()) counter[n] = (counter[n] ?: 0) + 3 }
+            d.events.forEach { ev -> ev.people.forEach { val n = cleanName(it); if (n.isNotEmpty()) counter[n] = (counter[n] ?: 0) + 1 } }
+            d.rels.forEach {
+                val a = cleanName(it.a); val b = cleanName(it.b)
+                if (a.isNotEmpty()) counter[a] = (counter[a] ?: 0) + 1
+                if (b.isNotEmpty()) counter[b] = (counter[b] ?: 0) + 1
+            }
+        }
+        return counter.entries.sortedByDescending { it.value }.take(30).map { it.key }
+    }
+
+    private fun cleanName(raw: String): String =
+        raw.trim().substringBefore("（").substringBefore("(").trim()
+
+    // ---------------------------------------------------------------------
+    // 私有 JSON 扩展
+    // ---------------------------------------------------------------------
+
+    private fun JsonObject.jStr(key: String): String {
+        val el = get(key) ?: return ""
+        if (el.isJsonNull) return ""
+        return runCatching { el.asString }.getOrDefault("").trim()
+    }
+
+    private fun JsonObject.jInt(key: String): Int {
+        val el = get(key) ?: return 0
+        if (el.isJsonNull) return 0
+        return runCatching { el.asInt }.getOrDefault(0)
+    }
+
+    private fun JsonObject.jBool(key: String): Boolean {
+        val el = get(key) ?: return false
+        if (el.isJsonNull) return false
+        return runCatching {
+            if (el.isJsonPrimitive && el.asJsonPrimitive.isString) el.asString == "true" else el.asBoolean
+        }.getOrDefault(false)
+    }
+
+    private fun JsonObject.optArr(key: String): List<com.google.gson.JsonElement> {
+        val el = get(key) ?: return emptyList()
+        if (!el.isJsonArray) return emptyList()
+        return runCatching { el.asJsonArray.toList() }.getOrDefault(emptyList())
+    }
+
+    private fun JsonObject.jStrList(key: String): List<String> {
+        val el = get(key) ?: return emptyList()
+        if (el.isJsonArray) {
+            return runCatching {
+                el.asJsonArray.mapNotNull { item ->
+                    item.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asString }.getOrNull() }?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }
+            }.getOrDefault(emptyList())
+        }
+        if (el.isJsonPrimitive) {
+            val s = runCatching { el.asString }.getOrDefault("").trim()
+            return if (s.isBlank()) emptyList() else s.split("、", ",", "，").map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        return emptyList()
+    }
+
+    companion object {
+        private const val TAG = "WBArchive"
+        const val VERSION = "archive_v1"
+        private const val TASK_FINAL = "archive_final"
+        private const val TASK_DELTA = "archive_delta"
+        private const val BLOCK_CHAPTERS = 10
+        private const val MIN_STAGE = 20
+        private const val MAX_STAGE = 80
+        private const val L2_MAX = 7
+        private const val MAX_EVENTS_PER_BLOCK = 14
+        private const val MAX_BLOCK_CHARS = 30000
+        private const val REQUEST_TIMEOUT_MS = 180_000L
+        private val running = AtomicBoolean(false)
+
+        private val DELTA_SYSTEM_PROMPT = """
+你是小说剧情档案整理员。你会收到一部小说某一段章节的正文（第 A–Z 章），请只提取这一段里明确写到的事实，输出一个 JSON 对象，不要输出任何解释、不要 markdown 代码块。
+
+输出格式（键名固定，不要改）：
+{"ev":[{"c":章号,"ty":"类型","p":["相关人名"],"x":"事件一句话(不超过40字)"}],
+ "chg":[{"n":"人名","id":"身份或定位变化","realm":"当前境界","rc":突破章号,
+   "tech":[{"n":"功法名","lv":"当前层数或等级","c":章号}],
+   "items":[{"n":"物品名","k":"兵器|法宝|丹药|功法|杂物","act":"得|失|送|毁","c":章号,"note":"来源"}]}],
+ "rel":[{"a":"甲","b":"乙","k":"师徒|道侣|同门|亲族|盟友|仇敌|主仆|其他","s":"新|变|断","c":章号,"note":"一句话"}],
+ "new":[{"n":"人名","sem":"火|木|毒|水|冰|剑|雷|暗|魅|风|土|光|阵|无","tem":"冷峻|炽烈|沉静|温润|狡黠|霸气|孤僻|神秘|开朗|阴鸷|洒脱|阴郁","id":"身份","imp":1到3}],
+ "arc":{"e":true或false,"n":"阶段名"}}
+
+规则：
+1. ty 只能是：突破、习得、获得、失去、结识、反目、战斗、其他。
+2. c 必须是 A 到 Z 之间的整数，写事件所在章号；不确定就写 A。
+3. 主角的 id 必须包含「主角」二字（如「主角·外门弟子」）；主角的 sem 写他最核心的能力属性（一个词）。
+4. new 只列这一段里第一次出场的重要人物（最多 6 个）；sem、tem 必须从上表原样选一个词；imp：1 路人、2 重要、3 核心。
+5. chg 只写这一段里有变化的人：突破境界填 realm（rc 写章号）；新学功法或层数/等级提升填 tech（lv 写新的层数或等级）；得到/失去/送出/损毁物品填 items。
+6. rel 只写这一段里新建立、类型改变或断掉的两人关系（s=新/变/断）。
+7. arc.e 只有这一段结尾明显进入新的剧情阶段才写 true，并在 arc.n 起一个 4 到 8 字的阶段名；否则 e=false、n 为空。
+8. 每条文字简短，不要复述原文长句；没有内容的数组给 []。全部输出必须是合法 JSON。
+        """.trimIndent()
+    }
+}

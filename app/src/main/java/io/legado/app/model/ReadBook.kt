@@ -1369,6 +1369,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             if (upContent) renderCallBack?.upContent()
             durChapterIndex = index
             ReadBook.durChapterPos = durChapterPos
+            runCatching { io.legado.app.domain.usecase.BookArchiveAuto.onChapterOpened(book, index) }
             publishSnapshot()
             saveRead()
             loadContent(resetPageOffset = true, preserveReadAloudPosition = preserveReadAloudPosition) {

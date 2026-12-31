@@ -255,6 +255,12 @@ data class MainRouteBookSummary(
     val bookUrl: String,
 ) : MainRoute
 
+/** 伴读档案（边读边总结 · 阶段/人物/关系/时间线）页面。 */
+@Serializable
+data class MainRouteBookArchive(
+    val bookUrl: String,
+) : MainRoute
+
 @Serializable
 data class MainRouteBookVoiceCasting(
     val bookUrl: String,
