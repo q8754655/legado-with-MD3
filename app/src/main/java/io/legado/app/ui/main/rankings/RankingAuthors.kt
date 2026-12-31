@@ -55,7 +55,7 @@ object RankingAuthors {
         if (feiluBoards().any { b -> b.authors.any { it.name == key } }) return RankingPlatform.FEILU
         aggregatedBoards().forEach { b ->
             if (b.authors.any { it.name == key }) {
-                return if (b.key == "ciweimao_agg") RankingPlatform.CIWEIMAO else RankingPlatform.FEILU
+                return if (b.key == "ciweimao_agg") RankingPlatform.CIWEIMIAO else RankingPlatform.FEILU
             }
         }
         return null

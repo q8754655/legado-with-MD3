@@ -94,10 +94,28 @@ class RankingViewModel(
 
     fun saveScrollPosition(key: String, index: Int, offset: Int) {
         if (key.isBlank()) return
-        if (index <= 0 && offset <= 0) scrollPositions.remove(key) else scrollPositions[key] = index to offset
+        if (index <= 0 && offset <= 0) {
+            scrollPositions.remove(key)
+            uiPrefs.edit().remove("scroll_$key").apply()
+            return
+        }
+        val old = scrollPositions[key]
+        scrollPositions[key] = index to offset
+        // 内存记录实时更新；落盘按名次变化或偏移变化 ≥32px 节流，重启后也能回到原位置
+        if (old == null || old.first != index || kotlin.math.abs(old.second - offset) >= 32) {
+            uiPrefs.edit().putString("scroll_$key", "$index:$offset").apply()
+        }
     }
 
-    fun scrollPosition(key: String): Pair<Int, Int>? = scrollPositions[key]
+    fun scrollPosition(key: String): Pair<Int, Int>? {
+        scrollPositions[key]?.let { return it }
+        val raw = uiPrefs.getString("scroll_$key", null) ?: return null
+        val parts = raw.split(":")
+        if (parts.size != 2) return null
+        val index = parts[0].toIntOrNull() ?: return null
+        val offset = parts[1].toIntOrNull() ?: return null
+        return index to offset
+    }
 
     init {
         restoreSelection()

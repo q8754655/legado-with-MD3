@@ -249,7 +249,7 @@ class RankingRepository(
                 RankingPlatform.QIDIAN ->
                     if (gender == "female") qidianFemaleCategories else qidianMaleCategories
                 RankingPlatform.FANQIE -> loadFanqieCategories(gender)
-                RankingPlatform.CIWEIMAO -> ciweimaoCategories
+                RankingPlatform.CIWEIMIAO -> ciweimaoCategories
                 RankingPlatform.FEILU -> feiluCategories
             }
         }
@@ -1405,7 +1405,7 @@ class RankingRepository(
     ): RankBookItem? = when (platform) {
         RankingPlatform.QIDIAN -> searchQidianBook(workName, author)
         RankingPlatform.FANQIE -> searchFanqieBook(workName, author)
-        RankingPlatform.CIWEIMAO -> searchCiweimaoBook(workName, author)
+        RankingPlatform.CIWEIMIAO -> searchCiweimaoBook(workName, author)
         RankingPlatform.FEILU -> searchBuiltInSourceBook(workName, author, RankingPlatform.FEILU, listOf("飞卢", "faloo"))
         null -> searchBuiltInSourceBook(workName, author, null, emptyList())
     }
@@ -1507,7 +1507,7 @@ class RankingRepository(
             bestScore = score
             best = RankBookItem(
                 id = "ciweimao:$id",
-                platform = RankingPlatform.CIWEIMAO,
+                platform = RankingPlatform.CIWEIMIAO,
                 name = name,
                 author = au.ifBlank { author },
                 cover = cover,
