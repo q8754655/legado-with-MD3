@@ -249,6 +249,12 @@ data class MainRouteBookCharacterList(
     val bookUrl: String,
 ) : MainRoute
 
+/** 全本总结（整体时间线）页面。 */
+@Serializable
+data class MainRouteBookSummary(
+    val bookUrl: String,
+) : MainRoute
+
 @Serializable
 data class MainRouteBookVoiceCasting(
     val bookUrl: String,

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
@@ -307,6 +308,7 @@ internal fun BookInfoActionsV2(
     state: BookInfoUiState,
     onIntent: (BookInfoIntent) -> Unit,
     onOpenMore: () -> Unit,
+    onOpenSummary: () -> Unit = {},
 ) {
     val book = state.book ?: return
     val scheme = LegadoTheme.colorScheme
@@ -472,6 +474,13 @@ internal fun BookInfoActionsV2(
                     title = "重新解析",
                     subtitle = "刷新本地章节",
                     onClick = { onIntent(BookInfoIntent.MenuAction(BookInfoMenuAction.Refresh)) },
+                )
+                QuickBlockCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.AutoAwesome,
+                    title = "全本总结",
+                    subtitle = "年代时间线",
+                    onClick = onOpenSummary,
                 )
             } else {
                 QuickBlockCard(

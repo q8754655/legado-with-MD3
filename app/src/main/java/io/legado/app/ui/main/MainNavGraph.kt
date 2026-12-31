@@ -82,6 +82,8 @@ import io.legado.app.ui.book.knowledge.BookCharacterListScreen
 import io.legado.app.ui.book.knowledge.BookCharacterListViewModel
 import io.legado.app.ui.book.knowledge.BookCharacterNetworkScreen
 import io.legado.app.ui.book.knowledge.BookCharacterNetworkViewModel
+import io.legado.app.ui.book.summary.BookSummaryScreen
+import io.legado.app.ui.book.summary.BookSummaryViewModel
 import io.legado.app.ui.book.knowledge.BookEventDetailScreen
 import io.legado.app.ui.book.knowledge.BookEventDetailViewModel
 import io.legado.app.ui.book.knowledge.BookEventListScreen
@@ -1684,9 +1686,35 @@ fun MainActivity.mainEntryProvider(
             onOpenEventList = { bookUrl ->
                 onNavigateToRoute(MainRouteBookEventList(bookUrl))
             },
+            onOpenBookSummary = { bookUrl ->
+                onNavigateToRoute(MainRouteBookSummary(bookUrl))
+            },
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = LocalNavAnimatedContentScope.current,
             sharedCoverKey = route.sharedCoverKey ?: bookCoverSharedElementKey(route.bookUrl),
+        )
+    }
+
+    entry<MainRouteBookSummary> { route ->
+        val viewModel = koinViewModel<BookSummaryViewModel>(
+            key = "BookSummary:${route.bookUrl}",
+            parameters = { parametersOf(route.bookUrl) }
+        )
+        BookSummaryScreen(
+            state = viewModel.state.collectAsStateWithLifecycle().value,
+            onBack = { onNavigateBack() },
+            onRegenerate = viewModel::regenerate,
+            onRetry = viewModel::retry,
+            onJumpToChapter = { chapterIndex ->
+                onNavigateToRoute(
+                    MainRouteReadBook(
+                        bookUrl = route.bookUrl,
+                        chapterIndex = chapterIndex,
+                        chapterPos = 0,
+                        chapterChanged = true,
+                    )
+                )
+            },
         )
     }
 

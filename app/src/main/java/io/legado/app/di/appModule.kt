@@ -211,6 +211,7 @@ import io.legado.app.domain.usecase.GenerateBookshelfAutoGroupPlanUseCase
 import io.legado.app.domain.usecase.CondenseChapterUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
 import io.legado.app.domain.usecase.GenerateBookRecapUseCase
+import io.legado.app.domain.usecase.GenerateBookTimelineUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.HomeDashboardUseCase
@@ -284,6 +285,7 @@ import io.legado.app.ui.book.knowledge.BookEventDetailViewModel
 import io.legado.app.ui.book.knowledge.BookEventListViewModel
 import io.legado.app.ui.book.knowledge.BookKnowledgeDetailViewModel
 import io.legado.app.ui.book.knowledge.BookKnowledgeListViewModel
+import io.legado.app.ui.book.summary.BookSummaryViewModel
 import io.legado.app.ui.book.manage.BookshelfManageScreenViewModel
 import io.legado.app.ui.book.manga.MangaReaderViewModel
 import io.legado.app.ui.book.read.ReadBookViewModel
@@ -596,6 +598,7 @@ val appModule = module {
     singleOf(::GenerateChapterSummaryUseCase)
     singleOf(::CondenseChapterUseCase)
     singleOf(::GenerateBookRecapUseCase)
+    singleOf(::GenerateBookTimelineUseCase)
     singleOf(::AiTextFactoryUseCase)
     singleOf(::GenerateBookshelfAutoGroupPlanUseCase)
     singleOf(::ApplyBookshelfAutoGroupPlanUseCase)
@@ -661,6 +664,13 @@ val appModule = module {
     viewModelOf(::MyViewModel)
     viewModelOf(::BookshelfViewModel)
     viewModelOf(::RankingViewModel)
+    viewModel { (bookUrl: String) ->
+        BookSummaryViewModel(
+            bookUrl = bookUrl,
+            generateBookTimeline = get(),
+            bookRepository = get(),
+        )
+    }
     viewModelOf(::AiAutoGroupViewModel)
     viewModelOf(::MainViewModel)
     viewModelOf(::HomeViewModel)

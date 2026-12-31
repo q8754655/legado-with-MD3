@@ -208,6 +208,7 @@ fun BookInfoScreen(
     onOpenExplore: (title: String, url: String) -> Unit = { _, _ -> },
     onOpenAuthor: (String) -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
+    onOpenBookSummary: (String) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
@@ -278,6 +279,7 @@ fun BookInfoScreen(
             onOpenExplore = onOpenExplore,
             onOpenAuthor = onOpenAuthor,
             onOpenAiSettings = onOpenAiSettings,
+            onOpenBookSummary = onOpenBookSummary,
             onNetworkCoverLoadError = { failedCoverPath ->
                 if (failedCoverPath == state.book?.coverPath) {
                     usesDefaultCover = true
@@ -327,6 +329,7 @@ private fun BookInfoScreenContent(
     onOpenExplore: (title: String, url: String) -> Unit,
     onOpenAuthor: (String) -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
+    onOpenBookSummary: (String) -> Unit = {},
 ) {
     val isMiuix = LegadoTheme.composeEngine == ComposeEngine.Miuix
     val intro = state.book?.intro
@@ -463,6 +466,7 @@ private fun BookInfoScreenContent(
                                             state = state,
                                             onIntent = onIntent,
                                             onOpenMore = { showMoreSheet = true },
+                                            onOpenSummary = { onOpenBookSummary(state.book?.bookUrl.orEmpty()) },
                                         )
                                         BookInfoSummaryV2(
                                             book = book,
