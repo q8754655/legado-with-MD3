@@ -1,6 +1,5 @@
 package io.legado.app.ui.book.archive
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.data.entities.Book
@@ -8,14 +7,12 @@ import io.legado.app.data.repository.BookRepository
 import io.legado.app.domain.model.BookArchive
 import io.legado.app.domain.usecase.GenerateBookArchiveUseCase
 import io.legado.app.help.book.isLocal
-import io.legado.app.utils.getPrefInt
-import io.legado.app.utils.putPrefInt
+import io.legado.app.help.config.AppConfigStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.koin.core.context.GlobalContext
 
 data class BookArchiveUiState(
     val bookUrl: String,
@@ -67,13 +64,11 @@ class BookArchiveViewModel(
     private fun framePrefKey(): String = "archive_frame_" + bookUrl.hashCode().toString(16)
 
     private fun savedFrame(): Int = runCatching {
-        GlobalContext.get().get<Context>().getPrefInt(framePrefKey(), -1)
+        AppConfigStore.getInt(framePrefKey()) ?: -1
     }.getOrDefault(-1)
 
     private fun saveFrame(style: Int) {
-        runCatching {
-            GlobalContext.get().get<Context>().putPrefInt(framePrefKey(), style)
-        }
+        runCatching { AppConfigStore.putInt(framePrefKey(), style) }
     }
 
     init {
