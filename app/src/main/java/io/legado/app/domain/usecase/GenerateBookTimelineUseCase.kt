@@ -302,6 +302,7 @@ class GenerateBookTimelineUseCase(
             result = result.copy(events = patched + result.events)
             Log.i(TAG, "patched ${patched.size} missing backfill: ${patched.joinToString("；") { "${it.time}|${it.title}" }}")
         }
+        result = normalizeEras(result)
         Log.i(TAG, "final ok=${timeline != null} candidates=${candidates.size} events=${result.events.size} eras=${result.eras.size} people=${result.people.size} span=${result.span}")
 
         // ---------- 写最终结果缓存 ----------
@@ -689,6 +690,28 @@ class GenerateBookTimelineUseCase(
         )
     }
 
+    /**
+     * 修正年代归属：模型偶尔把大量事件都标到同一个年代、留下空年代。
+     * 能按「事件时间里的年份 == 年代名里的年份」唯一匹配时以代码为准；再去掉没有任何事件的空年代并重排下标。
+     */
+    private fun normalizeEras(tl: BookTimeline): BookTimeline {
+        if (tl.eras.isEmpty() || tl.events.isEmpty()) return tl
+        val eraYears = tl.eras.map { parseYearNumber(it.name) }
+        val mapped = tl.events.map { ev ->
+            val y = parseYearNumber(ev.time)
+            val idx = if (y != null) eraYears.indexOfFirst { it == y } else -1
+            if (idx >= 0) ev.copy(era = idx) else ev.copy(era = ev.era.coerceIn(0, tl.eras.lastIndex))
+        }
+        val used = mapped.map { it.era }.toSet()
+        if (used.isEmpty() || used.size == tl.eras.size) return tl.copy(events = mapped)
+        val keepIdx = tl.eras.indices.filter { it in used }
+        val remap = keepIdx.withIndex().associate { (newI, oldI) -> oldI to newI }
+        val newEras = keepIdx.map { tl.eras[it] }
+        val newEvents = mapped.map { ev -> ev.copy(era = remap[ev.era] ?: 0) }
+        Log.i(TAG, "normalizeEras dropped ${tl.eras.size - newEras.size} empty eras")
+        return tl.copy(eras = newEras, events = newEvents)
+    }
+
     private fun snapTimelineChapterNos(timeline: BookTimeline, chapterNos: Set<Int>): BookTimeline {
         if (chapterNos.isEmpty()) return timeline
         val sorted = java.util.TreeSet(chapterNos)
@@ -949,8 +972,8 @@ class GenerateBookTimelineUseCase(
         private const val CONCURRENCY = 3
         private const val GROUP_SIZE = 6
         private const val MERGE_FACTOR = 4
-        private const val MERGE_GROUP_MAX = 24
-        private const val DIRECT_PASS_EVENTS = 26
+        private const val MERGE_GROUP_MAX = 32
+        private const val DIRECT_PASS_EVENTS = 40
         private const val MAX_FINAL_INPUT = 220
         private const val FINAL_MAX_EVENTS = 50
         private const val FINAL_RETRY_EVENTS = 22
@@ -1025,7 +1048,7 @@ class GenerateBookTimelineUseCase(
             {"span":"时间跨度","eras":[{"name":"年代/阶段标签","scene":"地点或舞台"}],"events":[{"id":"E12","era":0,"t":"故事内时间","ti":"事件标题","p":["人物"],"s":"经过","im":"影响","b":false,"rv":null}]}
 
             规则：
-            1. 排序依据是故事内真实发生时间，不是章节顺序：先发生的事排前面，最后是结局。事件必须覆盖整条时间线：从最早的起因一直到全书结局，结尾的重大事件（决战、结局、尾声）绝不能丢失。
+            1. 排序依据是故事内真实发生时间，不是章节顺序：先发生的事排前面，最后是结局。事件必须覆盖整条时间线：从最早的起因一直到全书结局，结尾的重大事件（决战、结局、尾声）绝不能丢失。来自全书最后几章（结局/尾声）的候选事件必须保留，即使候选清单里它排在最末尾或时间写得很晚。
             2. 回溯/前传/回忆/上古往事（清单里「回溯：是」，或时间明显早于正文开篇）必须排到它真实发生的时间点；若它在正文是以回忆方式揭示，保留 b=true 且 rv=揭示它的正文章节号。候选清单里标有「回溯：是」的事件必须全部保留在最终时间线里（除非两条回溯事件内容重复），不得删除、不得改成 b=false，它们按时间通常排在最前面。
             3. 因果闭环：若剧情存在「未来的主角/某人回到过去、安排了过去的事」这类循环因果（例如重生成妖里「穿越后的主角回到过去让自己穿越」），要把「回到过去」这个最初的起因放时间线最前面（时间用回到的那个过去时间，或注明「回溯」），标 b=true、rv=揭示它的正文章节号，并保持事件之间的因果先后。
             4. span：一句话概括时间跨度（如「大陆纪 100 年 → 10008 年」或「开篇三年前 → 终局」）。
