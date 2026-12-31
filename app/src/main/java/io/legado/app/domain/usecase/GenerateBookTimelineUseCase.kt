@@ -64,7 +64,7 @@ class GenerateBookTimelineUseCase(
         val art = runCatching {
             aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_FINAL).first()
         }.getOrNull().orEmpty()
-            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() }
+            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() && it.promptHash == PROMPT_VERSION }
             .maxByOrNull { it.updatedAt }
             ?: return null
         val timeline = runCatching { BookTimeline.fromJson(art.output.orEmpty()) }.getOrNull() ?: return null
@@ -119,7 +119,7 @@ class GenerateBookTimelineUseCase(
             chunks.forEachIndexed { idx, ck ->
                 launch {
                     try {
-                        val cached = chunkCache[ck.order]?.takeIf { it.first == ck.hash }?.second
+                        val cached = chunkCache[ck.order]?.takeIf { it.first == "${ck.hash}|$PROMPT_VERSION" }?.second
                         val events: List<RawEvent>? = if (cached != null) {
                             parseRawEvents(cached)
                         } else {
@@ -192,7 +192,7 @@ class GenerateBookTimelineUseCase(
 
         // ---------- 阶段 3：若总量仍超上限，继续多级归并 ----------
         var mergeRound = 0
-        while (unitList.size > 1 && unitList.sumOf { it.size } > MAX_FINAL_INPUT && mergeRound < 5) {
+        while (unitList.size > 1 && unitList.sumOf { it.size } > MAX_FINAL_INPUT && mergeRound < 6) {
             mergeRound++
             val batches = unitList.chunked(MERGE_FACTOR)
             onProgress(Progress("压缩合并事件清单（第 $mergeRound 轮）…", 0, batches.size))
@@ -344,7 +344,7 @@ class GenerateBookTimelineUseCase(
                     taskType = TASK_CHUNK,
                     bookUrl = bookUrl,
                     chapterIndex = chunk.order,
-                    contentHash = chunk.hash,
+                    contentHash = "${chunk.hash}|$PROMPT_VERSION",
                     promptHash = PROMPT_VERSION,
                     modelProfileId = modelId,
                     status = AiArtifact.STATUS_SUCCESS,
@@ -755,15 +755,15 @@ class GenerateBookTimelineUseCase(
         /** 最终时间线缓存（ai_artifacts.taskType）。 */
         const val TASK_FINAL = "book_timeline"
 
-        private const val PROMPT_VERSION = "book_timeline_v1"
+        private const val PROMPT_VERSION = "book_timeline_v2"
         private const val MAX_CHARS_PER_CHUNK = 11000
         private const val MAX_CHAPTERS_PER_CHUNK = 20
         private const val MAX_INPUT_CHARS_PER_CHUNK = 16000
         private const val CONCURRENCY = 3
         private const val GROUP_SIZE = 6
         private const val MERGE_FACTOR = 4
-        private const val MERGE_GROUP_MAX = 14
-        private const val DIRECT_PASS_EVENTS = 10
+        private const val MERGE_GROUP_MAX = 24
+        private const val DIRECT_PASS_EVENTS = 26
         private const val MAX_FINAL_INPUT = 220
         private const val FINAL_MAX_EVENTS = 50
         private const val FINAL_RETRY_EVENTS = 22
@@ -783,15 +783,16 @@ class GenerateBookTimelineUseCase(
             - s：事件经过，客观概括：谁做了什么、结果如何，不超过 45 个字。
             - im：对主线/主角的影响或后续意义，不超过 25 个字，无则空字符串。
             - f / to：该事件在原书发生/涉及的起始、结束章节号（正整数，必须在本次给出的章节范围内；不确定就填当前段落所在章号）。
-            - b：布尔值。若这段文字讲的是「早于正文开篇时间」的前传、回忆、回溯、上古/前世往事，则为 true，否则 false。
+            - b：布尔值。若这段文字讲的是「早于正文开篇时间」的前传、回忆、回溯、上古/前世往事，则为 true；若是「未来的人物回到过去、造成了现在/开篇的某件事」（因果闭环，如穿越者回到过去让自己穿越），同样为 true，否则 false。
             - rv：当 b 为 true 时，填揭示该往事的正文章节号（正整数，在本次给出的章节范围内）；否则 null。
 
             规则：
             1. 按原文叙述顺序输出；同一件事只保留一条；严禁编造原文没有的情节、人物或时间。
             2. 不要提取日常琐碎细节，只保留推动主线、改变人物命运、揭示世界观/身世/因果的事件。
-            3. 输出 3-10 条事件。
-            4. 只输出 JSON 数组本身，不要 Markdown 代码块、不要解释文字。
-            5. 使用与原文相同的语言。
+            3. 文中以卷首记载、回忆、对话转述等方式明确讲到的上古/前传大事（如「某年某祖师封印魔渊」「某年大灾」），也要各自单独列为事件，b 填 true、rv 填当前揭示它的章号，不要只当成背景一笔带过。
+            4. 输出 3-10 条事件。
+            5. 只输出 JSON 数组本身，不要 Markdown 代码块、不要解释文字。
+            6. 使用与原文相同的语言。
         """.trimIndent()
 
         private val MERGE_SYSTEM_PROMPT = """
@@ -801,9 +802,10 @@ class GenerateBookTimelineUseCase(
             规则：
             1. 合并描述同一件事的条目：保留最完整的表述，章号范围取并集（最小值-最大值）；合并后的人物取并集。
             2. 最多保留 {{MAX}} 条最重要的事件（推动主线、改变人物命运、揭示世界观/身世/因果），删掉琐碎日常。
-            3. 字段含义与输入相同：t 故事内时间、ti 标题、p 人物数组、s 经过、im 影响、f/to 章节范围（整数）、b 是否回溯/前传、rv 揭示章节号（b=true 时） 。
-            4. 按事件在原文中的先后顺序输出；不要编造原文没有的信息；不要输出解释或 Markdown。
-            5. 只输出 JSON 对象本身。
+            3. 必须覆盖整个输入范围：清单开头（最早章节）和结尾（最晚章节、大结局）的重大事件都必须保留；删减时只删重复和次要事件，严禁只保留前半部分。
+            4. 字段含义与输入相同：t 故事内时间、ti 标题、p 人物数组、s 经过、im 影响、f/to 章节范围（整数）、b 是否回溯/前传、rv 揭示章节号（b=true 时） 。
+            5. 按事件在原文中的先后顺序输出；不要编造原文没有的信息；不要输出解释或 Markdown。
+            6. 只输出 JSON 对象本身。
         """.trimIndent()
 
         private val FINAL_SYSTEM_PROMPT = """
@@ -812,12 +814,12 @@ class GenerateBookTimelineUseCase(
             {"span":"时间跨度","eras":[{"name":"年代/阶段标签","scene":"地点或舞台"}],"events":[{"id":"E12","era":0,"t":"故事内时间","ti":"事件标题","p":["人物"],"s":"经过","im":"影响","b":false,"rv":null}]}
 
             规则：
-            1. 排序依据是故事内真实发生时间，不是章节顺序：先发生的事排前面，最后是结局。
+            1. 排序依据是故事内真实发生时间，不是章节顺序：先发生的事排前面，最后是结局。事件必须覆盖整条时间线：从最早的起因一直到全书结局，结尾的重大事件（决战、结局、尾声）绝不能丢失。
             2. 回溯/前传/回忆/上古往事（清单里「回溯：是」，或时间明显早于正文开篇）必须排到它真实发生的时间点；若它在正文是以回忆方式揭示，保留 b=true 且 rv=揭示它的正文章节号。
-            3. 因果闭环：若剧情存在「未来的主角/某人安排了过去的事」这类循环因果（例如重生成妖里「穿越后的主角回到过去让自己穿越」），要把「最初的起因」放时间线最前面，并保持事件之间的因果先后。
+            3. 因果闭环：若剧情存在「未来的主角/某人回到过去、安排了过去的事」这类循环因果（例如重生成妖里「穿越后的主角回到过去让自己穿越」），要把「回到过去」这个最初的起因放时间线最前面（时间用回到的那个过去时间，或注明「回溯」），标 b=true、rv=揭示它的正文章节号，并保持事件之间的因果先后。
             4. span：一句话概括时间跨度（如「大陆纪 100 年 → 10008 年」或「开篇三年前 → 终局」）。
             5. eras：把时间线划分为 3-8 个年代/阶段，按时间先后排列；name ≤ 8 字，尽量是刻度式短标签（如「108 年」「七玄门」「乱星海」「终局」）；scene 为地点/舞台（≤ 10 字，可为空字符串）。年代跨度很不均匀也可以。
-            6. events：从候选事件中精选主线事件，按时间先后排序，总数不超过 {{MAX_EVENTS}} 条，书越长越多；每条用 id 引用候选事件的编号（如 "E12"；合并多条可写 "E12+E15"），不要引用不存在的编号，不要编造新事件；同一件事只出现一次。
+            6. events：从候选事件中精选主线事件，按时间先后排序，总数不超过 {{MAX_EVENTS}} 条，书越长越多；每条用 id 引用候选事件的编号（如 "E12"；合并多条可写 "E12+E15"），不要引用不存在的编号，不要编造新事件；同一件事在候选里出现多次（措辞或章号不同）只保留一条，优先用描述最完整的那条。
             7. 每条事件补全：era=所属年代序号（从 0 开始，对应 eras 数组下标）；t=规范后的故事内时间（原文有纪年必须使用，如「大陆纪 108 年」；没有则用「开篇前 X 年」「第一章时期」等相对时间）；ti=标题 ≤ 14 字；p=主要人物数组 ≤ 5 个；s=经过 ≤ 55 字；im=影响 ≤ 26 字（无则空字符串）；b=是否回溯/前传；rv=揭示章节号（b=true 时必须给，否则 null）。
             8. 只输出 JSON 对象本身，不要 Markdown 代码块、不要任何解释文字。
         """.trimIndent()

@@ -1687,6 +1687,7 @@ fun MainActivity.mainEntryProvider(
                 onNavigateToRoute(MainRouteBookEventList(bookUrl))
             },
             onOpenBookSummary = { bookUrl ->
+                android.util.Log.d("WBSummary", "navigate summary, url=" + bookUrl)
                 onNavigateToRoute(MainRouteBookSummary(bookUrl))
             },
             sharedTransitionScope = sharedTransitionScope,
