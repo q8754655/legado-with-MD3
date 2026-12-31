@@ -335,8 +335,11 @@ class GenerateBookArchiveUseCase(
         lastError: AtomicReference<String?>,
     ): ArchiveDelta? {
         if (block.text.isBlank()) return ArchiveDelta(from = block.from, to = block.to)
+        val needScore = if (block.chapters.size >= 5) 5 else 1
         var attempt = 0
-        while (attempt < 3) {
+        var fallback: ArchiveDelta? = null
+        var fallbackScore = -1
+        while (attempt < 4) {
             attempt++
             val user = buildString {
                 append("《").append(book.name).append("》第 ").append(block.from).append("–").append(block.to).append(" 章正文（本段共 ")
@@ -349,11 +352,23 @@ class GenerateBookArchiveUseCase(
             }
             val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 3500, lastError) ?: continue
             val delta = parseDelta(out.text, block.from, block.to)
-            if (delta != null) return delta
+            if (delta != null) {
+                val score = delta.events.size * 2 + delta.changes.size * 3 + delta.rels.size * 2 + delta.intros.size * 2
+                if (score >= needScore) return delta
+                // 模型偷懒返回近乎空的 JSON：先记为兜底，再试一次要更完整的结果
+                if (score > fallbackScore) {
+                    fallback = delta
+                    fallbackScore = score
+                }
+                Log.w(TAG, "block#${block.order} thin result attempt=$attempt score=$score ev=${delta.events.size} chg=${delta.changes.size} rel=${delta.rels.size} new=${delta.intros.size}")
+                if (attempt >= 3) break
+                delay(800L)
+                continue
+            }
             Log.w(TAG, "block#${block.order} parse fail attempt=$attempt head=${out.text.take(120).replace("\n", " ")}")
             delay(600L)
         }
-        return null
+        return fallback
     }
 
     private suspend fun callAi(
