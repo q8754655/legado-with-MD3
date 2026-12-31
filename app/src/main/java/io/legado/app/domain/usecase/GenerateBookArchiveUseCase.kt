@@ -353,7 +353,10 @@ class GenerateBookArchiveUseCase(
             val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 3500, lastError) ?: continue
             val delta = parseDelta(out.text, block.from, block.to)
             if (delta != null) {
-                val score = delta.events.size * 2 + delta.changes.size * 3 + delta.rels.size * 2 + delta.intros.size * 2
+                val realChanges = delta.changes.count {
+                    it.realm.isNotEmpty() || it.techs.isNotEmpty() || it.items.isNotEmpty()
+                }
+                val score = delta.events.size * 2 + realChanges * 3 + delta.rels.size * 2 + delta.intros.size * 2
                 if (score >= needScore) return delta
                 // 模型偷懒返回近乎空的 JSON：先记为兜底，再试一次要更完整的结果
                 if (score > fallbackScore) {
@@ -558,6 +561,7 @@ class GenerateBookArchiveUseCase(
         val t = raw.trim().trim('。', '，', ',', '.')
         if (t.isEmpty()) return ""
         if (t in EMPTY_VALS) return ""
+        if (t.startsWith("未知")) return ""
         return t
     }
 
