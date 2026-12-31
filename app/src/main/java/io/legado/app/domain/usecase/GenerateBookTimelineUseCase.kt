@@ -413,23 +413,144 @@ class GenerateBookTimelineUseCase(
         }
         return sem.withPermit {
             val out = callAi(preset, CHUNK_SYSTEM_PROMPT, base, 4096, lastError)
+            var main: List<RawEvent>? = null
             if (out != null) {
-                val evs = parseEventsText(out.text)
-                if (!evs.isNullOrEmpty()) {
-                    return@withPermit clampEvents(evs, chunk.fromChapter, chunk.toChapter)
-                }
-                // 解析失败：追加一句要求重发纯 JSON，再试一次
-                val strict = base + "\n\n注意：上一次输出不是合法 JSON。这次只输出一个 JSON 数组本身，不要任何解释或代码块标记。"
-                val out2 = callAi(preset, CHUNK_SYSTEM_PROMPT, strict, 4096, lastError)
-                if (out2 != null) {
-                    val evs2 = parseEventsText(out2.text)
-                    if (!evs2.isNullOrEmpty()) {
-                        return@withPermit clampEvents(evs2, chunk.fromChapter, chunk.toChapter)
+                main = parseEventsText(out.text)
+                if (main.isNullOrEmpty()) {
+                    // 解析失败：追加一句要求重发纯 JSON，再试一次
+                    val strict = base + "\n\n注意：上一次输出不是合法 JSON。这次只输出一个 JSON 数组本身，不要任何解释或代码块标记。"
+                    val out2 = callAi(preset, CHUNK_SYSTEM_PROMPT, strict, 4096, lastError)
+                    if (out2 != null) {
+                        main = parseEventsText(out2.text)
                     }
                 }
             }
-            null
+            if (main.isNullOrEmpty()) return@withPermit null
+            val mainClamped = clampEvents(main, chunk.fromChapter, chunk.toChapter)
+            // 主线抽取通常会把卷首/回忆/遗言里的前史大事并进当前事件，这里单独补扫一遍「前史/回溯事件」
+            val backfill = runCatching {
+                extractBackfillEvents(preset, book, chunk, totalCh, mainClamped)
+            }.getOrElse {
+                Log.w(TAG, "chunk#${chunk.order} backfill scan error: ${it.message}")
+                emptyList()
+            }
+            if (backfill.isNotEmpty()) {
+                Log.i(TAG, "chunk#${chunk.order} backfill +${backfill.size}: ${backfill.joinToString("；") { "${it.time}|${it.title}|rv${it.reveal}" }}")
+            }
+            clampEvents(mainClamped + backfill, chunk.fromChapter, chunk.toChapter)
         }
+    }
+
+    /**
+     * 补扫「前史/回溯事件」：只在前史线索命中时多调用一次模型；结果再按年代（必须早于本块主线事件的最早年份）
+     * 与标题去重过滤，避免把当前主线事件误标成回溯。
+     */
+    private suspend fun extractBackfillEvents(
+        preset: AiTaskPresetConfig,
+        book: Book,
+        chunk: Chunk,
+        totalCh: Int,
+        mainEvents: List<RawEvent>,
+    ): List<RawEvent> {
+        if (!BACKFILL_CUE.containsMatchIn(chunk.text)) return emptyList()
+        val user = buildString {
+            append("以下是《${book.name}》第 ${chunk.fromChapter}-${chunk.toChapter} 章（全书共 $totalCh 章）的正文节选（只找前史/回溯事件）：\n\n")
+            append(chunk.text.take(MAX_INPUT_CHARS_PER_CHUNK))
+            append("\n\n请输出 JSON 数组。")
+        }
+        val out = callAi(preset, BACKFILL_SYSTEM_PROMPT, user, 2048, null) ?: return emptyList()
+        val json = extractJson(out.text, '[', ']') ?: return emptyList()
+        val arr = runCatching { JsonParser.parseString(json).asJsonArray }.getOrNull() ?: return emptyList()
+        val baseYear = mainEvents.mapNotNull { parseYearNumber(it.time) }.minOrNull()
+        val mainTitles = mainEvents.map { it.title }
+        val kept = ArrayList<RawEvent>()
+        arr.forEach { el ->
+            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val title = o.str("ti").ifBlank { o.str("title") }
+            if (title.isBlank()) return@forEach
+            val f = o.intOrFirst("f").let { if (it > 0) it else o.intOrFirst("from") }
+            val rv = o.intOrFirst("rv").let { if (it > 0) it else f }
+            val ev = RawEvent(
+                time = o.str("t").ifBlank { o.str("time") }.take(24),
+                title = title.take(24),
+                people = o.stringArray("p").map { it.take(20) }.filter { it.isNotBlank() }.distinct().take(5),
+                summary = o.str("s").ifBlank { o.str("summary") }.take(200),
+                impact = o.str("im").ifBlank { o.str("impact") }.take(100),
+                from = f,
+                to = if (f > 0) f else o.intOrFirst("to"),
+                backfill = true,
+                reveal = rv.takeIf { it > 0 },
+            )
+            val y = parseYearNumber(ev.time)
+            val okYear = when {
+                y != null && baseYear != null -> y < baseYear
+                y != null -> true
+                baseYear == null -> true
+                else -> false // 有绝对纪年而这条没写清过去年份 → 不可靠，丢弃
+            }
+            val dupTitle = mainTitles.any { t -> t == ev.title || t.contains(ev.title) || ev.title.contains(t) }
+            if (okYear && !dupTitle && ev.time.isNotBlank()) kept.add(ev)
+        }
+        return kept.take(4)
+    }
+
+    private fun JsonObject.intOrFirst(key: String): Int {
+        val el = get(key) ?: return 0
+        if (el.isJsonNull) return 0
+        if (el.isJsonArray) {
+            val first = el.asJsonArray.firstOrNull { it.isJsonPrimitive } ?: return 0
+            return runCatching { first.asInt }.getOrDefault(0)
+        }
+        return runCatching { el.asInt }.getOrDefault(0)
+    }
+
+    /** 从「大陆纪一百三十八年」「三百年前」「崇祯三年」等时间里取出数字年份；取值时优先取带「年」的汉字数字段。 */
+    private fun parseYearNumber(time: String): Int? {
+        val t = time.trim()
+        if (t.isEmpty()) return null
+        val cnMatch = Regex("[零〇○一二两三四五六七八九十百千万]+(?=年)").find(t)?.value
+        if (cnMatch != null) return cnToInt(cnMatch)
+        val arabic = Regex("\\d{1,4}(?=\\s*年)").find(t)?.value?.toIntOrNull()
+        if (arabic != null) return arabic
+        // 纯数字时间（如「1015」）
+        return Regex("^\\d{1,4}$").find(t)?.value?.toIntOrNull()
+    }
+
+    private fun cnToInt(s: String): Int? {
+        val digits = mapOf(
+            '零' to 0, '〇' to 0, '○' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3,
+            '四' to 4, '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9,
+        )
+        val units = mapOf('十' to 10, '百' to 100, '千' to 1000, '万' to 10000)
+        if (s.none { it in units }) {
+            // 逐位读法：「一零零七」「一九九八」
+            var v = 0
+            for (ch in s) {
+                val d = digits[ch] ?: return null
+                v = v * 10 + d
+            }
+            return v
+        }
+        var total = 0
+        var section = 0
+        var num = 0
+        for (ch in s) {
+            val d = digits[ch]
+            if (d != null) {
+                num = d
+            } else {
+                val u = units[ch] ?: return null
+                if (u == 10000) {
+                    total += (section + num) * u
+                    section = 0
+                    num = 0
+                } else {
+                    section += (if (num == 0) 1 else num) * u
+                    num = 0
+                }
+            }
+        }
+        return total + section + num
     }
 
     /**
@@ -794,7 +915,7 @@ class GenerateBookTimelineUseCase(
         /** 最终时间线缓存（ai_artifacts.taskType）。 */
         const val TASK_FINAL = "book_timeline"
 
-        private const val PROMPT_VERSION = "book_timeline_v2"
+        private const val PROMPT_VERSION = "book_timeline_v3"
         private const val TAG = "WBSummary"
         private const val MAX_CHARS_PER_CHUNK = 11000
         private const val MAX_CHAPTERS_PER_CHUNK = 20
@@ -833,6 +954,30 @@ class GenerateBookTimelineUseCase(
             4. 输出 3-10 条事件。
             5. 只输出 JSON 数组本身，不要 Markdown 代码块、不要解释文字。
             6. 使用与原文相同的语言。
+        """.trimIndent()
+
+        private val BACKFILL_CUE = Regex(
+            "记载|卷首|遗言|壁画|碑文|碑|传说|相传|上古|远古|千年|百年|多年前|当年|回忆|回想|记得|曾经|祖先|祖师|前世|预言|坐化|回到.*年前|穿越|重生|时轮"
+        )
+
+        private val BACKFILL_SYSTEM_PROMPT = """
+            你是小说时间线助手，只负责找出「前史/回溯事件」，不负责整理主线剧情。
+
+            前史/回溯事件 = 发生在正文开篇年代之前（或明显早于本节所处年代），且由以下方式被转述出来的往事：
+            1. 卷首/残卷/古籍/碑文/壁画/遗言/记载 中写明的某年某事；
+            2. 人物回忆、对话、传说、预言、旁白 中讲到的「过去某年」发生的大事；
+            3. 穿越/重生/时间循环中「从未来回到过去」的那次穿越。
+
+            严格排除（常见错误，务必避免）：
+            - 本节正在发生、正在推进的主线事件，即使它在后文被回忆、被证实、被解释，也不是前史事件。
+            - 本节人物当下正在经历的危机、战斗、死亡、预言应验，都不是前史事件。
+            - 拿不准是否属于前史时，不要输出。
+
+            每条必须带原文明确写出的过去年份（如 t="大陆纪一百年"、「三百年前」），且该年份必须早于本节当前所处的年代；写不出明确过去年份的不要输出。
+            输出格式：只输出 JSON 数组本身，元素为：
+            {"t":"过去的年份","ti":"标题不超过12字","p":["人物"],"s":"经过不超过45字","im":"影响不超过25字，可空","f":12,"to":12,"b":true,"rv":12}
+            其中 f、to、rv 都填当前给出的章号（单个整数，不要写成数组），不是过去年份对应的章号；b 固定为 true。
+            如果本节没有明确的前史/回溯事件，只输出 []。
         """.trimIndent()
 
         private val MERGE_SYSTEM_PROMPT = """
