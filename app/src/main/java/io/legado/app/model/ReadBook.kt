@@ -1583,6 +1583,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         success: (() -> Unit)? = null
     ) {
         val loadGeneration = chapterThemeLoadGeneration
+        if (index == durChapterIndex) {
+            runCatching { io.legado.app.domain.usecase.BookArchiveAuto.onChapterOpened(book, index) }
+        }
         Coroutine.async {
             val book = book!!
             val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, index) ?: run {
