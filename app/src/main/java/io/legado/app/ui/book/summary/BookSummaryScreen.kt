@@ -309,7 +309,7 @@ private fun TimelineContent(
                 }
             }
             val person = selectedPerson.ifBlank { people.firstOrNull()?.name.orEmpty() }
-            val personEvents = remember(timeline, person) { timeline.eventsOfPerson(person) }
+            val personEvents = timeline.eventsOfPerson(person)
             if (person.isNotBlank()) {
                 item(key = "person_title") { SectionTitle("$person · ${personEvents.size} 事件") }
                 items(items = personEvents) { ev ->
