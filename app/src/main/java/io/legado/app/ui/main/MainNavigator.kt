@@ -299,6 +299,7 @@ object MainNavigator {
             is MainRouteBookCharacterDetail,
             is MainRouteBookCharacterNetwork,
             is MainRouteBookCharacterList,
+            is MainRouteBookSummary,
             is MainRouteBookVoiceCasting,
             is MainRouteCloudTtsEngines,
             MainRouteTtsCache,
@@ -311,6 +312,7 @@ object MainNavigator {
                     currentRoute is MainRouteBookCharacterDetail ||
                     currentRoute is MainRouteBookCharacterNetwork ||
                     currentRoute is MainRouteBookCharacterList ||
+                    currentRoute is MainRouteBookSummary ||
                     currentRoute is MainRouteBookVoiceCasting ||
                     currentRoute is MainRouteCloudTtsEngines ||
                     currentRoute == MainRouteTtsCache ||
