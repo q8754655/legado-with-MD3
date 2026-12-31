@@ -842,7 +842,7 @@ private fun RankingList(
                     Text("这个榜单暂时没有数据", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (isMillionChart) "当前榜单里没有在读 ≥100 万的作品，换个分类看看"
+                        if (isMillionChart) "当前频道暂无在读 ≥100 万的作品，可切换男频 / 女频"
                         else "官方页面可能调整了，换一个榜型或稍后重试",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
