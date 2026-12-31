@@ -45,7 +45,6 @@ class BookSummaryViewModel(
     private var job: Job? = null
 
     init {
-        android.util.Log.d("WBSummary", "vm init bookUrl=" + bookUrl)
         load()
     }
 

@@ -467,7 +467,6 @@ private fun BookInfoScreenContent(
                                             onIntent = onIntent,
                                             onOpenMore = { showMoreSheet = true },
                                             onOpenSummary = {
-                                                android.util.Log.d("WBSummary", "click summary card, url=" + state.book?.bookUrl)
                                                 onOpenBookSummary(state.book?.bookUrl.orEmpty())
                                             },
                                         )

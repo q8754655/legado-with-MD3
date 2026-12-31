@@ -452,7 +452,10 @@ class GenerateBookTimelineUseCase(
                 }
             }
             if (main.isNullOrEmpty()) return@withPermit null
+            // 没有时间的事件（模型对抒情/过场句的误抽）直接丢弃，避免时间线出现「未注明」垃圾事件
             val mainClamped = clampEvents(main, chunk.fromChapter, chunk.toChapter)
+                .filter { it.time.isNotBlank() }
+                .ifEmpty { clampEvents(main, chunk.fromChapter, chunk.toChapter) }
             // 主线抽取通常会把卷首/回忆/遗言里的前史大事并进当前事件，这里单独补扫一遍「前史/回溯事件」
             val backfill = runCatching {
                 extractBackfillEvents(preset, book, chunk, totalCh, mainClamped)
