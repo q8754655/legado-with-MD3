@@ -40,7 +40,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +95,15 @@ class GenerateBookArchiveUseCase(
         upTo: Int = Int.MAX_VALUE,
         force: Boolean = false,
         onProgress: (Progress) -> Unit = {},
+    ): BookArchive = generateMutex.withLock {
+        generateLocked(book, upTo, force, onProgress)
+    }
+
+    private suspend fun generateLocked(
+        book: Book,
+        upTo: Int,
+        force: Boolean,
+        onProgress: (Progress) -> Unit,
     ): BookArchive = withContext(Dispatchers.IO) {
         if (!book.isLocal) error("伴读档案仅支持本地 EPUB / TXT 书籍")
         val preset = resolvePreset()
@@ -964,6 +975,8 @@ class GenerateBookArchiveUseCase(
         }
         return emptyList()
     }
+
+    private val generateMutex = Mutex()
 
     companion object {
         private const val TAG = "WBArchive"
