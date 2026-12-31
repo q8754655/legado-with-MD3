@@ -268,10 +268,12 @@ private fun HeaderCard(
                     )
                     Spacer(Modifier.height(3.dp))
                     val hero = archive.theme.protagonist
-                    val themeText = if (archive.theme.semantic.isNotBlank()) {
-                        "主题 · ${archive.theme.semantic}系 · 主角 $hero"
-                    } else {
-                        "主题色 · 主角 $hero"
+                    val themeText = when {
+                        archive.theme.semantic.isNotBlank() ->
+                            "主题 · ${archive.theme.semantic}系 · 主角 $hero"
+                        archive.theme.source == "cover" ->
+                            "主题 · 书封取色 · 主角 $hero"
+                        else -> "主题色 · 主角 $hero"
                     }
                     Text(themeText, color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp)
                 }
@@ -534,7 +536,7 @@ private fun HeroCard(
                         Text("境界", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            st?.realm?.takeIf { it.isNotBlank() } ?: "未知",
+                            st?.realm?.takeIf { it.isNotBlank() } ?: "尚未记录",
                             color = Color(0xFFFFE6A8),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Black,

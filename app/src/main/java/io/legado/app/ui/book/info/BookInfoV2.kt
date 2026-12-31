@@ -309,6 +309,7 @@ internal fun BookInfoActionsV2(
     onIntent: (BookInfoIntent) -> Unit,
     onOpenMore: () -> Unit,
     onOpenSummary: () -> Unit = {},
+    onOpenLegacySummary: () -> Unit = {},
 ) {
     val book = state.book ?: return
     val scheme = LegadoTheme.colorScheme
@@ -461,6 +462,28 @@ internal fun BookInfoActionsV2(
                 onClick = { onIntent(BookInfoIntent.CharacterListClick) },
             )
         }
+        if (book.isLocal) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuickBlockCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.AutoAwesome,
+                    title = "伴读档案",
+                    subtitle = "边读边记 · 阶段/人物/关系",
+                    onClick = onOpenSummary,
+                )
+                QuickBlockCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Default.Book,
+                    title = "全本总结",
+                    subtitle = "年代刻度 · 人物线索",
+                    onClick = onOpenLegacySummary,
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -474,13 +497,6 @@ internal fun BookInfoActionsV2(
                     title = "重新解析",
                     subtitle = "刷新本地章节",
                     onClick = { onIntent(BookInfoIntent.MenuAction(BookInfoMenuAction.Refresh)) },
-                )
-                QuickBlockCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Default.AutoAwesome,
-                    title = "伴读档案",
-                    subtitle = "边读边记 · 阶段/人物/关系",
-                    onClick = onOpenSummary,
                 )
             } else {
                 QuickBlockCard(

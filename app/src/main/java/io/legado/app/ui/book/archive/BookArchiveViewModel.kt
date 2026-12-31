@@ -1,5 +1,6 @@
 package io.legado.app.ui.book.archive
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.legado.app.data.entities.Book
@@ -7,11 +8,14 @@ import io.legado.app.data.repository.BookRepository
 import io.legado.app.domain.model.BookArchive
 import io.legado.app.domain.usecase.GenerateBookArchiveUseCase
 import io.legado.app.help.book.isLocal
+import io.legado.app.utils.getPrefInt
+import io.legado.app.utils.putPrefInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.koin.core.context.GlobalContext
 
 data class BookArchiveUiState(
     val bookUrl: String,
@@ -59,6 +63,19 @@ class BookArchiveViewModel(
     private var book: Book? = null
     private var job: Job? = null
 
+    /** 主角框款式按书持久化（每本书独立），默认 -1 = 按主题语义自动挑。 */
+    private fun framePrefKey(): String = "archive_frame_" + bookUrl.hashCode().toString(16)
+
+    private fun savedFrame(): Int = runCatching {
+        GlobalContext.get().get<Context>().getPrefInt(framePrefKey(), -1)
+    }.getOrDefault(-1)
+
+    private fun saveFrame(style: Int) {
+        runCatching {
+            GlobalContext.get().get<Context>().putPrefInt(framePrefKey(), style)
+        }
+    }
+
     init {
         load()
     }
@@ -72,6 +89,7 @@ class BookArchiveViewModel(
             val total = chapters.count { !it.isVolume }
             val readCh = ((b?.durChapterIndex ?: 0) + 1).coerceAtLeast(1)
             val cached = if (local) runCatching { useCase.loadCached(bookUrl) }.getOrNull() else null
+            val frame = savedFrame()
             _state.update {
                 it.copy(
                     bookName = b?.name.orEmpty(),
@@ -80,6 +98,7 @@ class BookArchiveViewModel(
                     readChapter = readCh,
                     loading = false,
                     archive = cached,
+                    frameStyle = frame,
                 )
             }
             when {
@@ -166,9 +185,12 @@ class BookArchiveViewModel(
         it.copy(stageIndex = index, relCenter = null)
     }
 
-    fun cycleFrame() = _state.update { s ->
+    fun cycleFrame() {
+        val s = _state.value
         val n = s.archive?.let { effectiveFrame(s, it) } ?: 0
-        s.copy(frameStyle = (n + 1) % FRAME_COUNT)
+        val next = (n + 1) % FRAME_COUNT
+        saveFrame(next)
+        _state.update { it.copy(frameStyle = next) }
     }
 
     fun openChar(name: String) = _state.update {

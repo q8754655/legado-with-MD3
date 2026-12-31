@@ -1691,6 +1691,9 @@ fun MainActivity.mainEntryProvider(
             onOpenBookSummary = { bookUrl ->
                 onNavigateToRoute(MainRouteBookArchive(bookUrl))
             },
+            onOpenLegacySummary = { bookUrl ->
+                onNavigateToRoute(MainRouteBookSummary(bookUrl))
+            },
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = LocalNavAnimatedContentScope.current,
             sharedCoverKey = route.sharedCoverKey ?: bookCoverSharedElementKey(route.bookUrl),

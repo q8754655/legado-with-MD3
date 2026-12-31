@@ -24,6 +24,7 @@ import io.legado.app.domain.model.ArchiveRelation
 import io.legado.app.domain.model.ArchiveStage
 import io.legado.app.domain.model.ArchiveTheme
 import io.legado.app.domain.model.BookArchive
+import io.legado.app.domain.model.CoverPalette
 import io.legado.app.domain.model.DeltaChange
 import io.legado.app.domain.model.DeltaIntro
 import io.legado.app.domain.model.DeltaRel
@@ -76,14 +77,39 @@ class GenerateBookArchiveUseCase(
 
     /** 读取已缓存档案；没有或解析失败返回 null。 */
     suspend fun loadCached(bookUrl: String): BookArchive? {
-        val art = runCatching {
+        val arts = runCatching {
             aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_FINAL).first()
         }.getOrNull().orEmpty()
-            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() && it.promptHash == VERSION }
-            .maxByOrNull { it.updatedAt }
-            ?: return null
-        return runCatching { BookArchive.fromJson(art.output.orEmpty()) }.getOrNull()
+            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() }
+        val latest = arts.maxByOrNull { it.updatedAt }
+        if (latest != null && latest.promptHash == AGG_VERSION) {
+            runCatching { BookArchive.fromJson(latest.output.orEmpty()) }.getOrNull()?.let { return it }
+        }
+        // 块缓存（archive_delta）还在：离线重聚合一次，让新的阶段划分/配色/主题色逻辑对旧档案立即生效，不调 AI
+        val rebuilt = runCatching { reaggregate(bookUrl) }.getOrNull()
+        if (rebuilt != null) return rebuilt
+        return latest?.let { runCatching { BookArchive.fromJson(it.output.orEmpty()) }.getOrNull() }
     }
+
+    /** 仅用已缓存的块 delta 重新折叠整档（不调 AI）。 */
+    private suspend fun reaggregate(bookUrl: String): BookArchive? = withContext(Dispatchers.IO) {
+        val book = bookRepository.getBook(bookUrl) ?: return@withContext null
+        if (!book.isLocal) return@withContext null
+        val allChapters = bookRepository.getChapters(bookUrl).sortedBy { it.index }
+        val chapters = allChapters.filter { !it.isVolume }
+        if (chapters.isEmpty()) return@withContext null
+        val cached = loadDeltaCache(bookUrl)
+        if (cached.isEmpty()) return@withContext null
+        val deltas = cached.values.map { it.second }.sortedBy { it.from }
+        val volBreaks = allChapters.filter { it.isVolume }.map { it.index }.toSet()
+        val archive = buildArchive(deltas, chapters.size, volBreaks, bookUrl, coverHueOf(book))
+        persistFinal(bookUrl, "reaggregate", archive)
+        Log.i(TAG, "reaggregate analyzedTo=${archive.analyzedTo}/${chapters.size} stages=${archive.stages.size} hue=${archive.theme.hue} src=${archive.theme.source}")
+        archive
+    }
+
+    private fun coverHueOf(book: Book): Int? =
+        runCatching { CoverPalette.coverHue(book) }.getOrNull()
 
     /**
      * 生成 / 增量更新档案。
@@ -173,7 +199,7 @@ class GenerateBookArchiveUseCase(
         if (ordered.isEmpty()) {
             error("AI 分析失败：${lastError.get()?.takeIf { it.isNotBlank() } ?: "没有返回可用内容"}，请稍后重试")
         }
-        val archive = buildArchive(ordered, totalCh, volBreaks, book.bookUrl)
+        val archive = buildArchive(ordered, totalCh, volBreaks, book.bookUrl, coverHueOf(book))
         persistFinal(book.bookUrl, preset.model.id, archive)
         Log.i(TAG, "archive analyzedTo=${archive.analyzedTo}/$totalCh stages=${archive.stages.size} chars=${archive.characters.size} rels=${archive.relations.size} events=${archive.events.size} hero=${archive.theme.protagonist} hue=${archive.theme.hue} sem=${archive.theme.semantic}")
         if (failedRanges.isNotEmpty()) {
@@ -311,8 +337,8 @@ class GenerateBookArchiveUseCase(
                     taskType = TASK_FINAL,
                     bookUrl = bookUrl,
                     chapterIndex = archive.analyzedTo,
-                    contentHash = VERSION,
-                    promptHash = VERSION,
+                    contentHash = AGG_VERSION,
+                    promptHash = AGG_VERSION,
                     modelProfileId = modelId,
                     status = AiArtifact.STATUS_SUCCESS,
                     output = archive.toJson(),
@@ -766,6 +792,7 @@ class GenerateBookArchiveUseCase(
         totalCh: Int,
         volBreaks: Set<Int>,
         seed: String,
+        coverHue: Int? = null,
     ): BookArchive {
         val ds = deltas.sortedBy { it.from }
         val analyzedTo = ds.maxOf { it.to }
@@ -774,18 +801,24 @@ class GenerateBookArchiveUseCase(
         val stageList = ArrayList<ArchiveStage>()
         var start = 1
         var pendingArc = ""
+        // 本段内有没有出现过卷界 / AI 弧信号：都没有时按 MID_STAGE 兜底切段，避免整本只剩一个阶段
+        var segSignal = false
         ds.forEach { d ->
             val len = d.to - start + 1
             if (d.arcName.isNotBlank()) pendingArc = d.arcName
             val crossVol = volBreaks.any { it in start until d.to }
             val arcHit = d.arcEnd && len >= MIN_STAGE
-            val hardHit = len >= MAX_STAGE
             val volHit = crossVol && len >= MIN_STAGE
+            val signal = d.arcEnd || d.arcName.isNotBlank() || crossVol
+            val hardHit = len >= MAX_STAGE || (len >= MID_STAGE && !segSignal && !signal)
             if (arcHit || hardHit || volHit) {
                 val name = pendingArc.ifBlank { "第 ${stageList.size + 1} 阶段" }
                 stageList.add(ArchiveStage(stageList.size, name.take(14), start, d.to, open = false))
                 start = d.to + 1
                 pendingArc = ""
+                segSignal = false
+            } else if (signal) {
+                segSignal = true
             }
         }
         if (start <= analyzedTo) {
@@ -952,12 +985,21 @@ class GenerateBookArchiveUseCase(
         val heroIntro = introMap[hero]
         val heroSem = ArchivePalette.normalizeSemantic(heroIntro?.semantic.orEmpty())
         val hasSem = ArchivePalette.bandOf(heroSem) != null
-        val themeHue = ArchivePalette.themeHue(heroSem, seed)
+        // 主题色链：主角语义 → 书封取色（仅当没有语义时启用）→ 书名哈希预设
+        val themeHue = when {
+            hasSem -> ArchivePalette.themeHue(heroSem, seed)
+            coverHue != null -> coverHue
+            else -> ArchivePalette.themeHue(heroSem, seed)
+        }
         val theme = ArchiveTheme(
             hue = themeHue,
             semantic = if (hasSem) heroSem else "",
             protagonist = hero,
-            source = if (hasSem) "semantic" else "fallback",
+            source = when {
+                hasSem -> "semantic"
+                coverHue != null -> "cover"
+                else -> "fallback"
+            },
         )
         val colored = ArchivePalette.assignColors(withTier, themeHue, hero)
 
@@ -1131,11 +1173,15 @@ class GenerateBookArchiveUseCase(
     companion object {
         private const val TAG = "WBArchive"
         const val VERSION = "archive_v3"
+        /** 整档聚合逻辑版本：只影响最终档案（阶段划分/主题色），升级时可离线重聚合、不重调 AI。 */
+        const val AGG_VERSION = "agg_v2"
         private const val TASK_FINAL = "archive_final"
         private const val TASK_DELTA = "archive_delta"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_STAGE = 20
         private const val MAX_STAGE = 80
+        /** 本段内没有卷界、也没有 AI 弧信号时的兜底硬切粒度（在 20–80 之间取中值）。 */
+        private const val MID_STAGE = 40
         private const val L2_MAX = 7
         private const val MAX_EVENTS_PER_BLOCK = 10
         private val EMPTY_VALS = setOf("无", "暂无", "未知", "未提及", "没有", "none", "null", "n/a", "-", "—", "／", "/")
