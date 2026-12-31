@@ -109,7 +109,7 @@ class GenerateBookArchiveUseCase(
 
         val cached = loadDeltaCache(book.bookUrl)
         val deltas = ConcurrentHashMap<Int, ArchiveDelta>()
-        blocks.forEach { b -> cached[b.order]?.let { deltas[b.order] = it } }
+        blocks.forEach { b -> cached[b.order]?.let { deltas[b.order] = it.second } }
 
         onProgress(Progress("正在读取章节正文…", 0, targets.size))
         var readCount = 0
@@ -122,7 +122,7 @@ class GenerateBookArchiveUseCase(
         }
 
         val todo = targets.filter { b ->
-            force || cached[b.order]?.second != "${b.hashKey()}|$VERSION"
+            force || cached[b.order]?.first != "${b.hashKey()}|$VERSION"
         }
         Log.i(TAG, "blocks=${blocks.size} targets=${targets.size} cached=${cached.size} todo=${todo.size} force=$force")
 
@@ -140,7 +140,7 @@ class GenerateBookArchiveUseCase(
                         val delta = extractBlock(preset, book, b, known, lastError)
                         if (delta != null) {
                             deltas[b.order] = delta
-                            persistDelta(book.bookUrl, b, preset.model, delta)
+                            persistDelta(book.bookUrl, b, preset.model.id, delta)
                             val done = doneCount.incrementAndGet()
                             Log.i(TAG, "block#${b.order} ${b.from}-${b.to} ok ev=${delta.events.size} chg=${delta.changes.size} rel=${delta.rels.size} new=${delta.intros.size} arc=${delta.arcEnd}/${delta.arcName}")
                             onProgress(Progress("正在分析剧情…（$done/${targets.size}）", done, targets.size))
@@ -158,7 +158,7 @@ class GenerateBookArchiveUseCase(
             error("AI 分析失败：${lastError.get()?.takeIf { it.isNotBlank() } ?: "没有返回可用内容"}，请稍后重试")
         }
         val archive = buildArchive(ordered, totalCh, volBreaks, book.bookUrl)
-        persistFinal(book.bookUrl, preset.model, archive)
+        persistFinal(book.bookUrl, preset.model.id, archive)
         Log.i(TAG, "archive analyzedTo=${archive.analyzedTo}/$totalCh stages=${archive.stages.size} chars=${archive.characters.size} rels=${archive.relations.size} events=${archive.events.size} hero=${archive.theme.protagonist} hue=${archive.theme.hue} sem=${archive.theme.semantic}")
         if (failedRanges.isNotEmpty()) {
             error("${failedRanges.joinToString("、")}分析失败（${lastError.get()?.takeIf { it.isNotBlank() } ?: "AI 未返回可用内容"}）。已完成的部分已缓存，重试只会补失败的部分。")
@@ -249,18 +249,18 @@ class GenerateBookArchiveUseCase(
     // 缓存（ai_artifacts）
     // ---------------------------------------------------------------------
 
-    private suspend fun loadDeltaCache(bookUrl: String): Map<Int, ArchiveDelta> {
+    private suspend fun loadDeltaCache(bookUrl: String): Map<Int, Pair<String, ArchiveDelta>> {
         val list = runCatching {
             aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_DELTA).first()
         }.getOrDefault(emptyList())
-        val out = HashMap<Int, ArchiveDelta>()
+        val out = HashMap<Int, Pair<String, ArchiveDelta>>()
         list.filter {
             it.status == AiArtifact.STATUS_SUCCESS && it.chapterIndex != null &&
                 !it.output.isNullOrBlank() && it.promptHash == VERSION
         }.sortedBy { it.updatedAt }.forEach { art ->
             val idx = art.chapterIndex ?: return@forEach
             val delta = runCatching { ArchiveDelta.fromJson(art.output.orEmpty()) }.getOrNull() ?: return@forEach
-            out[idx] = delta
+            out[idx] = art.contentHash to delta
         }
         return out
     }
