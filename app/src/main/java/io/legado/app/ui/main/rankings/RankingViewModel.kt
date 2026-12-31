@@ -44,6 +44,8 @@ data class RankingState(
     /** 当前作者主页作品解析结果：书名 -> 带真实封面/书源定位的条目 */
     val authorWorks: Map<String, RankBookItem> = emptyMap(),
     val authorWorksLoading: Boolean = false,
+    /** 同名书作者不符被忽略的提示：书名 -> 提示文本 */
+    val authorHints: Map<String, String> = emptyMap(),
 )
 
 sealed interface RankingEffect {
@@ -471,7 +473,7 @@ class RankingViewModel(
             // 预置条目：封面或书源定位缺一项就需要在线补齐
             pre == null || pre.cover.isBlank() || pre.resolvedBookUrl.isNullOrBlank() || pre.resolvedOrigin.isNullOrBlank()
         }
-        _state.update { it.copy(authorWorks = preset, authorWorksLoading = pending.isNotEmpty()) }
+        _state.update { it.copy(authorWorks = preset, authorWorksLoading = pending.isNotEmpty(), authorHints = emptyMap()) }
         if (pending.isEmpty()) return
         authorWorksJob = viewModelScope.launch {
             coroutineScope {
@@ -490,7 +492,12 @@ class RankingViewModel(
                     }
                 }
             }
-            if (authorWorksKey == key) _state.update { it.copy(authorWorksLoading = false) }
+            if (authorWorksKey == key) {
+                val hints = pending.mapNotNull { w ->
+                    repository.authorWorkHint(w, author.name, platform)?.let { w to it }
+                }.toMap()
+                _state.update { it.copy(authorWorksLoading = false, authorHints = hints) }
+            }
         }
     }
 
@@ -498,6 +505,13 @@ class RankingViewModel(
     fun openAuthorWork(workName: String, authorName: String) {
         val item = _state.value.authorWorks[workName]
         if (item != null && !item.resolvedBookUrl.isNullOrBlank() && !item.resolvedOrigin.isNullOrBlank()) {
+            if (item.authorMismatch && item.author.trim().isNotEmpty() && item.author.trim() != authorName.trim()) {
+                _effects.tryEmit(
+                    RankingEffect.Message(
+                        "提示：《${item.name.ifBlank { workName }}》作者为「${item.author}」，与「$authorName」写法有出入"
+                    )
+                )
+            }
             _effects.tryEmit(
                 RankingEffect.OpenBookInfo(
                     name = item.name.ifBlank { workName },

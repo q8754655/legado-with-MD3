@@ -147,8 +147,13 @@ fun AuthorBooksRouteScreen(
     val sharedTitleNames = remember(books) {
         books.groupBy { it.name.trim() }.filterValues { it.size > 1 }.keys
     }
-    // 非起点作者（番茄/飞卢/刺猬猫聚合榜）同样有作者资料：按其所属平台解析作品封面与书源定位
-    val platform = remember(author, curated) { RankingAuthors.platformOfAuthor(author.trim()) }
+    // 非起点作者（番茄/飞卢/刺猬猫聚合榜）同样有作者资料：按其所属平台解析作品封面与书源定位；
+    // 作者不在任何档案里时，按书架里该作者书籍的 origin 推断平台（防止跨平台同名作者/同名书误配）
+    val platform = remember(author, curated, books) {
+        RankingAuthors.platformOfAuthor(author.trim())
+            ?: books.firstNotNullOfOrNull { RankingAuthors.platformOfOrigin(it.origin) }
+    }
+    var workHints by remember(author) { mutableStateOf<Map<String, String>>(emptyMap()) }
     // 作者不在任何榜单档案里（普通作者）：按作者名在线搜作品，作者页照样有作品卡
     var onlineWorks by remember(author) { mutableStateOf<List<RankBookItem>>(emptyList()) }
     var onlineLoading by remember(author) { mutableStateOf(false) }
@@ -191,17 +196,22 @@ fun AuthorBooksRouteScreen(
             )
         }
         workBookMap = workBookMap + preset
+        // 作者档案缺失且书架也推不出平台时，以在线搜索命中的平台为准
+        val effPlatform = platform ?: onlineWorks.firstOrNull()?.platform
         val pending = extraWorks.filter { w ->
             val pre = preset[w]
             pre == null || pre.cover.isBlank() || pre.resolvedBookUrl.isNullOrBlank() || pre.resolvedOrigin.isNullOrBlank()
         }
-        if (pending.isEmpty()) return@LaunchedEffect
+        if (pending.isEmpty()) {
+            workHints = emptyMap()
+            return@LaunchedEffect
+        }
         coroutineScope {
             val sem = Semaphore(4)
             pending.forEach { w ->
                 launch {
                     val item = sem.withPermit {
-                        runCatching { rankingRepository.resolveAuthorWork(w, author.trim(), platform) }.getOrNull()
+                        runCatching { rankingRepository.resolveAuthorWork(w, author.trim(), effPlatform) }.getOrNull()
                     }
                     if (item != null) {
                         workBookMap = workBookMap + (w to item)
@@ -209,6 +219,11 @@ fun AuthorBooksRouteScreen(
                 }
             }
         }
+        workHints = pending.mapNotNull { w ->
+            val cur = workBookMap[w]
+            if (cur != null && !cur.resolvedBookUrl.isNullOrBlank()) return@mapNotNull null
+            rankingRepository.authorWorkHint(w, author.trim(), effPlatform)?.let { w to it }
+        }.toMap()
     }
 
     fun openRepresentativeWork(work: String) {
@@ -222,7 +237,8 @@ fun AuthorBooksRouteScreen(
             return
         }
         scope.launch {
-            val item = runCatching { rankingRepository.resolveAuthorWork(work, author.trim(), platform) }.getOrNull()
+            val effPlatform = platform ?: onlineWorks.firstOrNull()?.platform
+            val item = runCatching { rankingRepository.resolveAuthorWork(work, author.trim(), effPlatform) }.getOrNull()
             if (item != null) {
                 val bu = item.resolvedBookUrl
                 val og = item.resolvedOrigin
@@ -338,11 +354,18 @@ fun AuthorBooksRouteScreen(
                     val preset = curated?.workItems?.firstOrNull { it.name == work }
                     val mapped = workBookMap[work]
                     val cover = mapped?.cover?.takeIf { it.isNotBlank() } ?: preset?.cover.orEmpty()
+                    val mismatch = mapped?.authorMismatch == true && mapped.author.trim().isNotBlank()
+                    val hint = if (mapped == null) workHints[work] else null
                     RepresentativeWorkCard(
                         name = work,
-                        author = author,
+                        author = when {
+                            mismatch -> "作者名有出入：${mapped?.author.orEmpty()}"
+                            hint != null -> hint
+                            else -> author
+                        },
                         cover = cover,
                         accent = accent,
+                        warning = mismatch || hint != null,
                         onClick = { openRepresentativeWork(work) },
                     )
                 }
@@ -807,6 +830,7 @@ private fun RepresentativeWorkCard(
     author: String,
     cover: String,
     accent: Color,
+    warning: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -853,8 +877,8 @@ private fun RepresentativeWorkCard(
                 Text(
                     text = author,
                     fontSize = 9.sp,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
+                    color = if (warning) Color(0xFFB45309) else scheme.onSurfaceVariant,
+                    maxLines = if (warning) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

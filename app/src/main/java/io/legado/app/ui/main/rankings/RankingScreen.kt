@@ -180,6 +180,7 @@ fun RankingRouteScreen(
         onOpenWork = viewModel::openAuthorWork,
         authorWorks = state.authorWorks,
         authorWorksLoading = state.authorWorksLoading,
+        authorHints = state.authorHints,
         onLoadAuthorWorks = viewModel::loadAuthorWorks,
         scrollPosition = viewModel::scrollPosition,
         onSaveScroll = viewModel::saveScrollPosition,
@@ -270,6 +271,7 @@ fun RankingScreen(
     onOpenWork: (String, String) -> Unit,
     authorWorks: Map<String, RankBookItem> = emptyMap(),
     authorWorksLoading: Boolean = false,
+    authorHints: Map<String, String> = emptyMap(),
     onLoadAuthorWorks: (RankingAuthor, RankingPlatform) -> Unit = { _, _ -> },
     scrollPosition: (String) -> Pair<Int, Int>? = { null },
     onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
@@ -336,6 +338,7 @@ fun RankingScreen(
             board = profileBoard,
             authorWorks = authorWorks,
             worksLoading = authorWorksLoading,
+            hints = authorHints,
             onLoadWorks = { onLoadAuthorWorks(author, state.platform) },
             onBack = { profileAuthorName = null; profileBoardKey = null },
             onOpenWork = onOpenWork,
@@ -1953,6 +1956,7 @@ private fun AuthorProfilePage(
     board: RankingAuthorBoard? = null,
     authorWorks: Map<String, RankBookItem> = emptyMap(),
     worksLoading: Boolean = false,
+    hints: Map<String, String> = emptyMap(),
     onLoadWorks: () -> Unit = {},
     onBack: () -> Unit,
     onOpenWork: (String, String) -> Unit,
@@ -2063,6 +2067,8 @@ private fun AuthorProfilePage(
                             val cover = resolved?.cover?.takeIf { it.isNotBlank() }
                                 ?: preset?.cover.orEmpty()
                             val ready = !resolved?.resolvedBookUrl.isNullOrBlank() || !preset?.bookUrl.isNullOrBlank()
+                            val mismatch = resolved?.authorMismatch == true && resolved.author.trim().isNotBlank()
+                            val hint = if (resolved == null) hints[work] else null
                             Surface(
                                 onClick = { onOpenWork(work, author.name) },
                                 shape = RoundedCornerShape(12.dp),
@@ -2089,10 +2095,16 @@ private fun AuthorProfilePage(
                                     Column(Modifier.weight(1f)) {
                                         Text(work, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            if (ready) "${author.name} · 点按进入详情" else "${author.name} · 正在定位封面…",
+                                            when {
+                                                mismatch -> "作者名有出入：${resolved!!.author}"
+                                                hint != null -> hint
+                                                ready -> "${author.name} · 点按进入详情"
+                                                else -> "${author.name} · 正在定位封面…"
+                                            },
                                             fontSize = 9.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
+                                            color = if (mismatch || hint != null) Color(0xFFB45309)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = if (hint != null) 2 else 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }

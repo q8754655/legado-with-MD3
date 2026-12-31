@@ -45,6 +45,8 @@ data class RankBookItem(
     val resolvedTocUrl: String? = null,
     /** 作者主页 ID（刺猬猫为 reader id，用于抓取作者头像；其它平台为空） */
     val authorUid: String = "",
+    /** 解析结果的作者名与作者档案不完全一致（宽松匹配命中，如「云巅之游」↔「云巅之游鱼」），UI 需提示。 */
+    val authorMismatch: Boolean = false,
 )
 
 data class RankingAuthor(

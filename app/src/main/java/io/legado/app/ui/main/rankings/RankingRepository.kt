@@ -1412,6 +1412,7 @@ class RankingRepository(
             authorWorkPrefs.edit()
                 .putString(key, gson.toJson(resolved))
                 .putLong("${key}_at", System.currentTimeMillis())
+                .remove(authorHintKey(workName, author, platform))
                 .apply()
         }
         resolved
@@ -1428,7 +1429,7 @@ class RankingRepository(
         withContext(Dispatchers.IO) {
             val key = author.trim()
             if (key.isEmpty()) return@withContext emptyList()
-            val cacheKey = "sa1|${platform?.name.orEmpty()}|${normalizeTitle(key)}"
+            val cacheKey = "sa2|${platform?.name.orEmpty()}|${normalizeTitle(key)}"
             val at = authorWorkPrefs.getLong("${cacheKey}_at", 0L)
             val saved = authorWorkPrefs.getString(cacheKey, null)
             if (!saved.isNullOrBlank() && System.currentTimeMillis() - at < RESOLVE_CACHE_TTL_MS) {
@@ -1442,15 +1443,17 @@ class RankingRepository(
                 RankingPlatform.FANQIE -> runCatching { searchFanqieAuthor(key) }.getOrDefault(emptyList())
                 RankingPlatform.CIWEIMIAO -> runCatching { searchCiweimaoAuthor(key) }.getOrDefault(emptyList())
                 RankingPlatform.FEILU -> runCatching { searchFeiluAuthor(key) }.getOrDefault(emptyList())
-                null -> coroutineScope {
-                    val probes = listOf(
-                        async { runCatching { searchFanqieAuthor(key) }.getOrDefault(emptyList()) },
-                        async { runCatching { searchCiweimaoAuthor(key) }.getOrDefault(emptyList()) },
-                        async { runCatching { searchQidianAuthor(key) }.getOrDefault(emptyList()) },
-                        async { runCatching { searchFeiluAuthor(key) }.getOrDefault(emptyList()) },
-                    )
-                    probes.awaitAll().flatten()
+                null -> {
+                    // 作者不属于任何榜单档案（只知道作者名，不知道平台）：按 起点→番茄→刺猬猫→飞卢 顺序命中即止，
+                    // 不再四路并发合并——否则起点作者会混进番茄的同名作者作品（同名书误匹配）。
+                    var res = runCatching { searchQidianAuthor(key) }.getOrDefault(emptyList())
+                    if (res.isEmpty()) res = runCatching { searchFanqieAuthor(key) }.getOrDefault(emptyList())
+                    if (res.isEmpty()) res = runCatching { searchCiweimaoAuthor(key) }.getOrDefault(emptyList())
+                    if (res.isEmpty()) res = runCatching { searchFeiluAuthor(key) }.getOrDefault(emptyList())
+                    res
                 }
+            }.map { item ->
+                if (item.author.trim().isNotEmpty() && item.author.trim() != key) item.copy(authorMismatch = true) else item
             }.distinctBy { normalizeTitle(it.name) }.take(18)
             if (result.isNotEmpty()) {
                 authorWorkPrefs.edit()
@@ -1478,6 +1481,7 @@ class RankingRepository(
         val arr = JsonParser.parseString(body).asJsonObject["data"]?.takeIf { it.isJsonObject }
             ?.asJsonObject?.get("ret_data")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         val out = ArrayList<RankBookItem>()
+        var seedBookId = ""
         arr.forEach { el ->
             val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
             val id = o.s("book_id").ifBlank { o.s("bookId") }
@@ -1488,6 +1492,7 @@ class RankingRepository(
             val genre = o.s("genre")
             if (genre.isNotBlank() && genre != "0") return@forEach
             if (!authorNameMatches(au, author)) return@forEach
+            if (seedBookId.isEmpty()) seedBookId = id
             out.add(
                 RankBookItem(
                     id = "fanqie:$id",
@@ -1502,7 +1507,71 @@ class RankingRepository(
                 )
             )
         }
+        // 用搜到的第一本 → book/info 取 authorId → 作者主页（author-page/{id}）列出全部作品，再逐本 info 取干净书名/封面
+        if (seedBookId.isNotBlank()) {
+            val full = runCatching { fanqieAuthorAllWorks(seedBookId, author) }.getOrDefault(emptyList())
+            if (full.isNotEmpty()) return full
+        }
         return out.distinctBy { it.id }
+    }
+
+    /** 番茄作者主页全部作品：author-page HTML 只取 book id（页面文字有字体混淆），书名/封面用 book/info 接口取干净值。 */
+    private fun fanqieAuthorAllWorks(seedBookId: String, author: String): List<RankBookItem> {
+        val seed = fanqieBookInfo(seedBookId) ?: return emptyList()
+        val authorId = seed.s("authorId").ifBlank { seed.s("creatorId") }
+        if (authorId.isBlank()) return emptyList()
+        val html = runCatching {
+            getText("https://fanqienovel.com/author-page/$authorId", UA_MOBILE, referer = "https://fanqienovel.com/")
+        }.getOrNull().orEmpty()
+        if (html.isBlank()) return emptyList()
+        val doc = Jsoup.parse(html)
+        val ids = LinkedHashSet<String>()
+        doc.select("h2.title a[href^=/page/]").forEach { a ->
+            val id = a.attr("href").substringAfterLast("/").trim()
+            if (id.isNotBlank()) ids.add(id)
+        }
+        if (ids.isEmpty()) return emptyList()
+        val out = ArrayList<RankBookItem>()
+        ids.take(20).forEach { id ->
+            val info = runCatching { fanqieBookInfo(id) }.getOrNull() ?: return@forEach
+            val name = info.s("bookName").trim()
+            val au = info.s("authorName").trim()
+            if (name.isBlank()) return@forEach
+            if (au.isNotBlank() && !authorNameMatches(au, author)) return@forEach
+            out.add(
+                RankBookItem(
+                    id = "fanqie:$id",
+                    platform = RankingPlatform.FANQIE,
+                    name = name,
+                    author = au.ifBlank { author.trim() },
+                    cover = normalizeFanqieCover(info.s("thumbUri")),
+                    intro = info.s("abstract"),
+                    category = fanqieCategoryName(info.s("categoryV2")),
+                    resolvedBookUrl = "https://fanqienovel.com/api/book/info?bookId=$id",
+                    resolvedOrigin = FANQIE_SOURCE_URL,
+                    authorMismatch = au.isNotBlank() && au.trim() != author.trim(),
+                )
+            )
+        }
+        return out.distinctBy { it.id }
+    }
+
+    private fun fanqieBookInfo(bookId: String): com.google.gson.JsonObject? {
+        val body = runCatching {
+            getText("https://fanqienovel.com/api/book/info?bookId=$bookId", UA_MOBILE, referer = "https://fanqienovel.com/")
+        }.getOrNull().orEmpty()
+        if (body.isBlank()) return null
+        return runCatching {
+            JsonParser.parseString(body).asJsonObject["data"]?.takeIf { it.isJsonObject }?.asJsonObject
+        }.getOrNull()
+    }
+
+    private fun fanqieCategoryName(raw: String): String {
+        if (raw.isBlank()) return ""
+        return runCatching {
+            val arr = JsonParser.parseString(raw).asJsonArray
+            arr.firstOrNull()?.asJsonObject?.get("Name")?.asString.orEmpty()
+        }.getOrDefault("")
     }
 
     private fun searchCiweimaoAuthor(author: String): List<RankBookItem> {
@@ -1559,6 +1628,21 @@ class RankingRepository(
         }.getOrNull().orEmpty()
         if (html.isBlank()) return emptyList()
         val doc = Jsoup.parse(html)
+        // 1) 搜索页「作者区」→ 作者主页（作者名下全部作品，含已完结老书）
+        val authorHref = doc.select("a[href*=/author/]").firstOrNull { a ->
+            val href = a.attr("href")
+            Regex("/author/(\\d+)").containsMatchIn(href) &&
+                (a.text().trim().startsWith(author.trim()) || a.selectFirst("h3, h2, p, span")?.text()?.trim() == author.trim())
+        }?.attr("href").orEmpty()
+        val authorId = Regex("/author/(\\d+)").find(authorHref)?.groupValues?.get(1)
+        if (authorId != null) {
+            val page = runCatching {
+                getText("https://m.qidian.com/author/$authorId/", UA_MOBILE, referer = "https://m.qidian.com/")
+            }.getOrNull().orEmpty()
+            val all = parseQidianAuthorPage(page, author)
+            if (all.isNotEmpty()) return all
+        }
+        // 2) 回退：搜索页里的作品条目
         val out = ArrayList<RankBookItem>()
         doc.select("a[data-bid]").forEach { a ->
             val bid = a.attr("data-bid").trim()
@@ -1581,6 +1665,44 @@ class RankingRepository(
                     resolvedOrigin = QIDIAN_SOURCE_URL,
                 )
             )
+        }
+        return out.distinctBy { it.id }
+    }
+
+    /** 起点作者主页（m.qidian.com/author/{id}/）内嵌 pageProps.pageData.allBook → 全部作品。 */
+    private fun parseQidianAuthorPage(html: String, author: String): List<RankBookItem> {
+        if (html.isBlank()) return emptyList()
+        val doc = Jsoup.parse(html)
+        val out = ArrayList<RankBookItem>()
+        doc.select("script").forEach scriptLoop@{ sc ->
+            if (out.isNotEmpty()) return@scriptLoop
+            val text = sc.data().takeIf { it.length > 200 } ?: sc.html()
+            if (!text.contains("\"allBook\"")) return@scriptLoop
+            val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull() ?: return@scriptLoop
+            val pageData = root.get("pageContext")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("pageData")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@scriptLoop
+            val arr = pageData.get("allBook")?.takeIf { it.isJsonArray }?.asJsonArray ?: return@scriptLoop
+            arr.forEach { el ->
+                val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
+                val bid = o.s("bid").trim()
+                val name = o.s("bName").trim()
+                if (bid.isBlank() || name.isBlank()) return@forEach
+                out.add(
+                    RankBookItem(
+                        id = "qidian:$bid",
+                        platform = RankingPlatform.QIDIAN,
+                        name = name,
+                        author = author.trim(),
+                        cover = "https://bookcover.yuewen.com/qdbimg/349573/$bid/180",
+                        intro = o.s("desc"),
+                        category = listOf(o.s("chanName"), o.s("subCateName"))
+                            .filter { it.isNotBlank() }.distinct().joinToString("·"),
+                        resolvedBookUrl = "https://m.qidian.com/book/$bid/",
+                        resolvedOrigin = QIDIAN_SOURCE_URL,
+                    )
+                )
+            }
         }
         return out.distinctBy { it.id }
     }
@@ -1637,11 +1759,16 @@ class RankingRepository(
         val doc = Jsoup.parse(html)
         var best: RankBookItem? = null
         var bestScore = 0
+        var mismatchHint: Pair<String, String>? = null
         doc.select("a[data-bid]").forEach { a ->
             val bid = a.attr("data-bid").trim()
             if (bid.isBlank()) return@forEach
             val name = a.selectFirst("h2")?.text()?.trim().orEmpty()
             val au = a.selectFirst("p[class^=_searchBookAuthor]")?.text()?.trim().orEmpty()
+            if (author.isNotBlank() && au.isNotBlank() && !sameAuthorName(au, author) && titleSimilar(name, workName)) {
+                if (mismatchHint == null) mismatchHint = name to au
+                return@forEach
+            }
             val score = scoreMatch(name, au, workName, author, 0)
             if (score < MIN_MATCH_SCORE || score <= bestScore) return@forEach
             val cover = a.selectFirst("img")?.let { img ->
@@ -1658,8 +1785,10 @@ class RankingRepository(
                 intro = desc,
                 resolvedBookUrl = "https://m.qidian.com/book/$bid/",
                 resolvedOrigin = QIDIAN_SOURCE_URL,
+                authorMismatch = au.isNotBlank() && au.trim() != author.trim(),
             )
         }
+        if (best == null) mismatchHint?.let { recordAuthorHint(workName, author, RankingPlatform.QIDIAN, it.first, it.second) }
         return best
     }
 
@@ -1672,6 +1801,7 @@ class RankingRepository(
             ?.asJsonObject?.get("ret_data")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
         var best: RankBookItem? = null
         var bestScore = 0
+        var mismatchHint: Pair<String, String>? = null
         arr.forEach { el ->
             val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
             val id = o.s("book_id").ifBlank { o.s("bookId") }
@@ -1680,6 +1810,10 @@ class RankingRepository(
             val au = o.s("author").trim()
             val genre = o.s("genre")
             if (genre.isNotBlank() && genre != "0") return@forEach
+            if (author.isNotBlank() && au.isNotBlank() && !sameAuthorName(au, author) && titleSimilar(name, workName)) {
+                if (mismatchHint == null) mismatchHint = name to au
+                return@forEach
+            }
             val score = scoreMatch(name, au, workName, author, 0)
             if (score < MIN_MATCH_SCORE || score <= bestScore) return@forEach
             val cover = normalizeFanqieCover(o.s("thumb_url"))
@@ -1694,8 +1828,10 @@ class RankingRepository(
                 category = o.s("category"),
                 resolvedBookUrl = "https://fanqienovel.com/api/book/info?bookId=$id",
                 resolvedOrigin = FANQIE_SOURCE_URL,
+                authorMismatch = au.isNotBlank() && au.trim() != author.trim(),
             )
         }
+        if (best == null) mismatchHint?.let { recordAuthorHint(workName, author, RankingPlatform.FANQIE, it.first, it.second) }
         return best
     }
 
@@ -1711,6 +1847,7 @@ class RankingRepository(
         val doc = Jsoup.parse(html)
         var best: RankBookItem? = null
         var bestScore = 0
+        var mismatchHint: Pair<String, String>? = null
         doc.select("div.rank-book-list li[data-book-id], li[data-book-id]").forEach liLoop@{ li ->
             val id = li.attr("data-book-id").trim()
             if (id.isBlank()) return@liLoop
@@ -1718,6 +1855,10 @@ class RankingRepository(
             if (name.isBlank()) return@liLoop
             val authorLink = li.selectFirst("p a[href*=/reader/]") ?: li.selectFirst("a[href*=/reader/]")
             val au = authorLink?.text()?.trim().orEmpty()
+            if (author.isNotBlank() && au.isNotBlank() && !sameAuthorName(au, author) && titleSimilar(name, workName)) {
+                if (mismatchHint == null) mismatchHint = name to au
+                return@liLoop
+            }
             val score = scoreMatch(name, au, workName, author, 0)
             if (score < MIN_MATCH_SCORE || score <= bestScore) return@liLoop
             val cover = li.selectFirst("a.cover img")?.let { img ->
@@ -1735,8 +1876,10 @@ class RankingRepository(
                 resolvedBookUrl = toc,
                 resolvedOrigin = CW_SOURCE_URL,
                 resolvedTocUrl = toc,
+                authorMismatch = au.isNotBlank() && au.trim() != author.trim(),
             )
         }
+        if (best == null) mismatchHint?.let { recordAuthorHint(workName, author, RankingPlatform.CIWEIMIAO, it.first, it.second) }
         return best
     }
 
@@ -1757,6 +1900,7 @@ class RankingRepository(
             }
         }
         if (matched.isEmpty()) return null
+        var mismatchHint: Pair<String, String>? = null
         for (src in matched.sortedByDescending { it.weight }.take(2)) {
             val books = runCatching {
                 withTimeoutOrNull(SOURCE_TIMEOUT_MS) { WebBook.searchBookAwait(src, workName) }
@@ -1764,7 +1908,15 @@ class RankingRepository(
             if (books.isEmpty()) continue
             val best = books.maxByOrNull { scoreMatch(it.name, it.author, workName, author, src.weight) } ?: continue
             val sc = scoreMatch(best.name, best.author, workName, author, src.weight)
-            if (sc < MIN_MATCH_SCORE) continue
+            if (sc < MIN_MATCH_SCORE) {
+                if (mismatchHint == null) {
+                    books.firstOrNull {
+                        author.isNotBlank() && it.author.isNotBlank() && !sameAuthorName(it.author, author) &&
+                            titleSimilar(it.name, workName)
+                    }?.let { mismatchHint = it.name to it.author }
+                }
+                continue
+            }
             return RankBookItem(
                 id = "src:${best.bookUrl}",
                 platform = platform ?: RankingPlatform.QIDIAN,
@@ -1776,8 +1928,10 @@ class RankingRepository(
                 resolvedBookUrl = best.bookUrl,
                 resolvedOrigin = best.origin,
                 resolvedTocUrl = best.tocUrl.takeIf { it.isNotBlank() },
+                authorMismatch = best.author.isNotBlank() && best.author.trim() != author.trim(),
             )
         }
+        mismatchHint?.let { recordAuthorHint(workName, author, platform, it.first, it.second) }
         return null
     }
 
@@ -2096,14 +2250,60 @@ class RankingRepository(
         if (wantAuthor.isNotBlank()) {
             val wa = wantAuthor.trim()
             val ga = gotAuthor.trim()
+            // 作者不符直接判为不匹配：同名书不少（例如起点的书遇到番茄的同名书），
+            // 旧逻辑只扣 15 分仍高于阈值，会把别的作者的同名作品当成目标书。
+            if (ga.isNotEmpty() && !sameAuthorName(ga, wa)) return 0
             when {
                 ga == wa -> score += 45
-                ga.isNotEmpty() && (ga.contains(wa) || wa.contains(ga)) -> score += 25
-                ga.isNotEmpty() -> score -= 15
+                ga.isNotEmpty() -> score += 25
             }
         }
         score += (weight / 10).coerceIn(-3, 8)
         return score
+    }
+
+    /** 书名是否高度相似（与 scoreMatch 的书名段同一口径）。 */
+    private fun titleSimilar(gotName: String, wantName: String): Boolean {
+        val n = normalizeTitle(wantName)
+        val g = normalizeTitle(gotName)
+        if (n.isEmpty() || g.isEmpty()) return false
+        if (g == n) return true
+        if (g.contains(n) || n.contains(g)) {
+            val short = minOf(g.length, n.length)
+            val long = maxOf(g.length, n.length)
+            return short * 10 >= long * 6
+        }
+        return false
+    }
+
+    /** 作者名是否视为同一人：完全一致，或长度 ≥2 的互相包含（「云巅之游」↔「云巅之游鱼」）。 */
+    private fun sameAuthorName(got: String, want: String): Boolean {
+        val x = got.trim()
+        val y = want.trim()
+        if (x.isEmpty() || y.isEmpty()) return false
+        if (x == y) return true
+        return minOf(x.length, y.length) >= 2 && (x.contains(y) || y.contains(x))
+    }
+
+    private fun authorHintKey(workName: String, author: String, platform: RankingPlatform?): String =
+        "hw|${platform?.name.orEmpty()}|${normalizeTitle(workName)}|${normalizeTitle(author)}"
+
+    /** 记录「同名书但作者不符」的提示（按 平台|书名|作者 存 prefs），UI 在作品卡上提示用户。 */
+    private fun recordAuthorHint(
+        workName: String,
+        author: String,
+        platform: RankingPlatform?,
+        candidateName: String,
+        candidateAuthor: String,
+    ) {
+        if (author.isBlank() || candidateAuthor.isBlank()) return
+        val text = "同名书《${candidateName.ifBlank { workName }}》作者：$candidateAuthor，与 $author 不符，未采用"
+        runCatching { authorWorkPrefs.edit().putString(authorHintKey(workName, author, platform), text).apply() }
+    }
+
+    /** 读取某作品「同名书作者不符」的提示文本；无则 null。 */
+    fun authorWorkHint(workName: String, author: String, platform: RankingPlatform?): String? {
+        return runCatching { authorWorkPrefs.getString(authorHintKey(workName, author, platform), null) }.getOrNull()
     }
 
     // ---------------- 杂项 ----------------

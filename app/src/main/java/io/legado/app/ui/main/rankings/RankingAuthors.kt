@@ -62,6 +62,19 @@ object RankingAuthors {
         return bestLooseAuthor(key)?.second
     }
 
+    /** 按书源 origin（如 https://xdian.com#内置）判断书所属平台；判断不了返回 null。 */
+    fun platformOfOrigin(origin: String?): RankingPlatform? {
+        val o = origin.orEmpty().lowercase()
+        if (o.isBlank()) return null
+        return when {
+            o.contains("qidian") || o.contains("xdian") || o.contains("yuewen") -> RankingPlatform.QIDIAN
+            o.contains("fanqie") || o.contains("snssdk") -> RankingPlatform.FANQIE
+            o.contains("ciweimiao") || o.contains("ciweimao") -> RankingPlatform.CIWEIMIAO
+            o.contains("faloo") || o.contains("feilu") -> RankingPlatform.FEILU
+            else -> null
+        }
+    }
+
     /** 精确找不到时按宽松匹配（书详情页作者笔名与档案写法略有出入，如「云巅之游」↔「云巅之游鱼」）。 */
     private fun bestLooseAuthor(key: String): Pair<RankingAuthor, RankingPlatform>? {
         var best: Pair<RankingAuthor, RankingPlatform>? = null
