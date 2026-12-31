@@ -323,13 +323,14 @@ class GenerateBookArchiveUseCase(
         while (attempt < 2) {
             attempt++
             val user = buildString {
-                append("《").append(book.name).append("》第 ").append(block.from).append("–").append(block.to).append(" 章正文：\n")
+                append("《").append(book.name).append("》第 ").append(block.from).append("–").append(block.to).append(" 章正文（章号范围 ")
+                    .append(block.from).append(" 到 ").append(block.to).append("）：\n")
                 if (knownNames.isNotEmpty()) {
                     append("（前文已出现的人物，仅供统一姓名用：").append(knownNames.joinToString("、")).append("）\n")
                 }
                 append(block.text.take(MAX_BLOCK_CHARS))
             }
-            val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 2200, lastError) ?: continue
+            val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 3500, lastError) ?: continue
             val delta = parseDelta(out.text, block.from, block.to)
             if (delta != null) return delta
             Log.w(TAG, "block#${block.order} parse fail attempt=$attempt head=${out.text.take(120).replace("\n", " ")}")
@@ -394,7 +395,7 @@ class GenerateBookArchiveUseCase(
 
     private fun parseDelta(text: String, from: Int, to: Int): ArchiveDelta? {
         val json = extractJson(text, '{', '}') ?: return null
-        val root = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return null
+        val root = parseLenient(json) ?: return null
         fun clampC(raw: Int): Int = if (raw in from..to) raw else from
 
         val events = ArrayList<ArchiveEvent>()
@@ -422,7 +423,7 @@ class GenerateBookArchiveUseCase(
                 val t = te.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
                 val n = t.jStr("n").trim()
                 if (n.isNotEmpty()) {
-                    techs.add(TechState(n.take(20), t.jStr("lv").trim().take(16), "", clampC(t.jInt("c"))))
+                    techs.add(TechState(n.take(20), cleanVal(t.jStr("lv")).take(16), "", clampC(t.jInt("c"))))
                 }
             }
             val items = ArrayList<ItemState>()
@@ -433,10 +434,10 @@ class GenerateBookArchiveUseCase(
                     items.add(
                         ItemState(
                             name = n.take(20),
-                            kind = t.jStr("k").trim().take(8).ifBlank { "杂物" },
-                            act = t.jStr("act").trim().take(4).ifBlank { "得" },
+                            kind = cleanVal(t.jStr("k")).take(8).ifBlank { "杂物" },
+                            act = cleanVal(t.jStr("act")).take(4).ifBlank { "得" },
                             chapter = clampC(t.jInt("c")),
-                            note = t.jStr("note").trim().take(24),
+                            note = cleanVal(t.jStr("note")).take(24),
                         )
                     )
                 }
@@ -444,9 +445,9 @@ class GenerateBookArchiveUseCase(
             changes.add(
                 DeltaChange(
                     who = who,
-                    identity = o.jStr("id").trim().take(30),
-                    realm = o.jStr("realm").trim().take(24),
-                    realmChapter = clampC(o.jInt("rc").takeIf { it > 0 } ?: 0),
+                    identity = cleanVal(o.jStr("id")).take(30),
+                    realm = cleanVal(o.jStr("realm")).take(24),
+                    realmChapter = o.jInt("rc").takeIf { it > 0 }?.let { clampC(it) } ?: 0,
                     techs = techs.distinctBy { it.name }.take(6),
                     items = items.distinctBy { it.name }.take(8),
                 )
@@ -462,7 +463,7 @@ class GenerateBookArchiveUseCase(
                 DeltaRel(
                     a = a,
                     b = b,
-                    kind = o.jStr("k").trim().take(8).ifBlank { "其他" },
+                    kind = cleanVal(o.jStr("k")).take(8).ifBlank { "其他" },
                     change = normalizeRelChange(o.jStr("s")),
                     chapter = clampC(o.jInt("c")),
                     note = o.jStr("note").trim().take(40),
@@ -479,7 +480,7 @@ class GenerateBookArchiveUseCase(
                     name = n,
                     semantic = ArchivePalette.normalizeSemantic(o.jStr("sem")),
                     temperament = ArchivePalette.normalizeTemperament(o.jStr("tem")),
-                    identity = o.jStr("id").trim().take(30),
+                    identity = cleanVal(o.jStr("id")).take(30),
                     imp = o.jInt("imp").coerceIn(1, 3),
                 )
             )
@@ -509,12 +510,85 @@ class GenerateBookArchiveUseCase(
         }
     }
 
+    /** 把模型爱写的「无 / 未知 / 暂无」等占位值当空处理。 */
+    private fun cleanVal(raw: String): String {
+        val t = raw.trim().trim('。', '，', ',', '.')
+        if (t.isEmpty()) return ""
+        if (t in EMPTY_VALS) return ""
+        return t
+    }
+
     private fun extractJson(text: String, open: Char, close: Char): String? {
         val s = text.indexOf(open)
         if (s < 0) return null
         val e = text.lastIndexOf(close)
         if (e <= s) return null
         return text.substring(s, e + 1)
+    }
+
+    /** 宽松解析：先直接解析；被截断（max_tokens 截断）时补全引号/括号再试一次。 */
+    private fun parseLenient(json: String): JsonObject? {
+        runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()?.let { return it }
+        var s = json.trimEnd()
+        while (s.isNotEmpty() && (s.endsWith(",") || s.endsWith(":") || s.endsWith("[") || s.endsWith("{"))) {
+            s = s.dropLast(1).trimEnd()
+        }
+        var inStr = false
+        var esc = false
+        val stack = ArrayList<Char>()
+        for (ch in s) {
+            if (inStr) {
+                if (esc) esc = false
+                else if (ch == '\\') esc = true
+                else if (ch == '"') inStr = false
+            } else {
+                when (ch) {
+                    '"' -> inStr = true
+                    '{' -> stack.add('}')
+                    '[' -> stack.add(']')
+                    '}', ']' -> if (stack.isNotEmpty() && stack.last() == ch) stack.removeAt(stack.lastIndex)
+                }
+            }
+        }
+        var t = s
+        if (inStr) t += "\""
+        // 截断可能停在半截 key 或半截字符串上：逐级回退到最近一个结构边界再补齐
+        for (cut in intArrayOf(0, 1, 2, 3)) {
+            var body = t
+            if (cut > 0) {
+                var idx = body.length - 1
+                var found = -1
+                while (idx >= 0) {
+                    val c = body[idx]
+                    if (c == ',' ) { found = idx; break }
+                    idx--
+                }
+                if (found < 0) break
+                body = body.substring(0, found)
+            }
+            var b = body.trimEnd()
+            while (b.endsWith(",") || b.endsWith(":") || b.endsWith("[")) b = b.dropLast(1).trimEnd()
+            var inS = false
+            var es = false
+            val st = ArrayList<Char>()
+            for (ch in b) {
+                if (inS) {
+                    if (es) es = false else if (ch == '\\') es = true else if (ch == '"') inS = false
+                } else {
+                    when (ch) {
+                        '"' -> inS = true
+                        '{' -> st.add('}')
+                        '[' -> st.add(']')
+                        '}', ']' -> if (st.isNotEmpty() && st.last() == ch) st.removeAt(st.lastIndex)
+                    }
+                }
+            }
+            val sb = StringBuilder(b)
+            if (inS) sb.append('"')
+            for (i in st.indices.reversed()) sb.append(st[i])
+            runCatching { JsonParser.parseString(sb.toString()).asJsonObject }.getOrNull()?.let { return it }
+        }
+        return null
     }
 
     // ---------------------------------------------------------------------
@@ -597,7 +671,7 @@ class GenerateBookArchiveUseCase(
                 )
             }
         }
-        val events = allEvents.sortedBy { it.chapter }.distinctBy { it.chapter to it.text }
+        val events = allEvents.sortedBy { it.chapter }.distinctBy { it.chapter to it.text.take(12) }
 
         // ---------- 4) 人物集合 ----------
         val names = LinkedHashSet<String>()
@@ -846,7 +920,13 @@ class GenerateBookArchiveUseCase(
     private fun JsonObject.jInt(key: String): Int {
         val el = get(key) ?: return 0
         if (el.isJsonNull) return 0
-        return runCatching { el.asInt }.getOrDefault(0)
+        return runCatching {
+            if (el.isJsonPrimitive && el.asJsonPrimitive.isString) {
+                el.asString.trim().toIntOrNull() ?: 0
+            } else {
+                el.asInt
+            }
+        }.getOrDefault(0)
     }
 
     private fun JsonObject.jBool(key: String): Boolean {
@@ -889,32 +969,32 @@ class GenerateBookArchiveUseCase(
         private const val MIN_STAGE = 20
         private const val MAX_STAGE = 80
         private const val L2_MAX = 7
-        private const val MAX_EVENTS_PER_BLOCK = 14
+        private const val MAX_EVENTS_PER_BLOCK = 12
+    private val EMPTY_VALS = setOf("无", "暂无", "未知", "未提及", "没有", "none", "null", "n/a", "-", "—", "／", "/")
         private const val MAX_BLOCK_CHARS = 30000
         private const val REQUEST_TIMEOUT_MS = 180_000L
         private val running = AtomicBoolean(false)
 
         private val DELTA_SYSTEM_PROMPT = """
-你是小说剧情档案整理员。你会收到一部小说某一段章节的正文（第 A–Z 章），请只提取这一段里明确写到的事实，输出一个 JSON 对象，不要输出任何解释、不要 markdown 代码块。
+你是小说剧情档案整理员。下面会给你一部小说的一段正文，每章以「第 N 章 《标题》」开头。
+请只提取这段正文里明确写到的事实，输出一个 JSON 对象（不要 markdown 代码块、不要任何解释）。
 
-输出格式（键名固定，不要改）：
-{"ev":[{"c":章号,"ty":"类型","p":["相关人名"],"x":"事件一句话(不超过40字)"}],
- "chg":[{"n":"人名","id":"身份或定位变化","realm":"当前境界","rc":突破章号,
-   "tech":[{"n":"功法名","lv":"当前层数或等级","c":章号}],
-   "items":[{"n":"物品名","k":"兵器|法宝|丹药|功法|杂物","act":"得|失|送|毁","c":章号,"note":"来源"}]}],
- "rel":[{"a":"甲","b":"乙","k":"师徒|道侣|同门|亲族|盟友|仇敌|主仆|其他","s":"新|变|断","c":章号,"note":"一句话"}],
- "new":[{"n":"人名","sem":"火|木|毒|水|冰|剑|雷|暗|魅|风|土|光|阵|无","tem":"冷峻|炽烈|沉静|温润|狡黠|霸气|孤僻|神秘|开朗|阴鸷|洒脱|阴郁","id":"身份","imp":1到3}],
- "arc":{"e":true或false,"n":"阶段名"}}
+输出格式（键名固定）：
+{"ev":[{"c":章号,"ty":"突破|习得|获得|失去|结识|反目|战斗|其他","p":["人名"],"x":"事件,不超过35字"}],
+ "chg":[{"n":"人名","id":"身份不超过12字","realm":"境界不超过10字","rc":章号,"tech":[{"n":"功法名","lv":"层数或等级","c":章号}],"items":[{"n":"物品名","k":"兵器|法宝|丹药|功法|杂物","act":"得|失|送|毁","c":章号}]}],
+ "rel":[{"a":"甲","b":"乙","k":"师徒|道侣|同门|亲族|盟友|仇敌|主仆|其他","s":"新|变|断","c":章号,"note":"不超过20字"}],
+ "new":[{"n":"人名","sem":"火|木|毒|水|冰|剑|雷|暗|魅|风|土|光|阵|无","tem":"冷峻|炽烈|沉静|温润|狡黠|霸气|孤僻|神秘|开朗|阴鸷|洒脱|阴郁","id":"身份","imp":1}],
+ "arc":{"e":false,"n":""}}
 
-规则：
-1. ty 只能是：突破、习得、获得、失去、结识、反目、战斗、其他。
-2. c 必须是 A 到 Z 之间的整数，写事件所在章号；不确定就写 A。
-3. 主角的 id 必须包含「主角」二字（如「主角·外门弟子」）；主角的 sem 写他最核心的能力属性（一个词）。
-4. new 只列这一段里第一次出场的重要人物（最多 6 个）；sem、tem 必须从上表原样选一个词；imp：1 路人、2 重要、3 核心。
-5. chg 只写这一段里有变化的人：突破境界填 realm（rc 写章号）；新学功法或层数/等级提升填 tech（lv 写新的层数或等级）；得到/失去/送出/损毁物品填 items。
-6. rel 只写这一段里新建立、类型改变或断掉的两人关系（s=新/变/断）。
-7. arc.e 只有这一段结尾明显进入新的剧情阶段才写 true，并在 arc.n 起一个 4 到 8 字的阶段名；否则 e=false、n 为空。
-8. 每条文字简短，不要复述原文长句；没有内容的数组给 []。全部输出必须是合法 JSON。
+硬性规则：
+1. c、rc、tech.c、items.c 全部是阿拉伯数字章号，取正文里「第 N 章」的真实 N（在用户消息给出的起止章号之间），不要写字母。
+2. ev 最多 12 条，只写推动剧情的大事（突破、得宝、学功法、结识重要人物、反目、大战、揭秘），每条 x 不超过 35 字；不要重复同一条事件。
+3. 主角的 id 必须以「主角·」开头（如「主角·外门弟子」）；主角的 sem 从上表选一个最核心的能力词。
+4. new 只列这一段第一次出场的人物，最多 6 个；sem、tem 必须从上表原样选一个词；imp：1 路人、2 重要、3 核心。
+5. chg 只写有变化的人：突破境界才写 realm（没有就省略该字段，不要写「无」）；新学功法或层数提升才写 tech（lv 写「三层」「第3层」这类）；得到/失去/送出/损毁物品才写 items。
+6. rel 只写两人之间的关系变化：新建立 s=新、类型改变 s=变、决裂 s=断；k 必须从给定词里选；敌人不能写成同门。
+7. arc.e 只有这一段结尾明显进入新的剧情阶段才写 true，并在 arc.n 给 4 到 8 字的阶段名；否则 false、n 空字符串。
+8. 所有文字用简体中文，不要编造原文没有的内容；输出必须是完整合法的 JSON（以 { 开头、以 } 结尾）。
         """.trimIndent()
     }
 }
