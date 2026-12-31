@@ -1524,10 +1524,11 @@ class RankingRepository(
             getText("https://fanqienovel.com/author-page/$authorId", UA_MOBILE, referer = "https://fanqienovel.com/")
         }.getOrNull().orEmpty()
         if (html.isBlank()) return emptyList()
-        val doc = Jsoup.parse(html)
+        // 作者页有两种版式：旧版 div.book-item > h2.title > a[href=/page/id]，新版 a.book-item[href=/page/id]，
+        // 两者都含 /page/{bookId} 链接，直接按链接提取 id（页面文字有字体混淆，书名一律走 book/info 取干净值）。
         val ids = LinkedHashSet<String>()
-        doc.select("h2.title a[href^=/page/]").forEach { a ->
-            val id = a.attr("href").substringAfterLast("/").trim()
+        Regex("/page/(\\d+)").findAll(html).forEach { m ->
+            val id = m.groupValues[1]
             if (id.isNotBlank()) ids.add(id)
         }
         if (ids.isEmpty()) return emptyList()
