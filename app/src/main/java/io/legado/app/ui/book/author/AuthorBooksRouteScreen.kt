@@ -147,15 +147,37 @@ fun AuthorBooksRouteScreen(
     val sharedTitleNames = remember(books) {
         books.groupBy { it.name.trim() }.filterValues { it.size > 1 }.keys
     }
-    val extraWorks = remember(curated, shelfNames) {
-        curated?.works.orEmpty().filter { it.isNotBlank() && it.trim() !in shelfNames }
-    }
     // 非起点作者（番茄/飞卢/刺猬猫聚合榜）同样有作者资料：按其所属平台解析作品封面与书源定位
     val platform = remember(author, curated) { RankingAuthors.platformOfAuthor(author.trim()) }
+    // 作者不在任何榜单档案里（普通作者）：按作者名在线搜作品，作者页照样有作品卡
+    var onlineWorks by remember(author) { mutableStateOf<List<RankBookItem>>(emptyList()) }
+    var onlineLoading by remember(author) { mutableStateOf(false) }
+    val extraWorks = remember(curated, shelfNames, onlineWorks) {
+        (curated?.works.orEmpty() + onlineWorks.map { it.name })
+            .filter { it.isNotBlank() && it.trim() !in shelfNames }
+            .distinct()
+    }
     var workBookMap by remember(author) { mutableStateOf<Map<String, RankBookItem>>(emptyMap()) }
-    val extraKey = remember(extraWorks) { extraWorks.joinToString("\u0001") }
+    val extraKey = remember(extraWorks, onlineWorks) {
+        extraWorks.joinToString("\u0001") + "\u0002" + onlineWorks.joinToString("\u0001") { it.id }
+    }
+    LaunchedEffect(author, curated) {
+        if (curated != null) {
+            onlineWorks = emptyList()
+            onlineLoading = false
+        } else {
+            onlineLoading = true
+            onlineWorks = runCatching {
+                rankingRepository.searchAuthorWorks(author.trim(), platform)
+            }.getOrDefault(emptyList())
+            onlineLoading = false
+        }
+    }
     LaunchedEffect(extraKey, platform) {
         val preset = LinkedHashMap<String, RankBookItem>()
+        onlineWorks.forEach { ow ->
+            if (ow.name.trim() !in shelfNames) preset[ow.name] = ow
+        }
         curated?.workItems?.forEach { wi ->
             preset[wi.name] = RankBookItem(
                 id = "authorwork:${author.trim()}:${wi.name}",
@@ -168,7 +190,7 @@ fun AuthorBooksRouteScreen(
                 resolvedTocUrl = wi.tocUrl.takeIf { it.isNotBlank() },
             )
         }
-        workBookMap = preset
+        workBookMap = workBookMap + preset
         val pending = extraWorks.filter { w ->
             val pre = preset[w]
             pre == null || pre.cover.isBlank() || pre.resolvedBookUrl.isNullOrBlank() || pre.resolvedOrigin.isNullOrBlank()
@@ -279,6 +301,16 @@ fun AuthorBooksRouteScreen(
                     AuthorStatCell("书架作品", "${books.size} 部", Modifier.weight(1f))
                     AuthorStatCell("本地 / 网文", "$localCount / $webCount", Modifier.weight(1f))
                     AuthorStatCell("累计章节", if (totalChapters > 10000) "${totalChapters / 10000}.${(totalChapters % 10000) / 1000} 万" else "$totalChapters", Modifier.weight(1f))
+                }
+            }
+            if (extraWorks.isEmpty() && onlineLoading) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = "正在按作者名在线查找作品…",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
                 }
             }
             if (extraWorks.isNotEmpty()) {

@@ -43,7 +43,8 @@ object RankingAuthors {
         loaded.byName[key]?.let { return it }
         fanqieBoards().forEach { b -> b.authors.firstOrNull { it.name == key }?.let { return it } }
         feiluBoards().forEach { b -> b.authors.firstOrNull { it.name == key }?.let { return it } }
-        return aggregatedBoards().firstNotNullOfOrNull { b -> b.authors.firstOrNull { it.name == key } }
+        aggregatedBoards().firstNotNullOfOrNull { b -> b.authors.firstOrNull { it.name == key } }?.let { return it }
+        return bestLooseAuthor(key)?.first
     }
 
     /** 作者所属平台（用于按平台解析作品封面 / 书源）；查不到返回 null。 */
@@ -58,7 +59,42 @@ object RankingAuthors {
                 return if (b.key == "ciweimao_agg") RankingPlatform.CIWEIMIAO else RankingPlatform.FEILU
             }
         }
-        return null
+        return bestLooseAuthor(key)?.second
+    }
+
+    /** 精确找不到时按宽松匹配（书详情页作者笔名与档案写法略有出入，如「云巅之游」↔「云巅之游鱼」）。 */
+    private fun bestLooseAuthor(key: String): Pair<RankingAuthor, RankingPlatform>? {
+        var best: Pair<RankingAuthor, RankingPlatform>? = null
+        var bestScore = 0
+        fun consider(a: RankingAuthor, p: RankingPlatform) {
+            val sc = looseMatchScore(a.name, key)
+            if (sc > bestScore) {
+                bestScore = sc
+                best = a to p
+            }
+        }
+        loaded.platinumAuthors.forEach { consider(it, RankingPlatform.QIDIAN) }
+        loaded.masterAuthors.forEach { consider(it, RankingPlatform.QIDIAN) }
+        fanqieBoards().forEach { b -> b.authors.forEach { consider(it, RankingPlatform.FANQIE) } }
+        feiluBoards().forEach { b -> b.authors.forEach { consider(it, RankingPlatform.FEILU) } }
+        aggregatedBoards().forEach { b ->
+            val p = if (b.key == "ciweimao_agg") RankingPlatform.CIWEIMIAO else RankingPlatform.FEILU
+            b.authors.forEach { consider(it, p) }
+        }
+        return best
+    }
+
+    private fun looseMatchScore(candidate: String, query: String): Int {
+        val c = candidate.trim()
+        val q = query.trim()
+        if (c.isEmpty() || q.isEmpty() || c == q) return 0
+        if (q.length >= 3 && (c.startsWith(q) || q.startsWith(c))) {
+            return 90 - kotlin.math.abs(c.length - q.length).coerceAtMost(30)
+        }
+        if (q.length >= 4 && (c.contains(q) || q.contains(c))) {
+            return 70 - kotlin.math.abs(c.length - q.length).coerceAtMost(30)
+        }
+        return 0
     }
 
     /**

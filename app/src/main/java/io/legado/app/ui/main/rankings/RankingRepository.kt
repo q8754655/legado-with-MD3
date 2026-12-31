@@ -462,6 +462,25 @@ class RankingRepository(
 
     // ---------------- 番茄 ----------------
 
+    /**
+     * 番茄封面域名规范化：
+     * - 搜索接口下发的 p*-tt.bytecdn.cn 已被官方标记 domain forbidden（HTTP 403），
+     *   换成不带签名的 p3-novel.byteimg.com 同路径稳定返回图片（实测 200）；
+     * - 榜单接口的签名 URL（p*-reading-sign.fqnovelpic.com?...x-signature）会随 x-expires 过期，
+     *   去 query 后同路径在 p3-novel.byteimg.com 同样可用，统一归一避免缓存过期后封面失效。
+     */
+    private fun normalizeFanqieCover(url: String): String {
+        val raw = url.trim()
+        if (raw.isEmpty()) return ""
+        val full = if (raw.startsWith("//")) "https:$raw" else raw
+        val host = Regex("^https?://([^/]+)/").find(full)?.groupValues?.get(1) ?: return full
+        val fanqieHost = host.endsWith("byteimg.com") || host.endsWith("bytecdn.cn") || host.endsWith("fqnovelpic.com")
+        if (!fanqieHost) return full
+        val path = full.substringAfter("://").substringAfter("/").substringBefore("?")
+        if (path.isBlank()) return full
+        return "https://p3-novel.byteimg.com/$path"
+    }
+
     private suspend fun fetchFanqie(chart: String, category: String, gender: String): List<RankBookItem> {
         val g = if (gender == "female") "2" else "1"
         val mold = if (chart == "newbook") "1" else "2"
@@ -527,7 +546,7 @@ class RankingRepository(
                             platform = RankingPlatform.FANQIE,
                             name = o.s("bookName"),
                             author = o.s("author"),
-                            cover = o.s("thumbUri"),
+                            cover = normalizeFanqieCover(o.s("thumbUri")),
                             intro = o.s("abstract"),
                             category = "",
                             metricText = formatReadCount(read),
@@ -1398,6 +1417,207 @@ class RankingRepository(
         resolved
     }
 
+    // ---------------- 作者作品在线搜索（作者不在任何榜单/档案时的兜底） ----------------
+
+    /**
+     * 按作者名在线搜作品：书籍详情页点作者进入的作者页，作者多半不在榜单档案里（普通作者或笔名写法略有出入），
+     * 这里按平台在线搜索并只保留作者名匹配的条目；结果带 resolvedBookUrl / resolvedOrigin，
+     * 点作品卡直接进入书籍详情（不再跳到搜索页）。
+     */
+    suspend fun searchAuthorWorks(author: String, platform: RankingPlatform?): List<RankBookItem> =
+        withContext(Dispatchers.IO) {
+            val key = author.trim()
+            if (key.isEmpty()) return@withContext emptyList()
+            val cacheKey = "sa1|${platform?.name.orEmpty()}|${normalizeTitle(key)}"
+            val at = authorWorkPrefs.getLong("${cacheKey}_at", 0L)
+            val saved = authorWorkPrefs.getString(cacheKey, null)
+            if (!saved.isNullOrBlank() && System.currentTimeMillis() - at < RESOLVE_CACHE_TTL_MS) {
+                val cached = runCatching {
+                    gson.fromJson(saved, Array<RankBookItem>::class.java)?.toList()
+                }.getOrNull()
+                if (cached != null) return@withContext cached
+            }
+            val result = when (platform) {
+                RankingPlatform.QIDIAN -> runCatching { searchQidianAuthor(key) }.getOrDefault(emptyList())
+                RankingPlatform.FANQIE -> runCatching { searchFanqieAuthor(key) }.getOrDefault(emptyList())
+                RankingPlatform.CIWEIMIAO -> runCatching { searchCiweimaoAuthor(key) }.getOrDefault(emptyList())
+                RankingPlatform.FEILU -> runCatching { searchFeiluAuthor(key) }.getOrDefault(emptyList())
+                null -> coroutineScope {
+                    val probes = listOf(
+                        async { runCatching { searchFanqieAuthor(key) }.getOrDefault(emptyList()) },
+                        async { runCatching { searchCiweimaoAuthor(key) }.getOrDefault(emptyList()) },
+                        async { runCatching { searchQidianAuthor(key) }.getOrDefault(emptyList()) },
+                        async { runCatching { searchFeiluAuthor(key) }.getOrDefault(emptyList()) },
+                    )
+                    probes.awaitAll().flatten()
+                }
+            }.distinctBy { normalizeTitle(it.name) }.take(18)
+            if (result.isNotEmpty()) {
+                authorWorkPrefs.edit()
+                    .putString(cacheKey, gson.toJson(result))
+                    .putLong("${cacheKey}_at", System.currentTimeMillis())
+                    .apply()
+            }
+            result
+        }
+
+    /** 搜索结果的作者名是否匹配：精确 / 去空格精确 / 长度 ≥3 的前后缀包含（如「云巅之游」↔「云巅之游鱼」）。 */
+    private fun authorNameMatches(candidate: String, query: String): Boolean {
+        val c = candidate.trim()
+        val q = query.trim()
+        if (c.isEmpty() || q.isEmpty()) return false
+        if (c == q || c.replace(" ", "") == q.replace(" ", "")) return true
+        if (q.length >= 3 && (c.contains(q, ignoreCase = true) || q.contains(c, ignoreCase = true))) return true
+        return false
+    }
+
+    private fun searchFanqieAuthor(author: String): List<RankBookItem> {
+        val url = "https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/?aid=1967&offset=0&q=" +
+            java.net.URLEncoder.encode(author, "UTF-8")
+        val body = getText(url, UA_MOBILE, referer = "https://fanqienovel.com/")
+        val arr = JsonParser.parseString(body).asJsonObject["data"]?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.get("ret_data")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        val out = ArrayList<RankBookItem>()
+        arr.forEach { el ->
+            val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
+            val id = o.s("book_id").ifBlank { o.s("bookId") }
+            if (id.isBlank()) return@forEach
+            val name = o.s("title").trim()
+            val au = o.s("author").trim()
+            if (name.isBlank()) return@forEach
+            val genre = o.s("genre")
+            if (genre.isNotBlank() && genre != "0") return@forEach
+            if (!authorNameMatches(au, author)) return@forEach
+            out.add(
+                RankBookItem(
+                    id = "fanqie:$id",
+                    platform = RankingPlatform.FANQIE,
+                    name = name,
+                    author = au,
+                    cover = normalizeFanqieCover(o.s("thumb_url")),
+                    intro = o.s("abstract"),
+                    category = o.s("category"),
+                    resolvedBookUrl = "https://fanqienovel.com/api/book/info?bookId=$id",
+                    resolvedOrigin = FANQIE_SOURCE_URL,
+                )
+            )
+        }
+        return out.distinctBy { it.id }
+    }
+
+    private fun searchCiweimaoAuthor(author: String): List<RankBookItem> {
+        val kw = java.net.URLEncoder.encode(author, "UTF-8")
+        val out = ArrayList<RankBookItem>()
+        for (page in 1..2) {
+            val url = "https://www.ciweimao.com/get-search-book-list/0-0-1-0-0-0/$kw//$page"
+            val html = runCatching {
+                getText(
+                    url, UA_DESKTOP,
+                    referer = "https://www.ciweimao.com/",
+                    headers = mapOf("X-Requested-With" to "XMLHttpRequest"),
+                )
+            }.getOrNull().orEmpty()
+            if (html.isBlank()) break
+            val doc = Jsoup.parse(html)
+            var matchedCount = 0
+            doc.select("div.rank-book-list li[data-book-id], li[data-book-id]").forEach liLoop@{ li ->
+                val id = li.attr("data-book-id").trim()
+                if (id.isBlank()) return@liLoop
+                val name = li.attr("data-book-name").ifBlank { li.selectFirst("p.tit a")?.text().orEmpty() }.trim()
+                if (name.isBlank()) return@liLoop
+                val authorLink = li.selectFirst("p a[href*=/reader/]") ?: li.selectFirst("a[href*=/reader/]")
+                val au = authorLink?.text()?.trim().orEmpty()
+                if (!authorNameMatches(au, author)) return@liLoop
+                val cover = li.selectFirst("a.cover img")?.let { img ->
+                    img.attr("data-original").ifBlank { img.attr("src") }
+                }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+                val toc = "https://www.ciweimao.com/chapter-list/$id"
+                out.add(
+                    RankBookItem(
+                        id = "ciweimao:$id",
+                        platform = RankingPlatform.CIWEIMIAO,
+                        name = name,
+                        author = au,
+                        cover = cover,
+                        intro = li.selectFirst("div.desc")?.text()?.trim().orEmpty(),
+                        resolvedBookUrl = toc,
+                        resolvedOrigin = CW_SOURCE_URL,
+                        resolvedTocUrl = toc,
+                    )
+                )
+                matchedCount++
+            }
+            if (matchedCount == 0) break
+        }
+        return out.distinctBy { it.id }
+    }
+
+    private fun searchQidianAuthor(author: String): List<RankBookItem> {
+        val kw = java.net.URLEncoder.encode(author, "UTF-8")
+        val html = runCatching {
+            getText("https://m.qidian.com/so/$kw.html?pageNum=1", UA_MOBILE, referer = "https://m.qidian.com/")
+        }.getOrNull().orEmpty()
+        if (html.isBlank()) return emptyList()
+        val doc = Jsoup.parse(html)
+        val out = ArrayList<RankBookItem>()
+        doc.select("a[data-bid]").forEach { a ->
+            val bid = a.attr("data-bid").trim()
+            if (bid.isBlank()) return@forEach
+            val name = a.selectFirst("h2")?.text()?.trim().orEmpty()
+            val au = a.selectFirst("p[class^=_searchBookAuthor]")?.text()?.trim().orEmpty()
+            if (name.isBlank() || !authorNameMatches(au, author)) return@forEach
+            val cover = a.selectFirst("img")?.let { img ->
+                img.attr("data-src").ifBlank { img.attr("src") }
+            }.orEmpty().let { if (it.startsWith("//")) "https:$it" else it }
+            out.add(
+                RankBookItem(
+                    id = "qidian:$bid",
+                    platform = RankingPlatform.QIDIAN,
+                    name = name,
+                    author = au,
+                    cover = cover,
+                    intro = a.selectFirst("p[class^=_searchBookDesc]")?.text()?.trim().orEmpty(),
+                    resolvedBookUrl = "https://m.qidian.com/book/$bid/",
+                    resolvedOrigin = QIDIAN_SOURCE_URL,
+                )
+            )
+        }
+        return out.distinctBy { it.id }
+    }
+
+    private suspend fun searchFeiluAuthor(author: String): List<RankBookItem> {
+        val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
+        val sources = parts.mapNotNull { part -> runCatching { part.getBookSource() }.getOrNull() }
+        val matched = sources.filter { src ->
+            val hay = src.bookSourceName + " " + src.bookSourceUrl + " " + src.searchUrl.orEmpty()
+            hay.contains("飞卢", ignoreCase = true) || hay.contains("faloo", ignoreCase = true)
+        }.sortedByDescending { it.weight }.take(2)
+        val out = ArrayList<RankBookItem>()
+        for (src in matched) {
+            val books = runCatching {
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) { WebBook.searchBookAwait(src, author) }
+            }.getOrNull().orEmpty()
+            books.filter { authorNameMatches(it.author, author) }.forEach { sb ->
+                out.add(
+                    RankBookItem(
+                        id = "src:${sb.bookUrl}",
+                        platform = RankingPlatform.FEILU,
+                        name = sb.name,
+                        author = sb.author.ifBlank { author },
+                        cover = sb.coverUrl.orEmpty(),
+                        intro = sb.intro.orEmpty(),
+                        category = sb.kind.orEmpty(),
+                        resolvedBookUrl = sb.bookUrl,
+                        resolvedOrigin = sb.origin,
+                        resolvedTocUrl = sb.tocUrl.takeIf { it.isNotBlank() },
+                    )
+                )
+            }
+            if (out.isNotEmpty()) break
+        }
+        return out.distinctBy { it.id }
+    }
+
     private suspend fun resolveAuthorWorkRemote(
         workName: String,
         author: String,
@@ -1462,7 +1682,7 @@ class RankingRepository(
             if (genre.isNotBlank() && genre != "0") return@forEach
             val score = scoreMatch(name, au, workName, author, 0)
             if (score < MIN_MATCH_SCORE || score <= bestScore) return@forEach
-            val cover = o.s("thumb_url").let { if (it.startsWith("//")) "https:$it" else it }
+            val cover = normalizeFanqieCover(o.s("thumb_url"))
             bestScore = score
             best = RankBookItem(
                 id = "fanqie:$id",
