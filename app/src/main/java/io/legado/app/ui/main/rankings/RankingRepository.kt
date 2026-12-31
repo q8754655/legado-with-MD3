@@ -393,13 +393,14 @@ class RankingRepository(
 
         suspend fun fetchCategoryItems(catId: String): List<RankBookItem> {
             val out = mutableListOf<RankBookItem>()
-            var lastErr: String? = null
-            // 番茄官方榜单 total_num = 100（每分类固定 100 位），按 20 条/页拉满 5 页
-            for (offset in 0 until 100 step 20) {
+            // 接口支持 limit=100：一次请求取完整榜（total_num=100），比 20 条/页 ×5 次大幅减少请求量
+            var offset = 0
+            while (offset < 300) {
                 val url = "https://fanqienovel.com/api/rank/category/list?app_id=1967&rank_list_type=3" +
-                        "&offset=$offset&limit=20&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
+                        "&offset=$offset&limit=100&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
                 var list: com.google.gson.JsonArray? = null
-                // 单页失败重试一次（番茄接口偶发空响应/挑战页）
+                var lastErr: String? = null
+                // 单页失败重试一次（番茄接口偶发空响应/444 限流）
                 for (tryIdx in 0..1) {
                     val r = runCatching {
                         getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
@@ -407,7 +408,14 @@ class RankingRepository(
                     val body = r.getOrNull()
                     if (body.isNullOrBlank()) {
                         val ex = r.exceptionOrNull()
-                        lastErr = if (ex != null) "请求失败：${ex.message ?: ex.javaClass.simpleName}" else "响应为空"
+                        val raw = ex?.message.orEmpty()
+                        lastErr = if (ex == null) {
+                            "响应为空"
+                        } else if (raw.contains("444")) {
+                            "番茄访问频率受限（HTTP 444），请稍后重试"
+                        } else {
+                            "请求失败：${raw.ifBlank { ex.javaClass.simpleName }}"
+                        }
                     } else {
                         val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
                         if (root == null) {
@@ -424,7 +432,7 @@ class RankingRepository(
                             }
                         }
                     }
-                    if (tryIdx == 0) kotlinx.coroutines.delay(350)
+                    if (tryIdx == 0) kotlinx.coroutines.delay(400)
                 }
                 if (list == null) {
                     if (offset == 0) throw IllegalStateException(lastErr ?: "番茄榜单接口异常")
@@ -453,7 +461,8 @@ class RankingRepository(
                         )
                     )
                 }
-                if (list.size() < 20) break
+                if (list.size() < 100) break
+                offset += 100
             }
             return out
         }
@@ -502,7 +511,7 @@ class RankingRepository(
      */
     private suspend fun deobfuscateFanqie(items: List<RankBookItem>): List<RankBookItem> =
         supervisorScope {
-            val semaphore = Semaphore(8)
+            val semaphore = Semaphore(5)
             items.map { item ->
                 async(Dispatchers.IO) {
                     val id = item.id.removePrefix("fanqie:")
