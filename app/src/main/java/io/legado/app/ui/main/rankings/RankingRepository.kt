@@ -393,17 +393,43 @@ class RankingRepository(
 
         suspend fun fetchCategoryItems(catId: String): List<RankBookItem> {
             val out = mutableListOf<RankBookItem>()
+            var lastErr: String? = null
             // 番茄官方榜单 total_num = 100（每分类固定 100 位），按 20 条/页拉满 5 页
             for (offset in 0 until 100 step 20) {
                 val url = "https://fanqienovel.com/api/rank/category/list?app_id=1967&rank_list_type=3" +
                         "&offset=$offset&limit=20&rank_version=&category_id=$catId&gender=$g&rankMold=$mold"
-                val body = runCatching {
-                    getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
-                }.getOrNull() ?: break
-                val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: break
-                val code = root.get("code")?.takeIf { !it.isJsonNull }?.asInt ?: -1
-                if (code != 0) break
-                val list = root["data"]?.asJsonObject?.get("book_list")?.asJsonArray ?: break
+                var list: com.google.gson.JsonArray? = null
+                // 单页失败重试一次（番茄接口偶发空响应/挑战页）
+                for (tryIdx in 0..1) {
+                    val r = runCatching {
+                        getText(url, UA_DESKTOP, referer = "https://fanqienovel.com/rank/")
+                    }
+                    val body = r.getOrNull()
+                    if (body.isNullOrBlank()) {
+                        val ex = r.exceptionOrNull()
+                        lastErr = if (ex != null) "请求失败：${ex.message ?: ex.javaClass.simpleName}" else "响应为空"
+                    } else {
+                        val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+                        if (root == null) {
+                            lastErr = "解析失败：${body.take(60)}"
+                        } else {
+                            val code = root.get("code")?.takeIf { !it.isJsonNull }?.asInt ?: -1
+                            if (code != 0) {
+                                lastErr = "接口返回 code=$code"
+                            } else {
+                                list = root["data"]?.takeIf { it.isJsonObject }?.asJsonObject
+                                    ?.get("book_list")?.takeIf { it.isJsonArray }?.asJsonArray
+                                if (list != null) break
+                                lastErr = "响应缺少 book_list"
+                            }
+                        }
+                    }
+                    if (tryIdx == 0) kotlinx.coroutines.delay(350)
+                }
+                if (list == null) {
+                    if (offset == 0) throw IllegalStateException(lastErr ?: "番茄榜单接口异常")
+                    break
+                }
                 if (list.size() == 0) break
                 list.forEach { el ->
                     val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
@@ -437,11 +463,14 @@ class RankingRepository(
             val cats = loadFanqieCategories(if (gender == "female") "female" else "male")
                 .map { it.key }.ifEmpty { listOf(category.ifBlank { "261" }) }
             val sem = Semaphore(6)
+            val failures = java.util.concurrent.CopyOnWriteArrayList<String>()
             val all = coroutineScope {
                 cats.map { catId ->
                     async(Dispatchers.IO) {
                         sem.withPermit {
-                            runCatching { fetchCategoryItems(catId) }.getOrDefault(emptyList())
+                            runCatching { fetchCategoryItems(catId) }
+                                .onFailure { failures.add(it.message ?: it.javaClass.simpleName) }
+                                .getOrDefault(emptyList())
                         }
                     }
                 }.awaitAll().flatten()
@@ -450,6 +479,10 @@ class RankingRepository(
                 .distinctBy { it.id }
                 .sortedByDescending { it.metricValue }
                 .take(100)
+            // 全部分类都失败（异常）→ 抛出真实原因，避免误显示“没有破百万作品”
+            if (picked.isEmpty() && all.isEmpty() && failures.isNotEmpty()) {
+                throw IllegalStateException(failures.first())
+            }
             return deobfuscateFanqie(picked)
         }
         val raw = fetchCategoryItems(category.ifBlank { "261" })
