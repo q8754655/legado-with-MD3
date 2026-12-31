@@ -201,19 +201,18 @@ class GenerateBookTimelineUseCase(
                         val lo = groupChunks.first().fromChapter
                         val hi = groupChunks.last().toChapter
                         val flat = groupEvents.flatten()
-                        val merged: List<RawEvent> = if (flat.size <= DIRECT_PASS_EVENTS) {
-                            flat
+                        // 回溯/前史事件不参与归并（模型归并时几乎总会把它们当次要事件删掉），归并完再原样拼回
+                        val backs = flat.filter { it.backfill }
+                        val mains = flat.filter { !it.backfill }
+                        val mergedMains: List<RawEvent> = if (mains.size <= DIRECT_PASS_EVENTS) {
+                            mains
                         } else {
-                            val lines = groupChunks.flatMapIndexed { k, ck ->
-                                val evs = groupEvents[k]
-                                if (evs.isEmpty()) emptyList()
-                                else evs.map { ev -> ev.toLine() }
-                            }
+                            val lines = mains.map { it.toLine() }
                             sem2.withPermit {
                                 mergeEventsLines(preset, book, lines, lo, hi, "分段抽取的事件")
-                            } ?: flat
+                            } ?: mains
                         }
-                        units[gi] = merged
+                        units[gi] = mergedMains + backs
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -241,14 +240,16 @@ class GenerateBookTimelineUseCase(
                     launch {
                         try {
                             val flat = batch.flatten()
-                            val lo = flat.minOfOrNull { it.from } ?: 1
-                            val hi = flat.maxOfOrNull { it.to } ?: lo
-                            next[bi] = if (batch.size == 1 || flat.size <= DIRECT_PASS_EVENTS) {
+                            val backs = flat.filter { it.backfill }
+                            val mains = flat.filter { !it.backfill }
+                            val lo = mains.minOfOrNull { it.from } ?: 1
+                            val hi = mains.maxOfOrNull { it.to } ?: lo
+                            next[bi] = if (batch.size == 1 || mains.size <= DIRECT_PASS_EVENTS) {
                                 flat
                             } else {
                                 semM.withPermit {
-                                    mergeEventsLines(preset, book, flat.map { it.toLine() }, lo, hi, "归并后的事件")
-                                } ?: flat
+                                    mergeEventsLines(preset, book, mains.map { it.toLine() }, lo, hi, "归并后的事件")
+                                }?.let { it + backs } ?: flat
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -276,7 +277,31 @@ class GenerateBookTimelineUseCase(
         // 最后兜底：直接使用归并后的候选事件（按章节顺序，单年代）
         // 章节号对齐到真实章节（有卷目录占位时，模型给出的号可能落在卷目录的 index 上）
         val resolved = timeline ?: fallbackTimeline(candidates.map { it.second }, chapterNoMax)
-        val result = snapTimelineChapterNos(resolved, chapters.map { it.index + 1 }.toSet())
+        var result = snapTimelineChapterNos(resolved, chapters.map { it.index + 1 }.toSet())
+        // 回溯事件兜底：整编模型若仍漏掉回溯候选，补回时间线最前面（归到第 0 个年代）
+        val missingBacks = candidates.map { it.second }.filter { bk ->
+            bk.backfill && bk.time.isNotBlank() && result.events.none { ev ->
+                ev.title == bk.title || ev.title.contains(bk.title) || bk.title.contains(ev.title)
+            }
+        }
+        if (missingBacks.isNotEmpty()) {
+            val patched = missingBacks.map { bk ->
+                BookTimelineEvent(
+                    time = bk.time,
+                    title = bk.title,
+                    people = bk.people,
+                    summary = bk.summary,
+                    impact = bk.impact,
+                    fromChapter = bk.from.coerceIn(0, chapterNoMax),
+                    toChapter = bk.to.coerceIn(0, chapterNoMax),
+                    backfill = true,
+                    revealChapter = (bk.reveal ?: bk.from).coerceIn(1, chapterNoMax),
+                    era = 0,
+                )
+            }
+            result = result.copy(events = patched + result.events)
+            Log.i(TAG, "patched ${patched.size} missing backfill: ${patched.joinToString("；") { "${it.time}|${it.title}" }}")
+        }
         Log.i(TAG, "final ok=${timeline != null} candidates=${candidates.size} events=${result.events.size} eras=${result.eras.size} people=${result.people.size} span=${result.span}")
 
         // ---------- 写最终结果缓存 ----------
@@ -636,9 +661,10 @@ class GenerateBookTimelineUseCase(
             val from = matched.minOfOrNull { it.from } ?: base?.from ?: 0
             val to = matched.maxOfOrNull { it.to } ?: base?.to ?: from
             val people = o.stringArray("p").ifEmpty { base?.people.orEmpty() }.distinct().take(6)
-            val backfill = o.bool("b") || (base?.backfill == true && !o.has("b"))
+            val firstBack = matched.firstOrNull { it.backfill }
+            val backfill = o.bool("b") || firstBack != null
             val rvRaw = o.int("rv").takeIf { it > 0 }
-                ?: if (backfill) (base?.reveal ?: base?.from) else null
+                ?: if (backfill) (firstBack?.reveal ?: firstBack?.from ?: base?.reveal ?: base?.from) else null
             val era = o.int("era").coerceIn(0, eras.lastIndex)
             events.add(
                 BookTimelineEvent(
@@ -1000,7 +1026,7 @@ class GenerateBookTimelineUseCase(
 
             规则：
             1. 排序依据是故事内真实发生时间，不是章节顺序：先发生的事排前面，最后是结局。事件必须覆盖整条时间线：从最早的起因一直到全书结局，结尾的重大事件（决战、结局、尾声）绝不能丢失。
-            2. 回溯/前传/回忆/上古往事（清单里「回溯：是」，或时间明显早于正文开篇）必须排到它真实发生的时间点；若它在正文是以回忆方式揭示，保留 b=true 且 rv=揭示它的正文章节号。
+            2. 回溯/前传/回忆/上古往事（清单里「回溯：是」，或时间明显早于正文开篇）必须排到它真实发生的时间点；若它在正文是以回忆方式揭示，保留 b=true 且 rv=揭示它的正文章节号。候选清单里标有「回溯：是」的事件必须全部保留在最终时间线里（除非两条回溯事件内容重复），不得删除、不得改成 b=false，它们按时间通常排在最前面。
             3. 因果闭环：若剧情存在「未来的主角/某人回到过去、安排了过去的事」这类循环因果（例如重生成妖里「穿越后的主角回到过去让自己穿越」），要把「回到过去」这个最初的起因放时间线最前面（时间用回到的那个过去时间，或注明「回溯」），标 b=true、rv=揭示它的正文章节号，并保持事件之间的因果先后。
             4. span：一句话概括时间跨度（如「大陆纪 100 年 → 10008 年」或「开篇三年前 → 终局」）。
             5. eras：把时间线划分为 3-8 个年代/阶段，按时间先后排列；name ≤ 8 字，尽量是刻度式短标签（如「108 年」「七玄门」「乱星海」「终局」）；scene 为地点/舞台（≤ 10 字，可为空字符串）。年代跨度很不均匀也可以。
