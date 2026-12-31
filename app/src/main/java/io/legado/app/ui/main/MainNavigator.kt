@@ -207,7 +207,8 @@ object MainNavigator {
             is MainRouteReadManga -> {
                 if (
                     currentRoute == MainRouteHome ||
-                    currentRoute is MainRouteBookInfo
+                    currentRoute is MainRouteBookInfo ||
+                    currentRoute is MainRouteBookSummary
                 ) {
                     backStack.add(route)
                 } else {

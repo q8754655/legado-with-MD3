@@ -1,5 +1,6 @@
 package io.legado.app.domain.usecase
 
+import android.util.Log
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -102,15 +103,23 @@ class GenerateBookTimelineUseCase(
             }
         }
         if (sections.isEmpty()) error("没有读到可用的章节正文，无法生成全本总结")
+        Log.i(TAG, "sections=${sections.size}/$totalCh")
+        sections.forEachIndexed { i, (ch, body) ->
+            if (i < 2 || i == sections.size / 2 || i == sections.lastIndex) {
+                Log.i(TAG, "sec[$i] idx=${ch.index} title=${ch.title} len=${body.length} head=${body.take(60).replace("\n", "/")}")
+            }
+        }
 
         // ---------- 分块 ----------
         val chunks = buildChunks(sections)
         if (chunks.isEmpty()) error("章节内容过短，无法生成全本总结")
+        chunks.forEach { ck ->
+            Log.i(TAG, "chunk#${ck.order} ${ck.fromChapter}-${ck.toChapter} len=${ck.text.length} hash=${ck.hash} head=${ck.text.take(90).replace("\n", "/")}")
+        }
         val chunkCache = if (force) emptyMap() else loadChunkCache(book.bookUrl)
 
         // ---------- 阶段 1：逐块抽取事件 ----------
         val chunkResults = arrayOfNulls<List<RawEvent>>(chunks.size)
-        val chunkFailures = AtomicInteger(0)
         val lastError = AtomicReference<String?>(null)
         val done1 = AtomicInteger(0)
         val sem1 = Semaphore(CONCURRENCY)
@@ -121,7 +130,7 @@ class GenerateBookTimelineUseCase(
                     try {
                         val cached = chunkCache[ck.order]?.takeIf { it.first == "${ck.hash}|$PROMPT_VERSION" }?.second
                         val events: List<RawEvent>? = if (cached != null) {
-                            parseRawEvents(cached)
+                            parseRawEvents(cached).also { Log.i(TAG, "chunk#${ck.order} cacheHit events=${it?.size}") }
                         } else {
                             extractChunkEvents(preset, book, ck, totalCh, sem1, lastError)?.also { evs ->
                                 persistChunk(book.bookUrl, ck, preset.model.id, evs)
@@ -129,24 +138,52 @@ class GenerateBookTimelineUseCase(
                         }
                         if (events != null) {
                             chunkResults[idx] = clampEvents(events, ck.fromChapter, ck.toChapter)
+                            Log.i(TAG, "chunk#${ck.order} ok events=${events.size}")
                         } else {
-                            chunkFailures.incrementAndGet()
+                            Log.w(TAG, "chunk#${ck.order} FAILED err=${lastError.get()}")
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        chunkFailures.incrementAndGet()
                         lastError.set(e.message)
+                        Log.w(TAG, "chunk#${ck.order} EX ${e.message}")
                     } finally {
                         onProgress(Progress("分析剧情事件…", done1.incrementAndGet(), chunks.size))
                     }
                 }
             }
         }
+        // 第一轮未成功的块：串行补跑（避免并发限流），仍失败则明确报错，不拿残缺结果硬出时间线
+        if (chunkResults.any { it == null }) {
+            Log.w(TAG, "first pass missing=${chunkResults.count { it == null }}, retrying sequentially")
+            for (idx in chunks.indices) {
+                if (chunkResults[idx] != null) continue
+                val ck = chunks[idx]
+                var evs: List<RawEvent>? = null
+                var attempt = 0
+                while (evs == null && attempt < 2) {
+                    attempt++
+                    if (attempt > 1) delay(2500L)
+                    evs = extractChunkEvents(preset, book, ck, totalCh, Semaphore(1), lastError)
+                    if (evs != null) {
+                        evs = clampEvents(evs, ck.fromChapter, ck.toChapter)
+                        persistChunk(book.bookUrl, ck, preset.model.id, evs)
+                        chunkResults[idx] = evs
+                    }
+                }
+                Log.i(TAG, "retry chunk#${ck.order} attempt=$attempt -> ${evs?.size ?: -1}")
+            }
+        }
         val okChunks = chunkResults.count { it != null }
         if (okChunks == 0) {
             val reason = lastError.get()?.takeIf { it.isNotBlank() }
             error(if (reason != null) "AI 分析失败：$reason" else "AI 没有返回可用的剧情事件，请检查模型配置后重试")
+        }
+        val missing = chunks.indices.filter { chunkResults[it] == null }
+        if (missing.isNotEmpty()) {
+            val ranges = missing.joinToString("、") { "第 ${chunks[it].fromChapter}-${chunks[it].toChapter} 章" }
+            val reason = lastError.get()?.takeIf { it.isNotBlank() }
+            error("部分章节分析失败：$ranges" + (reason?.let { "（$it）" } ?: "") + "。已完成的段落已缓存，重试将只补失败部分。")
         }
 
         // ---------- 阶段 2：分组归并 ----------
@@ -240,6 +277,7 @@ class GenerateBookTimelineUseCase(
         // 章节号对齐到真实章节（有卷目录占位时，模型给出的号可能落在卷目录的 index 上）
         val resolved = timeline ?: fallbackTimeline(candidates.map { it.second }, chapterNoMax)
         val result = snapTimelineChapterNos(resolved, chapters.map { it.index + 1 }.toSet())
+        Log.i(TAG, "final ok=${timeline != null} candidates=${candidates.size} events=${result.events.size} eras=${result.eras.size} people=${result.people.size} span=${result.span}")
 
         // ---------- 写最终结果缓存 ----------
         val now = System.currentTimeMillis()
@@ -593,6 +631,7 @@ class GenerateBookTimelineUseCase(
                 return AiOutcome(response.text, truncated)
             }
             val msg = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "AI 返回了空内容"
+            Log.w(TAG, "callAi attempt=$attempt failed: ${msg.take(200)}")
             lastMessage = msg
             if (attempt < 2) {
                 val rateLimited = msg.contains("429") || msg.contains("rate", true) ||
@@ -756,6 +795,7 @@ class GenerateBookTimelineUseCase(
         const val TASK_FINAL = "book_timeline"
 
         private const val PROMPT_VERSION = "book_timeline_v2"
+        private const val TAG = "WBSummary"
         private const val MAX_CHARS_PER_CHUNK = 11000
         private const val MAX_CHAPTERS_PER_CHUNK = 20
         private const val MAX_INPUT_CHARS_PER_CHUNK = 16000
