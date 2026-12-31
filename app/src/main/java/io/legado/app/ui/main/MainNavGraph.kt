@@ -1529,6 +1529,18 @@ fun MainActivity.mainEntryProvider(
             onSearchAuthor = { author ->
                 onNavigateToRoute(MainRouteSearch(key = author))
             },
+            // 代表作作品卡：解析出书源定位后直接进入书籍详情（不再跳搜索页）
+            onOpenBookInfo = { name, authorName, bookUrl, origin, coverPath ->
+                onNavigateToRoute(
+                    MainRouteBookInfo(
+                        name = name,
+                        author = authorName,
+                        bookUrl = bookUrl,
+                        origin = origin,
+                        coverPath = coverPath,
+                    )
+                )
+            },
         )
     }
 

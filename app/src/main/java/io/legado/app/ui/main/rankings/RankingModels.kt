@@ -58,7 +58,22 @@ data class RankingAuthor(
     val reason: String = "",
     /** 真人头像 URL（阅文作家主页头像）；为空或加载失败时回退首字渐变圆。 */
     val avatar: String = "",
+    /** 作品附加信息（封面 / 直达书源）：聚合榜与可解析来源会附带，为空时按书名在线解析。 */
+    val workItems: List<RankingAuthorWork> = emptyList(),
 )
+
+/** 作者作品附加信息：真实封面 + 书源定位（书源 URL 与原点一致时可直接进入书籍详情）。 */
+data class RankingAuthorWork(
+    val name: String,
+    val cover: String = "",
+    val bookUrl: String = "",
+    val origin: String = "",
+    val tocUrl: String = "",
+)
+
+/** 番茄「百万在读榜 / 十万在读榜」为全站跨分类自建精选，不按分类请求与缓存。 */
+fun isFanqieReadMilestoneChart(platform: RankingPlatform, chart: String): Boolean =
+    platform == RankingPlatform.FANQIE && (chart == "million" || chart == "hundredk")
 
 data class RankingAuthorBoard(
     val key: String,
@@ -93,6 +108,7 @@ sealed interface RankingUiState {
         val updatedAt: Long,
         val fromSourceFallback: Boolean = false,
         val stale: Boolean = false,
+        val gender: String = "",
     ) : RankingUiState
 
     data class Error(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -49,7 +50,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +76,7 @@ import io.legado.app.ui.main.explore.ExploreRouteScreen
 import io.legado.app.ui.widget.components.AppPullToRefresh
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.reorderAccessibility
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -173,7 +177,12 @@ fun RankingRouteScreen(
         onOpenItem = viewModel::openItem,
         onAddToShelf = viewModel::addToShelf,
         onReadNow = viewModel::readNow,
-        onOpenWork = viewModel::openWork,
+        onOpenWork = viewModel::openAuthorWork,
+        authorWorks = state.authorWorks,
+        authorWorksLoading = state.authorWorksLoading,
+        onLoadAuthorWorks = viewModel::loadAuthorWorks,
+        scrollPosition = viewModel::scrollPosition,
+        onSaveScroll = viewModel::saveScrollPosition,
         onOpenSourceManage = onOpenSourceManage,
         onOpenLegacyExplore = { showLegacyExplore = true },
         onOpenSourceRank = { rank ->
@@ -259,6 +268,11 @@ fun RankingScreen(
     onAddToShelf: (RankBookItem) -> Unit,
     onReadNow: (RankBookItem) -> Unit,
     onOpenWork: (String, String) -> Unit,
+    authorWorks: Map<String, RankBookItem> = emptyMap(),
+    authorWorksLoading: Boolean = false,
+    onLoadAuthorWorks: (RankingAuthor, RankingPlatform) -> Unit = { _, _ -> },
+    scrollPosition: (String) -> Pair<Int, Int>? = { null },
+    onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
     onOpenSourceManage: () -> Unit,
     onOpenLegacyExplore: () -> Unit,
     onOpenSourceRank: (RankSourceRank) -> Unit,
@@ -266,13 +280,20 @@ fun RankingScreen(
     val context = LocalContext.current
     var actionItem by remember { mutableStateOf<RankBookItem?>(null) }
     var showChartsSheet by remember { mutableStateOf(false) }
-    var profileAuthor by remember { mutableStateOf<RankingAuthor?>(null) }
-    var profileBoard by remember { mutableStateOf<RankingAuthorBoard?>(null) }
-    var section by remember { mutableStateOf("book") }
-    var authorBoardKey by remember { mutableStateOf("qidian_platinum") }
+    // 二级页状态用 rememberSaveable：从书籍详情返回后仍停留在原作者主页，不丢页面
+    var profileAuthorName by rememberSaveable { mutableStateOf<String?>(null) }
+    var profileBoardKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var section by rememberSaveable { mutableStateOf("book") }
+    var authorBoardKey by rememberSaveable { mutableStateOf("qidian_platinum") }
     val authorBoards = remember(state.platform, dynamicAuthorBoards) {
         val statics = boardsForPlatform(state.platform)
         statics + dynamicAuthorBoards.filter { dyn -> statics.none { it.key == dyn.key } }
+    }
+    val profileBoard: RankingAuthorBoard? = profileBoardKey?.let { key ->
+        authorBoards.firstOrNull { it.key == key } ?: RankingAuthors.findBoard(key)
+    }
+    val profileAuthor: RankingAuthor? = profileAuthorName?.let { nm ->
+        profileBoard?.authors?.firstOrNull { it.name == nm } ?: RankingAuthors.findAuthor(nm)
     }
     LaunchedEffect(authorBoards) {
         if (authorBoards.isNotEmpty() && authorBoards.none { it.key == authorBoardKey }) {
@@ -309,14 +330,43 @@ fun RankingScreen(
 
     // 二级页：作者主页 > 榜单首页
     profileAuthor?.let { author ->
-        BackHandler { profileAuthor = null; profileBoard = null }
+        BackHandler { profileAuthorName = null; profileBoardKey = null }
         AuthorProfilePage(
             author = author,
             board = profileBoard,
-            onBack = { profileAuthor = null; profileBoard = null },
+            authorWorks = authorWorks,
+            worksLoading = authorWorksLoading,
+            onLoadWorks = { onLoadAuthorWorks(author, state.platform) },
+            onBack = { profileAuthorName = null; profileBoardKey = null },
             onOpenWork = onOpenWork,
         )
         return
+    }
+
+    // 榜单列表滚动位置保持：当前榜（平台|榜型|题材|性别）记住上次滚到的位置，
+    // 点书进详情再返回时回到原处，而不是回到顶部。
+    val listContent = state.content as? RankingUiState.Content
+    val listKey = listContent?.let { "${it.platform.name}|${it.chart}|${it.category}|${it.gender}" }
+    val listState = rememberLazyListState()
+    var restoredKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(listKey) {
+        if (listKey == null) return@LaunchedEffect
+        if (restoredKey != listKey) {
+            val pos = scrollPosition(listKey)
+            if (pos != null && (pos.first > 0 || pos.second > 0)) {
+                listState.scrollToItem(pos.first.coerceAtLeast(0), pos.second.coerceAtLeast(0))
+            } else {
+                listState.scrollToItem(0, 0)
+            }
+            restoredKey = listKey
+        }
+    }
+    LaunchedEffect(listState, listKey) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                val k = listKey
+                if (k != null && restoredKey == k) onSaveScroll(k, idx, off)
+            }
     }
 
     Column(
@@ -484,23 +534,32 @@ fun RankingScreen(
             }
         }
 
-        // 男频/女频 + 分类
+        // 男频 / 女频单独一行（起点、番茄）
         val showGender = state.platform == RankingPlatform.QIDIAN || state.platform == RankingPlatform.FANQIE
-        if (showGender || state.categories.isNotEmpty()) {
+        if (showGender) {
             LazyRow(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showGender) {
-                    items(listOf("male" to "男频", "female" to "女频")) { (key, label) ->
-                        val selected = state.gender == key
-                        SmallChip(label, selected, state.platform) { onSetGender(key) }
-                    }
+                items(listOf("male" to "男频", "female" to "女频")) { (key, label) ->
+                    val selected = state.gender == key
+                    SmallChip(label, selected, state.platform) { onSetGender(key) }
                 }
-                // 「百万在读榜」为全站跨分类精选，不显示分类筛选
-                items(if (state.chart == "million") emptyList() else state.categories, key = { it.key }) { cat ->
+            }
+        }
+        // 题材分类下移到男频/女频下面单独一行（四平台都有；番茄「百万/十万在读榜」为全站精选不显示）
+        val isAggregateChart = isFanqieReadMilestoneChart(state.platform, state.chart)
+        val categoryChips = if (isAggregateChart) emptyList() else state.categories
+        if (categoryChips.isNotEmpty()) {
+            LazyRow(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(categoryChips, key = { it.key.ifEmpty { "__all__" } }) { cat ->
                     val selected = state.category == cat.key
                     SmallChip(cat.title, selected, state.platform) { onSelectCategory(cat.key) }
                 }
@@ -556,14 +615,30 @@ fun RankingScreen(
                     }
                 }
 
-                is RankingUiState.Content -> RankingList(
-                    content = content,
-                    platform = state.platform,
-                    isMillionChart = state.chart == "million",
-                    shelfKeys = state.shelfKeys,
-                    onOpenItem = onOpenItem,
-                    onLongPress = { actionItem = it },
-                )
+                is RankingUiState.Content -> {
+                    val readBadge = when {
+                        state.platform == RankingPlatform.FANQIE && state.chart == "million" -> "破百万"
+                        state.platform == RankingPlatform.FANQIE && state.chart == "hundredk" -> "破十万"
+                        else -> null
+                    }
+                    val emptyHint = when {
+                        state.platform == RankingPlatform.FANQIE && state.chart == "million" ->
+                            "当前频道暂无在读 ≥100 万的作品，可切换男频 / 女频"
+                        state.platform == RankingPlatform.FANQIE && state.chart == "hundredk" ->
+                            "当前频道暂无在读 ≥10 万的作品，可切换男频 / 女频"
+                        else -> null
+                    }
+                    RankingList(
+                        content = content,
+                        platform = state.platform,
+                        readBadge = readBadge,
+                        emptyHint = emptyHint,
+                        listState = listState,
+                        shelfKeys = state.shelfKeys,
+                        onOpenItem = onOpenItem,
+                        onLongPress = { actionItem = it },
+                    )
+                }
             }
         }
         }
@@ -574,8 +649,8 @@ fun RankingScreen(
                 selectedKey = authorBoardKey,
                 onSelectKey = { authorBoardKey = it },
                 onOpenAuthor = { author, board ->
-                    profileBoard = board
-                    profileAuthor = author
+                    profileBoardKey = board?.key
+                    profileAuthorName = author.name
                 },
                 loading = authorBoardsLoading,
                 error = authorBoardsError,
@@ -800,12 +875,13 @@ private fun RankCover(item: RankBookItem, width: Int, height: Int) {
 private fun RankingList(
     content: RankingUiState.Content,
     platform: RankingPlatform,
-    isMillionChart: Boolean,
+    readBadge: String? = null,
+    emptyHint: String? = null,
+    listState: LazyListState,
     shelfKeys: Set<String>,
     onOpenItem: (RankBookItem) -> Unit,
     onLongPress: (RankBookItem) -> Unit,
 ) {
-    val listState = rememberLazyListState()
     val items = content.items
     LazyColumn(
         state = listState,
@@ -842,8 +918,7 @@ private fun RankingList(
                     Text("这个榜单暂时没有数据", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (isMillionChart) "当前频道暂无在读 ≥100 万的作品，可切换男频 / 女频"
-                        else "官方页面可能调整了，换一个榜型或稍后重试",
+                        emptyHint ?: "官方页面可能调整了，换一个榜型或稍后重试",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -859,7 +934,7 @@ private fun RankingList(
                     if (first != null) {
                         TopOneCard(
                             item = first,
-                            isMillion = isMillionChart,
+                            readBadge = readBadge,
                             onShelf = rankShelfKey(first.name) in shelfKeys,
                             onClick = { onOpenItem(first) },
                             onLongClick = { onLongPress(first) },
@@ -890,7 +965,7 @@ private fun RankingList(
                 RankRow(
                     rank = rank,
                     item = item,
-                    isMillion = isMillionChart,
+                    readBadge = readBadge,
                     onShelf = rankShelfKey(item.name) in shelfKeys,
                     onClick = { onOpenItem(item) },
                     onLongClick = { onLongPress(item) },
@@ -1440,7 +1515,7 @@ private fun Banner(text: String, color: Color, textColor: Color) {
 @Composable
 private fun TopOneCard(
     item: RankBookItem,
-    isMillion: Boolean,
+    readBadge: String? = null,
     onShelf: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1459,9 +1534,9 @@ private fun TopOneCard(
                 Text("NO.1", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
             }
             Spacer(Modifier.width(6.dp))
-            if (isMillion) {
+            if (readBadge != null) {
                 Surface(color = Color(0xFFFFE4B8), shape = RoundedCornerShape(6.dp)) {
-                    Text("破百万在读", color = Color(0xFF9A4A00), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    Text("${readBadge}在读", color = Color(0xFF9A4A00), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
             }
             if (onShelf) {
@@ -1555,7 +1630,7 @@ private fun TopSmallCard(
 private fun RankRow(
     rank: Int,
     item: RankBookItem,
-    isMillion: Boolean,
+    readBadge: String? = null,
     onShelf: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1593,10 +1668,10 @@ private fun RankRow(
                         Spacer(Modifier.width(4.dp))
                         ShelfBadge(onDark = false)
                     }
-                    if (isMillion) {
+                    if (readBadge != null) {
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            "破百万",
+                            readBadge,
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFFD94A00),
@@ -1876,9 +1951,13 @@ private fun AnnualAuthorCard(
 private fun AuthorProfilePage(
     author: RankingAuthor,
     board: RankingAuthorBoard? = null,
+    authorWorks: Map<String, RankBookItem> = emptyMap(),
+    worksLoading: Boolean = false,
+    onLoadWorks: () -> Unit = {},
     onBack: () -> Unit,
     onOpenWork: (String, String) -> Unit,
 ) {
+    LaunchedEffect(author.name) { onLoadWorks() }
     val edition = remember(author.year, author.badge) {
         author.year?.takeIf { author.badge.contains("十二天王") }
             ?.let { y -> RankingAuthors.annualEditions().firstOrNull { it.year == y } }
@@ -1979,6 +2058,11 @@ private fun AuthorProfilePage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         row.forEach { work ->
+                            val preset = author.workItems.firstOrNull { it.name == work }
+                            val resolved = authorWorks[work]
+                            val cover = resolved?.cover?.takeIf { it.isNotBlank() }
+                                ?: preset?.cover.orEmpty()
+                            val ready = !resolved?.resolvedBookUrl.isNullOrBlank() || !preset?.bookUrl.isNullOrBlank()
                             Surface(
                                 onClick = { onOpenWork(work, author.name) },
                                 shape = RoundedCornerShape(12.dp),
@@ -1987,16 +2071,30 @@ private fun AuthorProfilePage(
                             ) {
                                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box(
-                                        Modifier.width(30.dp).height(42.dp).clip(RoundedCornerShape(5.dp))
-                                            .background(Brush.verticalGradient(listOf(Color(0xFF8E1B12), Color(0xFFD9A24A)))),
+                                        Modifier.width(42.dp).height(58.dp).clip(RoundedCornerShape(6.dp))
+                                            .background(Brush.verticalGradient(listOf(accent, accentEnd))),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(work.take(1), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                        Text(work.take(1), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                        if (cover.isNotBlank()) {
+                                            AsyncImage(
+                                                model = cover,
+                                                contentDescription = work,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(work, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(author.name, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            if (ready) "${author.name} · 点按进入详情" else "${author.name} · 正在定位封面…",
+                                            fontSize = 9.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
                             }
@@ -2005,7 +2103,7 @@ private fun AuthorProfilePage(
                     }
                 }
                 Text(
-                    "点击作品会在已启用书源中自动选最优源并进入书籍详情。",
+                    text = if (worksLoading) "正在补全作品封面与书源…" else "点击作品直接进入书籍详情（封面按平台实时解析）。",
                     modifier = Modifier.padding(horizontal = 14.dp),
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,10 +67,17 @@ import io.legado.app.data.repository.AuthorBooksRepository
 import io.legado.app.data.repository.AuthorProfile
 import io.legado.app.data.repository.AuthorProfileRepository
 import io.legado.app.help.book.isLocal
+import io.legado.app.ui.main.rankings.RankBookItem
 import io.legado.app.ui.main.rankings.RankingAuthors
+import io.legado.app.ui.main.rankings.RankingRepository
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.image.cover.BookshelfCover
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.koin.compose.koinInject
 import java.io.File
 
 /**
@@ -86,8 +94,11 @@ fun AuthorBooksRouteScreen(
     onBack: () -> Unit,
     onOpenBook: (Book) -> Unit,
     onSearchAuthor: (String) -> Unit = {},
+    onOpenBookInfo: (name: String, author: String, bookUrl: String, origin: String?, coverPath: String?) -> Unit = { _, _, _, _, _ -> },
 ) {
     val context = LocalContext.current
+    val rankingRepository: RankingRepository = koinInject()
+    val scope = rememberCoroutineScope()
     val booksRepository = remember { AuthorBooksRepository() }
     val rawBooks by booksRepository.flowByAuthor(author)
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -138,6 +149,69 @@ fun AuthorBooksRouteScreen(
     }
     val extraWorks = remember(curated, shelfNames) {
         curated?.works.orEmpty().filter { it.isNotBlank() && it.trim() !in shelfNames }
+    }
+    // 非起点作者（番茄/飞卢/刺猬猫聚合榜）同样有作者资料：按其所属平台解析作品封面与书源定位
+    val platform = remember(author, curated) { RankingAuthors.platformOfAuthor(author.trim()) }
+    var workBookMap by remember(author) { mutableStateOf<Map<String, RankBookItem>>(emptyMap()) }
+    val extraKey = remember(extraWorks) { extraWorks.joinToString("\u0001") }
+    LaunchedEffect(extraKey, platform) {
+        val preset = LinkedHashMap<String, RankBookItem>()
+        curated?.workItems?.forEach { wi ->
+            preset[wi.name] = RankBookItem(
+                id = "authorwork:${author.trim()}:${wi.name}",
+                platform = platform ?: io.legado.app.ui.main.rankings.RankingPlatform.QIDIAN,
+                name = wi.name,
+                author = author.trim(),
+                cover = wi.cover,
+                resolvedBookUrl = wi.bookUrl.takeIf { it.isNotBlank() },
+                resolvedOrigin = wi.origin.takeIf { it.isNotBlank() },
+                resolvedTocUrl = wi.tocUrl.takeIf { it.isNotBlank() },
+            )
+        }
+        workBookMap = preset
+        val pending = extraWorks.filter { w ->
+            val pre = preset[w]
+            pre == null || pre.cover.isBlank() || pre.resolvedBookUrl.isNullOrBlank() || pre.resolvedOrigin.isNullOrBlank()
+        }
+        if (pending.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            val sem = Semaphore(4)
+            pending.forEach { w ->
+                launch {
+                    val item = sem.withPermit {
+                        runCatching { rankingRepository.resolveAuthorWork(w, author.trim(), platform) }.getOrNull()
+                    }
+                    if (item != null) {
+                        workBookMap = workBookMap + (w to item)
+                    }
+                }
+            }
+        }
+    }
+
+    fun openRepresentativeWork(work: String) {
+        val pre = curated?.workItems?.firstOrNull { it.name == work }
+        val mapped = workBookMap[work]
+        val bookUrl = mapped?.resolvedBookUrl?.takeIf { it.isNotBlank() } ?: pre?.bookUrl?.takeIf { it.isNotBlank() }
+        val origin = mapped?.resolvedOrigin?.takeIf { it.isNotBlank() } ?: pre?.origin?.takeIf { it.isNotBlank() }
+        val cover = mapped?.cover?.takeIf { it.isNotBlank() } ?: pre?.cover.orEmpty()
+        if (!bookUrl.isNullOrBlank() && !origin.isNullOrBlank()) {
+            onOpenBookInfo(mapped?.name?.ifBlank { work } ?: work, author, bookUrl, origin, cover)
+            return
+        }
+        scope.launch {
+            val item = runCatching { rankingRepository.resolveAuthorWork(work, author.trim(), platform) }.getOrNull()
+            if (item != null) {
+                val bu = item.resolvedBookUrl
+                val og = item.resolvedOrigin
+                if (!bu.isNullOrBlank() && !og.isNullOrBlank()) {
+                    workBookMap = workBookMap + (work to item)
+                    onOpenBookInfo(item.name.ifBlank { work }, item.author.ifBlank { author }, bu, og, item.cover)
+                    return@launch
+                }
+            }
+            onSearchAuthor(work)
+        }
     }
 
     Column(
@@ -209,47 +283,36 @@ fun AuthorBooksRouteScreen(
             }
             if (extraWorks.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "代表作",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Black,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "点按在书源中搜索",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            extraWorks.forEach { work ->
-                                Surface(
-                                    onClick = { onSearchAuthor(work) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = accent.copy(alpha = 0.09f),
-                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
-                                ) {
-                                    Text(
-                                        text = "《$work》",
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = accent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "代表作",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "共 ${extraWorks.size} 部 · 点按直接进入书籍详情",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
+                }
+                items(extraWorks, key = { "rep_$it" }) { work ->
+                    val preset = curated?.workItems?.firstOrNull { it.name == work }
+                    val mapped = workBookMap[work]
+                    val cover = mapped?.cover?.takeIf { it.isNotBlank() } ?: preset?.cover.orEmpty()
+                    RepresentativeWorkCard(
+                        name = work,
+                        author = author,
+                        cover = cover,
+                        accent = accent,
+                        onClick = { openRepresentativeWork(work) },
+                    )
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -703,6 +766,67 @@ private fun AuthorStatCell(label: String, value: String, modifier: Modifier = Mo
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun RepresentativeWorkCard(
+    name: String,
+    author: String,
+    cover: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.75f)
+                    .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.85f), Color(0xFF1F2937)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name.take(1),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                if (cover.isNotBlank()) {
+                    AsyncImage(
+                        model = cover,
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+                Text(
+                    text = name,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 15.sp,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = author,
+                    fontSize = 9.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

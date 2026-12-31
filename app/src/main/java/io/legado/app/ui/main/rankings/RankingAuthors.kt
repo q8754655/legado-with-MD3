@@ -36,12 +36,101 @@ object RankingAuthors {
 
     private val loaded: Loaded by lazy { loadData() }
 
-    /** 作家主页共用数据：把作家榜条目与历年十二天王合并检索。 */
+    /** 作家主页共用数据：把作家榜条目与历年十二天王合并检索；非起点作家（番茄/飞卢/刺猬猫聚合榜）也在这里查。 */
     fun findAuthor(name: String): RankingAuthor? {
         val key = name.trim()
         if (key.isEmpty()) return null
-        return loaded.byName[key]
+        loaded.byName[key]?.let { return it }
+        fanqieBoards().forEach { b -> b.authors.firstOrNull { it.name == key }?.let { return it } }
+        feiluBoards().forEach { b -> b.authors.firstOrNull { it.name == key }?.let { return it } }
+        return aggregatedBoards().firstNotNullOfOrNull { b -> b.authors.firstOrNull { it.name == key } }
     }
+
+    /** 作者所属平台（用于按平台解析作品封面 / 书源）；查不到返回 null。 */
+    fun platformOfAuthor(name: String): RankingPlatform? {
+        val key = name.trim()
+        if (key.isEmpty()) return null
+        if (loaded.byName.containsKey(key)) return RankingPlatform.QIDIAN
+        if (fanqieBoards().any { b -> b.authors.any { it.name == key } }) return RankingPlatform.FANQIE
+        if (feiluBoards().any { b -> b.authors.any { it.name == key } }) return RankingPlatform.FEILU
+        aggregatedBoards().forEach { b ->
+            if (b.authors.any { it.name == key }) {
+                return if (b.key == "ciweimao_agg") RankingPlatform.CIWEIMAO else RankingPlatform.FEILU
+            }
+        }
+        return null
+    }
+
+    /**
+     * 刺猬猫 / 飞卢聚合热度作家榜：由 RankingRepository 拉取官方作品榜聚合后落盘在
+     * `ranking_author_agg_v1`（agg_v4|平台）。这里读回作者列表（含作品封面与书源信息），
+     * 让「作品详情页 → 点作者 → 作者详情页」对非起点作家也能列出全部作品。
+     */
+    private fun aggregatedBoards(): List<RankingAuthorBoard> = runCatching {
+        val prefs = appCtx.getSharedPreferences("ranking_author_agg_v1", android.content.Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        listOf("agg_v4|CIWEIMIAO", "agg_v4|FEILU").mapNotNull { key ->
+            val raw = prefs.getString(key, null) ?: return@mapNotNull null
+            val at = prefs.getLong("${key}_at", 0L)
+            if (at > 0 && now - at > 7L * 24 * 3600 * 1000) return@mapNotNull null
+            val o = JSONObject(raw)
+            val arr = o.optJSONArray("authors") ?: return@mapNotNull null
+            val authors = ArrayList<RankingAuthor>(arr.length())
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                val name = a.optString("name").trim()
+                if (name.isBlank()) continue
+                val worksArr = a.optJSONArray("works")
+                val works = ArrayList<String>()
+                if (worksArr != null) {
+                    for (k in 0 until worksArr.length()) {
+                        val w = worksArr.optString(k).trim()
+                        if (w.isNotBlank()) works.add(w)
+                    }
+                }
+                val itemsArr = a.optJSONArray("workItems")
+                val workItems = ArrayList<RankingAuthorWork>()
+                if (itemsArr != null) {
+                    for (k in 0 until itemsArr.length()) {
+                        val wi = itemsArr.optJSONObject(k) ?: continue
+                        val wn = wi.optString("name").trim()
+                        if (wn.isBlank()) continue
+                        workItems.add(
+                            RankingAuthorWork(
+                                name = wn,
+                                cover = wi.optString("cover"),
+                                bookUrl = wi.optString("bookUrl"),
+                                origin = wi.optString("origin"),
+                                tocUrl = wi.optString("tocUrl"),
+                            )
+                        )
+                    }
+                }
+                authors.add(
+                    RankingAuthor(
+                        name = name,
+                        badge = a.optString("badge"),
+                        bio = a.optString("bio"),
+                        works = works,
+                        title = a.optString("title"),
+                        avatar = a.optString("avatar"),
+                        workItems = workItems,
+                    )
+                )
+            }
+            RankingAuthorBoard(
+                key = o.optString("key"),
+                title = o.optString("title"),
+                subtitle = o.optString("subtitle"),
+                authors = authors,
+                description = o.optString("description"),
+                accent = o.optLong("accent", 0L),
+                accentEnd = o.optLong("accentEnd", 0L),
+                badgeLabel = o.optString("badgeLabel"),
+                footer = o.optString("footer"),
+            )
+        }
+    }.getOrDefault(emptyList())
 
     fun allBoards(): List<RankingAuthorBoard> = qidianBoards() + fanqieBoards() + feiluBoards()
 

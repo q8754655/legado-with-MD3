@@ -97,6 +97,9 @@ class RankingRepository(
         private const val RESOLVE_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
         private const val MIN_MATCH_SCORE = 70
         private const val CW_SOURCE_URL = "https://www.ciweimao.com#内置"
+        private const val QIDIAN_SOURCE_URL = "https://xdian.com#内置"
+        private const val FANQIE_SOURCE_URL = "https://fanqienovel.com#内置"
+        private const val FEILU_SOURCE_URL = "https://wap.faloo.com#内置"
         private const val CW_PAGED_PAGES = 15
         private const val CW_TARGET_COUNT = 120
         private const val CW_WORKS_TTL_MS = 24L * 60 * 60 * 1000L
@@ -123,6 +126,7 @@ class RankingRepository(
         RankingPlatform.FANQIE -> listOf(
             RankChartSpec("reading", "阅读榜", "番茄官方原创榜 · 每分类 100 位"),
             RankChartSpec("newbook", "新书榜", "番茄官方原创榜 · 每分类 100 位"),
+            RankChartSpec("hundredk", "十万在读榜", "自建精选 · 在读≥10 万"),
             RankChartSpec("million", "百万在读榜", "自建精选 · 在读≥100 万"),
         )
 
@@ -175,11 +179,78 @@ class RankingRepository(
         RankingCategory("539", "悬疑脑洞"),
     )
 
+    // 起点题材分类（key = 官方 catId；"" = 全站）。男频/女频的 catId 体系不同，按 gender 取对应表。
+    private val qidianMaleCategories = listOf(
+        RankingCategory("", "全部"),
+        RankingCategory("21", "玄幻"),
+        RankingCategory("1", "奇幻"),
+        RankingCategory("2", "武侠"),
+        RankingCategory("22", "仙侠"),
+        RankingCategory("4", "都市"),
+        RankingCategory("15", "现实"),
+        RankingCategory("6", "军事"),
+        RankingCategory("5", "历史"),
+        RankingCategory("7", "游戏"),
+        RankingCategory("8", "体育"),
+        RankingCategory("9", "科幻"),
+        RankingCategory("10", "悬疑灵异"),
+        RankingCategory("12", "轻小说"),
+        RankingCategory("20109", "诸天无限"),
+    )
+
+    private val qidianFemaleCategories = listOf(
+        RankingCategory("", "全部"),
+        RankingCategory("80", "古代言情"),
+        RankingCategory("81", "仙侠奇缘"),
+        RankingCategory("82", "现代言情"),
+        RankingCategory("83", "浪漫青春"),
+        RankingCategory("84", "玄幻言情"),
+        RankingCategory("85", "悬疑推理"),
+        RankingCategory("86", "科幻空间"),
+        RankingCategory("88", "游戏竞技"),
+    )
+
+    // 刺猬猫官方书库分类（key = 官方分类 id；"" = 全部）
+    private val ciweimaoCategories = listOf(
+        RankingCategory("", "全部"),
+        RankingCategory("27", "都市青春"),
+        RankingCategory("8", "玄幻奇幻"),
+        RankingCategory("10", "动漫穿越"),
+        RankingCategory("1", "灵异未知"),
+        RankingCategory("30", "历史军事"),
+        RankingCategory("7", "推理灵异"),
+        RankingCategory("6", "科幻无限"),
+        RankingCategory("3", "游戏竞技"),
+        RankingCategory("5", "仙侠武侠"),
+        RankingCategory("29", "超现实都市"),
+        RankingCategory("24", "免费同人"),
+        RankingCategory("11", "女频"),
+    )
+
+    // 飞卢官方书库分类（key = 官方分类 id；"" = 全部）
+    private val feiluCategories = listOf(
+        RankingCategory("", "全部"),
+        RankingCategory("1", "玄幻奇幻"),
+        RankingCategory("6", "武侠仙侠"),
+        RankingCategory("4", "都市言情"),
+        RankingCategory("3", "军事历史"),
+        RankingCategory("2", "科幻网游"),
+        RankingCategory("5", "恐怖灵异"),
+        RankingCategory("7", "青春校园"),
+        RankingCategory("97", "轻小说"),
+        RankingCategory("44", "同人小说"),
+        RankingCategory("54", "女生小说"),
+        RankingCategory("9", "短篇其他"),
+    )
+
     suspend fun categories(platform: RankingPlatform, gender: String): List<RankingCategory> =
         withContext(Dispatchers.IO) {
             when (platform) {
+                RankingPlatform.QIDIAN ->
+                    if (gender == "female") qidianFemaleCategories else qidianMaleCategories
                 RankingPlatform.FANQIE -> loadFanqieCategories(gender)
-                else -> emptyList()
+                RankingPlatform.CIWEIMAO -> ciweimaoCategories
+                RankingPlatform.FEILU -> feiluCategories
             }
         }
 
@@ -232,9 +303,9 @@ class RankingRepository(
         gender: String,
         force: Boolean = false,
     ): RankFetchResult = withContext(Dispatchers.IO) {
-        // 番茄「百万在读榜」为全站跨分类精选（自建榜），不按分类缓存/请求
-        val isMillion = platform == RankingPlatform.FANQIE && chart == "million"
-        val effCategory = if (isMillion) "" else category
+        // 番茄「百万在读榜 / 十万在读榜」为全站跨分类精选（自建榜），不按分类缓存/请求
+        val isAggregate = isFanqieReadMilestoneChart(platform, chart)
+        val effCategory = if (isAggregate) "" else category
         val key = cacheKey(platform, chart, effCategory, gender)
         val cachedRaw = prefs.getString(key, null)
         val cachedAt = prefs.getLong("${key}_at", 0L)
@@ -247,8 +318,8 @@ class RankingRepository(
         val remote = runCatching {
             fetchRemote(platform, chart, effCategory, gender)
         }
-        // 百万在读榜「没有读到 ≥100 万的作品」是合法空结果（如女频），走空态而不是报错
-        val result = remote.getOrNull()?.takeIf { it.items.isNotEmpty() || isMillion }
+        // 番茄在读里程碑榜「没有达到门槛的作品」是合法空结果（如女频），走空态而不是报错
+        val result = remote.getOrNull()?.takeIf { it.items.isNotEmpty() || isAggregate }
         if (result != null) {
             val saved = result.copy(updatedAt = System.currentTimeMillis())
             prefs.edit()
@@ -283,10 +354,10 @@ class RankingRepository(
         gender: String,
     ): RankFetchResult {
         val items = when (platform) {
-            RankingPlatform.QIDIAN -> fetchQidian(chart, gender)
+            RankingPlatform.QIDIAN -> fetchQidian(chart, gender, category)
             RankingPlatform.FANQIE -> fetchFanqie(chart, category, gender)
-            RankingPlatform.CIWEIMIAO -> fetchCiweimao(chart)
-            RankingPlatform.FEILU -> fetchFeilu(chart)
+            RankingPlatform.CIWEIMIAO -> fetchCiweimao(chart, category)
+            RankingPlatform.FEILU -> fetchFeilu(chart, category)
         }
         return RankFetchResult(items = items, updatedAt = System.currentTimeMillis())
     }
@@ -298,12 +369,14 @@ class RankingRepository(
         ua: String,
         referer: String? = null,
         charset: Charset? = null,
+        headers: Map<String, String> = emptyMap(),
     ): String {
         var attempt = 0
         while (true) {
             val builder = Request.Builder().url(url).header("User-Agent", ua)
                 .header("Accept-Language", "zh-CN,zh;q=0.9")
                 .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
+            headers.forEach { (k, v) -> builder.header(k, v) }
             if (!referer.isNullOrBlank()) builder.header("Referer", referer)
             val text = client.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
@@ -351,12 +424,14 @@ class RankingRepository(
         return token
     }
 
-    private fun fetchQidian(chart: String, gender: String): List<RankBookItem> {
+    private fun fetchQidian(chart: String, gender: String, category: String = ""): List<RankBookItem> {
         val endpoint = "${chart}list"
         val csrf = ensureQidianCsrf()
         val g = if (gender == "female") "female" else "male"
+        // 题材分类：key 即官方 catId，空 / 非数字为全站（-1）
+        val catId = category.trim().toLongOrNull()?.takeIf { it > 0 } ?: -1L
         // 起点官方榜单每页 20 条，接口支持 pageSize=100：一次拉取官方完整 100 位
-        val url = "https://m.qidian.com/majax/rank/$endpoint?gender=$g&catId=-1&pageNum=1&pageSize=100&_csrfToken=$csrf"
+        val url = "https://m.qidian.com/majax/rank/$endpoint?gender=$g&catId=$catId&pageNum=1&pageSize=100&_csrfToken=$csrf"
         val body = getText(url, UA_MOBILE, referer = "https://m.qidian.com/rank/")
         val root = JsonParser.parseString(body).asJsonObject
         val data = root["data"]?.asJsonObject ?: error("起点接口无数据")
@@ -467,8 +542,13 @@ class RankingRepository(
             return out
         }
 
-        if (chart == "million") {
-            // 百万在读榜为全站自建精选：扫当前性别全部分类（并发 6），汇总在读 ≥100 万的作品按在读降序
+        val minRead = when (chart) {
+            "million" -> 1_000_000L
+            "hundredk" -> 100_000L
+            else -> null
+        }
+        if (minRead != null) {
+            // 百万 / 十万在读榜为全站自建精选：扫当前性别全部分类（并发 6），汇总在读达标作品按在读降序
             val cats = loadFanqieCategories(if (gender == "female") "female" else "male")
                 .map { it.key }.ifEmpty { listOf(category.ifBlank { "261" }) }
             val sem = Semaphore(6)
@@ -484,11 +564,11 @@ class RankingRepository(
                     }
                 }.awaitAll().flatten()
             }
-            val picked = all.filter { it.metricValue >= 1_000_000L }
+            val picked = all.filter { it.metricValue >= minRead }
                 .distinctBy { it.id }
                 .sortedByDescending { it.metricValue }
                 .take(100)
-            // 全部分类都失败（异常）→ 抛出真实原因，避免误显示“没有破百万作品”
+            // 全部分类都失败（异常）→ 抛出真实原因，避免误显示“没有达标作品”
             if (picked.isEmpty() && all.isEmpty() && failures.isNotEmpty()) {
                 throw IllegalStateException(failures.first())
             }
@@ -595,10 +675,91 @@ class RankingRepository(
      *    c. 仍不足 120 时，用上榜作者主页 /reader/{uid} 的同作者其他作品补足。
      *    所有条目都带 resolvedBookUrl=目录页 /chapter-list/{id}，点击可直达内置「刺猬猫（标配）」书源。
      */
-    private suspend fun fetchCiweimao(chart: String): List<RankBookItem> {
+    private suspend fun fetchCiweimao(chart: String, category: String = ""): List<RankBookItem> {
+        // 选了题材分类：走官方书库分类列表（分类内按可用的官方排序），空结果就是空榜不回落总榜
+        if (category.isNotBlank()) return fetchCiweimaoCategory(chart, category).withCiweimaoResolved()
         val paged = fetchCiweimaoPaged(chart)
         if (paged.size >= 100) return paged.withCiweimaoResolved()
         return fetchCiweimaoOverview(chart).withCiweimaoResolved()
+    }
+
+    /** 刺猬猫官方书库分类列表里可用的排序参数（与榜单语义最接近的官方排序；无对应的用「综合」）。 */
+    private val ciweimaoCategorySorts = mapOf(
+        "no-vip-click" to "week_no_vip_click",
+        "recommend" to "week_recommend",
+        "favor" to "total_favor",
+        "get-update-most-week" to "uptime",
+    )
+
+    /**
+     * 刺猬猫题材分类榜：官方书库分类列表（get-search-book-list，每页 10 条，带真实封面/作者/简介）。
+     * 地址形态：/get-search-book-list/{0}-{catId}-{sort}-0-0-0/全部//{page}（需 X-Requested-With）。
+     */
+    private suspend fun fetchCiweimaoCategory(chart: String, category: String): List<RankBookItem> = coroutineScope {
+        val catId = category.trim().toLongOrNull()?.takeIf { it > 0 }
+            ?: return@coroutineScope emptyList<RankBookItem>()
+        val sort = ciweimaoCategorySorts[chart] ?: "0"
+        val path = "0-$catId-$sort-0-0-0"
+        val kwAll = java.net.URLEncoder.encode("全部", "UTF-8")
+        suspend fun fetchPage(page: Int): String? = withContext(Dispatchers.IO) {
+            runCatching {
+                getText(
+                    "https://www.ciweimao.com/get-search-book-list/$path/$kwAll//$page",
+                    UA_DESKTOP,
+                    referer = "https://www.ciweimao.com/book_list/",
+                    headers = mapOf("X-Requested-With" to "XMLHttpRequest"),
+                )
+            }.getOrNull()?.takeIf { it.contains("data-book-id") }
+        }
+        val map = LinkedHashMap<String, RankBookItem>()
+        fun parse(html: String?) {
+            if (html.isNullOrBlank()) return
+            val doc = Jsoup.parse(html)
+            doc.select("div.rank-book-list li[data-book-id], li[data-book-id]").forEach liLoop@{ li ->
+                val id = li.attr("data-book-id").trim()
+                if (id.isBlank() || map.containsKey(id)) return@liLoop
+                val title = li.attr("data-book-name").ifBlank {
+                    li.selectFirst("p.tit a")?.text().orEmpty()
+                }.trim()
+                if (title.isBlank()) return@liLoop
+                val authorLink = li.selectFirst("p a[href*=/reader/]") ?: li.selectFirst("a[href*=/reader/]")
+                val author = authorLink?.text()?.trim().orEmpty()
+                val authorUid = authorLink?.attr("href")?.let { href ->
+                    cwReaderUidRegex.find(href)?.groupValues?.get(1)
+                }.orEmpty()
+                val cover = li.selectFirst("a.cover img") ?: li.selectFirst("img")
+                val coverUrl = cover?.let { img ->
+                    img.attr("data-original").ifBlank { img.attr("src") }
+                }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+                val intro = li.selectFirst("div.desc")?.text()?.trim().orEmpty()
+                val yp = li.attr("data-total-yp").toLongOrNull() ?: 0L
+                val words = li.attr("data-total-word-count").toLongOrNull() ?: 0L
+                map[id] = RankBookItem(
+                    id = "ciweimao:$id",
+                    platform = RankingPlatform.CIWEIMIAO,
+                    name = title,
+                    author = author,
+                    cover = coverUrl,
+                    intro = intro,
+                    metricText = if (chart == "yp" && yp > 0) "${formatMetricNumber(yp)} 月票" else "",
+                    metricValue = if (chart == "yp") yp else 0L,
+                    extra = if (words > 0) formatWordCount(words) else "",
+                    authorUid = authorUid,
+                )
+            }
+        }
+        parse(fetchPage(1))
+        if (map.isEmpty()) return@coroutineScope emptyList<RankBookItem>()
+        var page = 2
+        while (page <= 10) {
+            val batchEnd = minOf(page + 3, 10)
+            val htmls = (page..batchEnd).map { p -> async { fetchPage(p) } }.awaitAll()
+            val before = map.size
+            htmls.forEach { parse(it) }
+            if (map.size == before) break
+            page = batchEnd + 1
+        }
+        map.values.take(100).toList()
     }
 
     private fun List<RankBookItem>.withCiweimaoResolved(): List<RankBookItem> = map { item ->
@@ -955,8 +1116,11 @@ class RankingRepository(
      * 飞卢官方完整榜单页（/Rank_1.html 只是 5 个 6 条小榜的聚合页，不是完整榜）：
      * 完整榜地址形如 /y_0_0_0_0_3_15_1.html，每页 30 条，取前 4 页 = 官方前 100 位。
      */
-    private suspend fun fetchFeilu(chart: String): List<RankBookItem> = coroutineScope {
-        val base = feiluChartBases[chart] ?: error("未知飞卢榜单：$chart")
+    private suspend fun fetchFeilu(chart: String, category: String = ""): List<RankBookItem> = coroutineScope {
+        val rawBase = feiluChartBases[chart] ?: error("未知飞卢榜单：$chart")
+        // 题材分类：榜单地址第二段是官方分类 id（如 y_1_0_0_0_0_4 = 玄幻奇幻 + 周鲜花），空为全站
+        val catId = category.trim().toLongOrNull()?.takeIf { it > 0 }
+        val base = if (catId != null) rawBase.replaceFirst("y_0_", "y_${catId}_") else rawBase
         suspend fun fetchPage(page: Int): String? = withContext(Dispatchers.IO) {
             runCatching {
                 getText(
@@ -1030,14 +1194,24 @@ class RankingRepository(
         ),
     )
 
+    private data class AggWork(
+        val rank: Int,
+        val chartTitle: String,
+        val metric: String,
+        val cover: String = "",
+        val bookUrl: String = "",
+        val origin: String = "",
+        val tocUrl: String = "",
+    )
+
     private data class AuthorAggregate(
         val name: String,
         var score: Double = 0.0,
         var bestRank: Int = Int.MAX_VALUE,
         var bestChart: String = "",
         val chartTitles: LinkedHashSet<String> = linkedSetOf(),
-        /** 书名 -> (最好名次, 来源榜, 该榜指标文案) */
-        val works: LinkedHashMap<String, Triple<Int, String, String>> = linkedMapOf(),
+        /** 书名 -> 最好名次 / 来源榜 / 该榜指标 + 真实封面与书源信息 */
+        val works: LinkedHashMap<String, AggWork> = linkedMapOf(),
         var uid: String = "",
     )
 
@@ -1048,7 +1222,7 @@ class RankingRepository(
      */
     suspend fun aggregatedAuthorBoard(platform: RankingPlatform): RankingAuthorBoard? {
         if (platform != RankingPlatform.CIWEIMIAO && platform != RankingPlatform.FEILU) return null
-        val cacheKey = "agg_v3|${platform.name}"
+        val cacheKey = "agg_v4|${platform.name}"
         val cachedRaw = authorAggPrefs.getString(cacheKey, null)
         val cachedAt = authorAggPrefs.getLong("${cacheKey}_at", 0L)
         val cached = cachedRaw?.let {
@@ -1085,8 +1259,16 @@ class RankingRepository(
                     agg.bestChart = spec.title
                 }
                 val prev = agg.works[book.name]
-                if (prev == null || prev.first > rank) {
-                    agg.works[book.name] = Triple(rank, spec.title, book.metricText)
+                if (prev == null || prev.rank > rank) {
+                    agg.works[book.name] = AggWork(
+                        rank = rank,
+                        chartTitle = spec.title,
+                        metric = book.metricText,
+                        cover = book.cover,
+                        bookUrl = book.resolvedBookUrl.orEmpty(),
+                        origin = book.resolvedOrigin.orEmpty(),
+                        tocUrl = book.resolvedTocUrl.orEmpty(),
+                    )
                 }
                 if (agg.uid.isBlank() && book.authorUid.isNotBlank()) agg.uid = book.authorUid
             }
@@ -1099,7 +1281,7 @@ class RankingRepository(
             emptyMap()
         }
         val authors = ranked.map { agg ->
-            val topWorks = agg.works.entries.sortedBy { it.value.first }.take(8)
+            val topWorks = agg.works.entries.sortedBy { it.value.rank }.take(8)
             val bio = buildString {
                 append("据${platform.label}官方全部作品榜自动聚合（非官方排名）：")
                 append("上榜 ${agg.chartTitles.size} 个榜（${agg.chartTitles.joinToString("、")}），")
@@ -1107,7 +1289,7 @@ class RankingRepository(
                 val topWork = topWorks.firstOrNull()
                 if (topWork != null) {
                     append("代表上榜作《${topWork.key}》")
-                    val metric = topWork.value.third
+                    val metric = topWork.value.metric
                     if (metric.isNotBlank()) append("（$metric）")
                     append("。")
                 }
@@ -1119,6 +1301,15 @@ class RankingRepository(
                 works = topWorks.map { it.key },
                 title = "上榜 ${agg.chartTitles.size} 榜 · ${agg.works.size} 部作品 · 最高第 ${agg.bestRank} 名",
                 avatar = avatarMap[agg.uid].orEmpty(),
+                workItems = topWorks.map { (name, w) ->
+                    RankingAuthorWork(
+                        name = name,
+                        cover = w.cover,
+                        bookUrl = w.bookUrl,
+                        origin = w.origin,
+                        tocUrl = w.tocUrl,
+                    )
+                },
             )
         }
         val board = RankingAuthorBoard(
@@ -1169,6 +1360,205 @@ class RankingRepository(
                 uid to url
             }
         }.awaitAll().toMap()
+    }
+
+    // ---------------- 作者作品解析（真实封面 + 直达书籍详情） ----------------
+
+    private val authorWorkPrefs = appContext.getSharedPreferences("author_work_v1", Context.MODE_PRIVATE)
+
+    private fun authorWorkCacheKey(work: String, author: String, platform: RankingPlatform?): String =
+        "aw2|${platform?.name.orEmpty()}|${normalizeTitle(work)}|${normalizeTitle(author)}"
+
+    /**
+     * 按书名 + 作者 + 平台把一部作品解析成带真实封面与书源定位的条目（缓存 7 天）。
+     * 解析成功后返回的条目带 resolvedBookUrl / resolvedOrigin，可直接进入书籍详情；
+     * 失败返回 null（调用方回退到按书名搜索流程）。
+     */
+    suspend fun resolveAuthorWork(
+        workName: String,
+        author: String,
+        platform: RankingPlatform?,
+    ): RankBookItem? = withContext(Dispatchers.IO) {
+        if (workName.isBlank()) return@withContext null
+        val key = authorWorkCacheKey(workName, author, platform)
+        val at = authorWorkPrefs.getLong("${key}_at", 0L)
+        val saved = authorWorkPrefs.getString(key, null)
+        if (!saved.isNullOrBlank() && System.currentTimeMillis() - at < RESOLVE_CACHE_TTL_MS) {
+            runCatching { gson.fromJson(saved, RankBookItem::class.java) }.getOrNull()?.let {
+                if (it.resolvedBookUrl != null || it.cover.isNotBlank()) return@withContext it
+            }
+        }
+        val resolved = runCatching { resolveAuthorWorkRemote(workName, author, platform) }.getOrNull()
+        if (resolved != null) {
+            authorWorkPrefs.edit()
+                .putString(key, gson.toJson(resolved))
+                .putLong("${key}_at", System.currentTimeMillis())
+                .apply()
+        }
+        resolved
+    }
+
+    private suspend fun resolveAuthorWorkRemote(
+        workName: String,
+        author: String,
+        platform: RankingPlatform?,
+    ): RankBookItem? = when (platform) {
+        RankingPlatform.QIDIAN -> searchQidianBook(workName, author)
+        RankingPlatform.FANQIE -> searchFanqieBook(workName, author)
+        RankingPlatform.CIWEIMAO -> searchCiweimaoBook(workName, author)
+        RankingPlatform.FEILU -> searchBuiltInSourceBook(workName, author, RankingPlatform.FEILU, listOf("飞卢", "faloo"))
+        null -> searchBuiltInSourceBook(workName, author, null, emptyList())
+    }
+
+    /** 起点移动端搜索页：解析真实封面（bookcover.yuewen.com）与 bid，直达 https://m.qidian.com/book/{bid}/ */
+    private fun searchQidianBook(workName: String, author: String): RankBookItem? {
+        val url = "https://m.qidian.com/so/${java.net.URLEncoder.encode(workName, "UTF-8")}.html?pageNum=1"
+        val html = getText(url, UA_MOBILE, referer = "https://m.qidian.com/")
+        val doc = Jsoup.parse(html)
+        var best: RankBookItem? = null
+        var bestScore = 0
+        doc.select("a[data-bid]").forEach { a ->
+            val bid = a.attr("data-bid").trim()
+            if (bid.isBlank()) return@forEach
+            val name = a.selectFirst("h2")?.text()?.trim().orEmpty()
+            val au = a.selectFirst("p[class^=_searchBookAuthor]")?.text()?.trim().orEmpty()
+            val score = scoreMatch(name, au, workName, author, 0)
+            if (score < MIN_MATCH_SCORE || score <= bestScore) return@forEach
+            val cover = a.selectFirst("img")?.let { img ->
+                img.attr("data-src").ifBlank { img.attr("src") }
+            }.orEmpty().let { if (it.startsWith("//")) "https:$it" else it }
+            val desc = a.selectFirst("p[class^=_searchBookDesc]")?.text()?.trim().orEmpty()
+            bestScore = score
+            best = RankBookItem(
+                id = "qidian:$bid",
+                platform = RankingPlatform.QIDIAN,
+                name = name.ifBlank { workName },
+                author = au.ifBlank { author },
+                cover = cover,
+                intro = desc,
+                resolvedBookUrl = "https://m.qidian.com/book/$bid/",
+                resolvedOrigin = QIDIAN_SOURCE_URL,
+            )
+        }
+        return best
+    }
+
+    /** 番茄搜索接口（与内置番茄书源同一搜索源）：取 book_id + thumb_url 封面，直达内置番茄书源详情。 */
+    private fun searchFanqieBook(workName: String, author: String): RankBookItem? {
+        val url = "https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/?aid=1967&offset=0&q=" +
+            java.net.URLEncoder.encode(workName, "UTF-8")
+        val body = getText(url, UA_MOBILE, referer = "https://fanqienovel.com/")
+        val arr = JsonParser.parseString(body).asJsonObject["data"]?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.get("ret_data")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+        var best: RankBookItem? = null
+        var bestScore = 0
+        arr.forEach { el ->
+            val o = runCatching { el.asJsonObject }.getOrNull() ?: return@forEach
+            val id = o.s("book_id").ifBlank { o.s("bookId") }
+            if (id.isBlank()) return@forEach
+            val name = o.s("title").trim()
+            val au = o.s("author").trim()
+            val genre = o.s("genre")
+            if (genre.isNotBlank() && genre != "0") return@forEach
+            val score = scoreMatch(name, au, workName, author, 0)
+            if (score < MIN_MATCH_SCORE || score <= bestScore) return@forEach
+            val cover = o.s("thumb_url").let { if (it.startsWith("//")) "https:$it" else it }
+            bestScore = score
+            best = RankBookItem(
+                id = "fanqie:$id",
+                platform = RankingPlatform.FANQIE,
+                name = name.ifBlank { workName },
+                author = au.ifBlank { author },
+                cover = cover,
+                intro = o.s("abstract"),
+                category = o.s("category"),
+                resolvedBookUrl = "https://fanqienovel.com/api/book/info?bookId=$id",
+                resolvedOrigin = FANQIE_SOURCE_URL,
+            )
+        }
+        return best
+    }
+
+    /** 刺猬猫搜索列表（与内置刺猬猫书源同一接口）：取 book_id、真实封面与作者，直达目录页。 */
+    private fun searchCiweimaoBook(workName: String, author: String): RankBookItem? {
+        val url = "https://www.ciweimao.com/get-search-book-list/0-0-0-0-0-0/全部/" +
+            java.net.URLEncoder.encode(workName, "UTF-8") + "/1"
+        val html = getText(
+            url, UA_DESKTOP,
+            referer = "https://www.ciweimao.com/",
+            headers = mapOf("X-Requested-With" to "XMLHttpRequest"),
+        )
+        val doc = Jsoup.parse(html)
+        var best: RankBookItem? = null
+        var bestScore = 0
+        doc.select("div.rank-book-list li[data-book-id], li[data-book-id]").forEach liLoop@{ li ->
+            val id = li.attr("data-book-id").trim()
+            if (id.isBlank()) return@liLoop
+            val name = li.attr("data-book-name").ifBlank { li.selectFirst("p.tit a")?.text().orEmpty() }.trim()
+            if (name.isBlank()) return@liLoop
+            val authorLink = li.selectFirst("p a[href*=/reader/]") ?: li.selectFirst("a[href*=/reader/]")
+            val au = authorLink?.text()?.trim().orEmpty()
+            val score = scoreMatch(name, au, workName, author, 0)
+            if (score < MIN_MATCH_SCORE || score <= bestScore) return@liLoop
+            val cover = li.selectFirst("a.cover img")?.let { img ->
+                img.attr("data-original").ifBlank { img.attr("src") }
+            }.orEmpty().takeUnless { it.contains("transparent.png") }.orEmpty()
+            val toc = "https://www.ciweimao.com/chapter-list/$id"
+            bestScore = score
+            best = RankBookItem(
+                id = "ciweimao:$id",
+                platform = RankingPlatform.CIWEIMAO,
+                name = name,
+                author = au.ifBlank { author },
+                cover = cover,
+                intro = li.selectFirst("div.desc")?.text()?.trim().orEmpty(),
+                resolvedBookUrl = toc,
+                resolvedOrigin = CW_SOURCE_URL,
+                resolvedTocUrl = toc,
+            )
+        }
+        return best
+    }
+
+    /** 用已启用的内置/匹配书源做搜索解析（飞卢等）：返回带真实书源定位的条目。 */
+    private suspend fun searchBuiltInSourceBook(
+        workName: String,
+        author: String,
+        platform: RankingPlatform?,
+        hints: List<String>,
+    ): RankBookItem? {
+        val parts = runCatching { bookSourceRepository.getAllTextEnabledPart() }.getOrDefault(emptyList())
+        val sources = parts.mapNotNull { part -> runCatching { part.getBookSource() }.getOrNull() }
+        val matched = if (hints.isEmpty()) sources else sources.filter { src ->
+            hints.any { h ->
+                src.bookSourceName.contains(h, ignoreCase = true) ||
+                    src.bookSourceUrl.contains(h, ignoreCase = true) ||
+                    src.searchUrl.orEmpty().contains(h, ignoreCase = true)
+            }
+        }
+        if (matched.isEmpty()) return null
+        for (src in matched.sortedByDescending { it.weight }.take(2)) {
+            val books = runCatching {
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) { WebBook.searchBookAwait(src, workName) }
+            }.getOrNull().orEmpty()
+            if (books.isEmpty()) continue
+            val best = books.maxByOrNull { scoreMatch(it.name, it.author, workName, author, src.weight) } ?: continue
+            val sc = scoreMatch(best.name, best.author, workName, author, src.weight)
+            if (sc < MIN_MATCH_SCORE) continue
+            return RankBookItem(
+                id = "src:${best.bookUrl}",
+                platform = platform ?: RankingPlatform.QIDIAN,
+                name = best.name.ifBlank { workName },
+                author = best.author.ifBlank { author },
+                cover = best.coverUrl.orEmpty(),
+                intro = best.intro.orEmpty(),
+                category = best.kind.orEmpty(),
+                resolvedBookUrl = best.bookUrl,
+                resolvedOrigin = best.origin,
+                resolvedTocUrl = best.tocUrl.takeIf { it.isNotBlank() },
+            )
+        }
+        return null
     }
 
     // ---------------- 书源发现榜兜底 / 书源榜列表 ----------------
