@@ -121,14 +121,19 @@ class GenerateBookArchiveUseCase(
             }
         }
 
-        val todo = targets.filter { b ->
-            force || cached[b.order]?.first != "${b.hashKey()}|$VERSION"
+        val readable = targets.filter { it.text.isNotBlank() }
+        if (readable.isEmpty()) {
+            error("读取不到《${book.name}》的正文：书籍文件的访问权限可能已失效，请先打开这本书，按提示重新授权书籍所在文件夹后再试")
         }
-        Log.i(TAG, "blocks=${blocks.size} targets=${targets.size} cached=${cached.size} todo=${todo.size} force=$force")
+        val todo = readable.filter { b ->
+            force || cached[b.order]?.first != b.hashKey()
+        }
+        Log.i(TAG, "blocks=${blocks.size} targets=${targets.size} cached=${cached.size} todo=${todo.size} force=$force readable=${readable.size}")
 
         val sem = Semaphore(2)
-        val doneCount = AtomicInteger(targets.size - todo.size)
+        val doneCount = AtomicInteger(readable.size - todo.size)
         val failedRanges = CopyOnWriteArrayList<String>()
+        targets.filter { it.text.isBlank() }.forEach { failedRanges.add("第 ${it.from}–${it.to} 章（读不到正文，请重新授权文件夹）") }
         val lastError = AtomicReference<String?>(null)
         val known = popularNames(deltas.values.toList())
 
@@ -136,14 +141,14 @@ class GenerateBookArchiveUseCase(
             todo.map { b ->
                 async {
                     sem.withPermit {
-                        onProgress(Progress("正在分析剧情…（${doneCount.get()}/${targets.size}）", doneCount.get(), targets.size))
+                        onProgress(Progress("正在分析剧情…（${doneCount.get()}/${readable.size}）", doneCount.get(), readable.size))
                         val delta = extractBlock(preset, book, b, known, lastError)
                         if (delta != null) {
                             deltas[b.order] = delta
                             persistDelta(book.bookUrl, b, preset.model.id, delta)
                             val done = doneCount.incrementAndGet()
                             Log.i(TAG, "block#${b.order} ${b.from}-${b.to} ok ev=${delta.events.size} chg=${delta.changes.size} rel=${delta.rels.size} new=${delta.intros.size} arc=${delta.arcEnd}/${delta.arcName}")
-                            onProgress(Progress("正在分析剧情…（$done/${targets.size}）", done, targets.size))
+                            onProgress(Progress("正在分析剧情…（$done/${readable.size}）", done, readable.size))
                         } else {
                             failedRanges.add("第 ${b.from}–${b.to} 章")
                             Log.w(TAG, "block#${b.order} ${b.from}-${b.to} FAILED: ${lastError.get()}")
@@ -274,7 +279,7 @@ class GenerateBookArchiveUseCase(
                     taskType = TASK_DELTA,
                     bookUrl = bookUrl,
                     chapterIndex = block.order,
-                    contentHash = "${block.hashKey()}|$VERSION",
+                    contentHash = block.hashKey(),
                     promptHash = VERSION,
                     modelProfileId = modelId,
                     status = AiArtifact.STATUS_SUCCESS,
@@ -962,7 +967,7 @@ class GenerateBookArchiveUseCase(
 
     companion object {
         private const val TAG = "WBArchive"
-        const val VERSION = "archive_v1"
+        const val VERSION = "archive_v2"
         private const val TASK_FINAL = "archive_final"
         private const val TASK_DELTA = "archive_delta"
         private const val BLOCK_CHAPTERS = 10
@@ -970,7 +975,7 @@ class GenerateBookArchiveUseCase(
         private const val MAX_STAGE = 80
         private const val L2_MAX = 7
         private const val MAX_EVENTS_PER_BLOCK = 12
-    private val EMPTY_VALS = setOf("无", "暂无", "未知", "未提及", "没有", "none", "null", "n/a", "-", "—", "／", "/")
+        private val EMPTY_VALS = setOf("无", "暂无", "未知", "未提及", "没有", "none", "null", "n/a", "-", "—", "／", "/")
         private const val MAX_BLOCK_CHARS = 30000
         private const val REQUEST_TIMEOUT_MS = 180_000L
         private val running = AtomicBoolean(false)
