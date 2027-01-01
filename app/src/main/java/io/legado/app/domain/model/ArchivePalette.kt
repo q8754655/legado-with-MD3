@@ -139,25 +139,55 @@ object ArchivePalette {
 
     /** 关系外环 / 关系图边的 ARGB 颜色。 */
     fun relColorArgb(kind: String): Long = when {
-        kind.contains("道侣") || kind.contains("夫妻") || kind.contains("情侣") -> 0xFFC96A85
+        kind.contains("道侣") || kind.contains("夫妻") || kind.contains("情侣") ||
+            kind.contains("恋人") || kind.contains("前任") || kind.contains("婚约") || kind.contains("暗恋") -> 0xFFC96A85
         kind.contains("师") -> 0xFFB8860B
-        kind.contains("同门") || kind.contains("同宗") -> 0xFF4E7FB5
-        kind.contains("亲") || kind.contains("族") -> 0xFF7B5EA7
-        kind.contains("盟") || kind.contains("友") || kind.contains("结义") -> 0xFF2F8F8A
-        kind.contains("仇") || kind.contains("敌") -> 0xFFB3261E
-        kind.contains("仆") || kind.contains("主") || kind.contains("下属") -> 0xFF8A6E4B
+        kind.contains("主仆") || kind.contains("主") || kind.contains("仆") || kind.contains("下属") ||
+            kind.contains("上司") || kind.contains("老板") || kind.contains("上级") || kind.contains("助理") -> 0xFF8A6E4B
+        kind.contains("同门") || kind.contains("同宗") || kind.contains("同学") || kind.contains("校友") -> 0xFF4E7FB5
+        kind.contains("亲") || kind.contains("族") || kind.contains("家人") || kind.contains("兄") ||
+            kind.contains("姐") || kind.contains("父") || kind.contains("母") -> 0xFF7B5EA7
+        kind.contains("同事") || kind.contains("合作") || kind.contains("伙伴") || kind.contains("搭档") ||
+            kind.contains("客户") || kind.contains("合伙人") -> 0xFF3E7C9A
+        kind.contains("盟") || kind.contains("友") || kind.contains("结义") || kind.contains("闺蜜") -> 0xFF2F8F8A
+        kind.contains("仇") || kind.contains("敌") || kind.contains("竞争") || kind.contains("对手") ||
+            kind.contains("对立") -> 0xFFB3261E
         else -> 0xFF9A938D
     }
 
     /** 关系对「核心人物权重」的贡献。 */
     fun relWeight(kind: String): Int = when {
-        kind.contains("道侣") || kind.contains("夫妻") || kind.contains("情侣") -> 4
+        kind.contains("道侣") || kind.contains("夫妻") || kind.contains("情侣") || kind.contains("恋人") -> 4
         kind.contains("师") -> 4
-        kind.contains("仇") || kind.contains("敌") -> 4
-        kind.contains("亲") || kind.contains("族") -> 4
+        kind.contains("仇") || kind.contains("敌") || kind.contains("竞争") || kind.contains("对手") -> 4
+        kind.contains("亲") || kind.contains("族") || kind.contains("家人") -> 4
         kind.contains("恩") -> 4
-        kind.contains("同门") || kind.contains("盟") || kind.contains("友") || kind.contains("结义") || kind.contains("仆") -> 2
+        kind.contains("同门") || kind.contains("同宗") || kind.contains("同学") || kind.contains("盟") ||
+            kind.contains("友") || kind.contains("结义") || kind.contains("仆") || kind.contains("同事") ||
+            kind.contains("合作") || kind.contains("上司") || kind.contains("下属") || kind.contains("老板") -> 2
         else -> 1
+    }
+
+    // ------------------------------------------------------------------
+    // 物品品阶（装备/随身面板用）
+    // ------------------------------------------------------------------
+
+    val GRADE_NAMES: List<String> = listOf("凡品", "良品", "精良", "史诗", "传说")
+
+    /** 品阶词 → 档位 0..4：凡品 / 良品 / 精良 / 史诗 / 传说；空 = 0，认不出来按良品。 */
+    fun gradeTier(raw: String): Int {
+        val t = raw.trim()
+        if (t.isEmpty()) return 0
+        return when {
+            t.contains("传说") || t.contains("神话") || t.contains("至宝") || t.contains("天阶") ||
+                t.contains("仙") || t.contains("神品") -> 4
+            t.contains("史诗") || t.contains("珍稀") || t.contains("地阶") || t.contains("稀有") ||
+                t.contains("极品") -> 3
+            t.contains("精良") || t.contains("玄阶") || t.contains("高级") || t.contains("优秀") -> 2
+            t.contains("良品") || t.contains("黄阶") || t.contains("普通") -> 1
+            t.contains("凡") || t.contains("杂物") || t.contains("劣") -> 0
+            else -> 1
+        }
     }
 
     private fun relationBand(kind: String): IntRange? {

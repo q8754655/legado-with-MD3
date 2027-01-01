@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,10 +75,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** 页面上的回调集合（避免层层传十几个 lambda）。 */
-class ArchiveActions(
+internal class ArchiveActions(
     val selectTab: (Int) -> Unit,
     val selectStage: (Int) -> Unit,
     val cycleFrame: () -> Unit,
+    val cycleMode: () -> Unit,
     val openChar: (String) -> Unit,
     val closeChar: () -> Unit,
     val setCharMode: (Int) -> Unit,
@@ -86,6 +88,9 @@ class ArchiveActions(
     val jump: (Int) -> Unit,
     val refreshAll: () -> Unit,
     val requestRegenerate: () -> Unit,
+    /** 打开 T2 玻璃小窗（owner = 颜色来源角色卡，null 用主题色）。 */
+    val openCard: (GlassCard, ArchiveCharacter?) -> Unit,
+    val art: ArchiveArtState,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,6 +104,7 @@ fun BookArchiveScreen(
     onSelectTab: (Int) -> Unit,
     onSelectStage: (Int) -> Unit,
     onCycleFrame: () -> Unit,
+    onCycleMode: () -> Unit,
     onOpenChar: (String) -> Unit,
     onCloseChar: () -> Unit,
     onSetCharMode: (Int) -> Unit,
@@ -108,10 +114,14 @@ fun BookArchiveScreen(
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     var showRegenerateConfirm by rememberSaveable { mutableStateOf(false) }
+    val art = rememberArchiveArt()
+    var popupCard by remember { mutableStateOf<GlassCard?>(null) }
+    var popupOwner by remember { mutableStateOf<ArchiveCharacter?>(null) }
     val actions = ArchiveActions(
         selectTab = onSelectTab,
         selectStage = onSelectStage,
         cycleFrame = onCycleFrame,
+        cycleMode = onCycleMode,
         openChar = onOpenChar,
         closeChar = onCloseChar,
         setCharMode = onSetCharMode,
@@ -120,6 +130,11 @@ fun BookArchiveScreen(
         jump = onJumpToChapter,
         refreshAll = onRefreshAll,
         requestRegenerate = { showRegenerateConfirm = true },
+        openCard = { card, owner ->
+            popupCard = card
+            popupOwner = owner
+        },
+        art = art,
     )
 
     Box(Modifier.fillMaxSize()) {
@@ -164,6 +179,23 @@ fun BookArchiveScreen(
         val archive = state.archive
         if (sel != null && archive != null) {
             CharProfileOverlay(archive, sel, state, effectiveFrame(state, archive), actions)
+        }
+        // T2 玻璃小窗（物品 / 功法本事 / 境界地位 / 事件 / 关系），颜色跟角色卡走
+        val card = popupCard
+        val themeHue = archive?.theme?.hue ?: 0
+        val themeAccent = remember(themeHue) { ArchiveTone.of(themeHue).strong }
+        if (card != null) {
+            val accent = popupOwner?.let { charColor(it) } ?: themeAccent
+            GlassCardOverlay(
+                card = card,
+                accent = accent,
+                art = art,
+                onClose = { popupCard = null },
+                onJump = { idx ->
+                    popupCard = null
+                    onJumpToChapter(idx)
+                },
+            )
         }
     }
 
@@ -282,6 +314,18 @@ private fun HeaderCard(
                     Text("已整理 ${archive.analyzedTo} / ${archive.totalChapters} 章", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
                     Text("读到第 ${state.readChapter} 章", color = Color.White.copy(alpha = 0.78f), fontSize = 10.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "面板 · ${ModeLabels.of(effectiveMode(state, archive)).panel} ⇄",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable { actions.cycleMode() }
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -452,9 +496,11 @@ private fun StageOverview(
     val stage = archive.stages.getOrNull(stageIdx)
     val hero = archive.protagonist
     val frame = effectiveFrame(state, archive)
+    val mode = effectiveMode(state, archive)
+    val labels = ModeLabels.of(mode)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (hero != null) {
-            HeroCard(hero, archive, stageIdx, tone, frame, actions)
+            HeroCard(hero, archive, stageIdx, tone, frame, mode, labels, actions)
         }
         val allStageEvents = archive.eventsOfStage(stageIdx)
         val heroEvents = allStageEvents.filter { ev -> hero != null && ev.people.contains(hero.name) }
@@ -482,20 +528,25 @@ private fun HeroCard(
     stageIdx: Int,
     tone: ArchiveTone,
     frame: Int,
+    mode: String,
+    labels: ModeLabels,
     actions: ArchiveActions,
 ) {
     val st = archive.stateOf(hero, stageIdx)
     val techs = st?.techs.orEmpty()
-    val items = st?.items.orEmpty()
+    val bag = st?.bag?.takeIf { it.isNotEmpty() } ?: st?.items.orEmpty()
     val rels = st?.rels.orEmpty()
+    val stageEvCount = archive.eventsOfStage(stageIdx).count { ev -> ev.people.contains(hero.name) }
+    val (slots, rest) = remember(bag, mode) { assignSlots(bag, mode) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(tone.deep, tone.strong.copy(alpha = 0.92f))))
-            .padding(16.dp)
+            .padding(14.dp)
     ) {
         Column {
+            // ---------- 人物条：头像（带主角框）+ 名字 + 身份 + 境界/地位 ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HeroAvatar(
                     name = hero.name,
@@ -503,10 +554,10 @@ private fun HeroCard(
                     sat = hero.sat / 100f,
                     light = hero.light / 100f,
                     frame = frame,
-                    size = 92.dp,
+                    size = 76.dp,
                     onClick = { actions.cycleFrame() },
                 )
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(hero.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
@@ -522,7 +573,7 @@ private fun HeroCard(
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     val role = st?.identity?.takeIf { it.isNotBlank() } ?: hero.role.ifBlank { "主角" }
                     Text(
                         role,
@@ -533,10 +584,11 @@ private fun HeroCard(
                     )
                     Spacer(Modifier.height(5.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("境界", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+                        Text(labels.realm, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
                         Spacer(Modifier.width(6.dp))
+                        val realmText = st?.realm?.takeIf { it.isNotBlank() } ?: "尚未记录"
                         Text(
-                            st?.realm?.takeIf { it.isNotBlank() } ?: "尚未记录",
+                            realmText,
                             color = Color(0xFFFFE6A8),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Black,
@@ -546,17 +598,46 @@ private fun HeroCard(
                             Text("第${st?.realmChapter}章", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
                         }
                     }
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        "点头像换主角框（${FRAME_NAMES.size} 款）",
-                        color = Color.White.copy(alpha = 0.5f),
-                        fontSize = 9.5.sp,
+                        "${labels.panel} · ${labels.panelHint}",
+                        color = Color.White.copy(alpha = 0.48f),
+                        fontSize = 9.sp,
                     )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text("功法 · ${techs.size}", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            // ---------- 3×2 槽位（装备格 / 随身格） ----------
+            Spacer(Modifier.height(12.dp))
+            slots.chunked(3).forEachIndexed { rowIdx, row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    row.forEach { (slotName, item) ->
+                        SlotTile(
+                            slotName = slotName,
+                            item = item,
+                            art = actions.art,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (item != null) actions.openCard(itemCard(item, hero), hero)
+                            },
+                        )
+                    }
+                }
+                if (rowIdx == 0) Spacer(Modifier.height(7.dp))
+            }
+
+            // ---------- 功法 / 本事 ----------
+            Spacer(Modifier.height(11.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${labels.tech} · ${techs.size}",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("点开看层数与介绍", color = Color.White.copy(alpha = 0.4f), fontSize = 9.sp)
+            }
             Spacer(Modifier.height(6.dp))
             if (techs.isEmpty()) {
                 Text("暂无记录", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
@@ -568,6 +649,7 @@ private fun HeroCard(
                                 .padding(bottom = 6.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color.White.copy(alpha = 0.12f))
+                                .clickable { actions.openCard(techCard(t, hero, labels.tech), hero) }
                                 .padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -585,42 +667,62 @@ private fun HeroCard(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Text("装备物品 · ${items.size}", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            if (items.isEmpty()) {
-                Text("暂无记录", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items.forEach { it2 ->
-                        val gained = it2.act == "得" || it2.act.isBlank()
-                        Text(
-                            text = it2.name + (if (it2.kind.isNotBlank()) " · ${it2.kind}" else "") + (if (gained) "" else "（${it2.act}）"),
-                            color = Color.White.copy(alpha = if (gained) 0.95f else 0.6f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color.White.copy(alpha = if (gained) 0.14f else 0.07f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
+            // ---------- 三项真实计数（不编造战力数字） ----------
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                StatTile(labels.tech, "${techs.size}", Modifier.weight(1f))
+                StatTile(labels.item, "${bag.size}", Modifier.weight(1f))
+                StatTile("本阶段事件", "$stageEvCount", Modifier.weight(1f))
+            }
+
+            // ---------- 未上格的物品条 ----------
+            if (rest.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "物品 · ${rest.size}",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("点开看介绍", color = Color.White.copy(alpha = 0.4f), fontSize = 9.sp)
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rest.forEach { it2 -> BagChip(it2, hero, actions) }
                 }
             }
 
+            // ---------- 本阶段关系变化 ----------
             if (rels.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text("本阶段关系变化 · ${rels.size}", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "本阶段关系变化 · ${rels.size}",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
                 Spacer(Modifier.height(4.dp))
                 rels.take(5).forEach { r ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { actions.openCard(relChangeCard(r, hero), hero) }
+                            .padding(vertical = 2.dp),
+                    ) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(relColor(r.kind)))
                         Spacer(Modifier.width(6.dp))
                         Text(
                             "${r.other} · ${r.kind} · ${relChangeLabel(r.change)}",
                             color = Color.White.copy(alpha = 0.92f),
                             fontSize = 11.5.sp,
+                            modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(6.dp))
                         Text("第${r.chapter}章", color = Color.White.copy(alpha = 0.5f), fontSize = 9.5.sp)
@@ -628,6 +730,146 @@ private fun HeroCard(
                 }
             }
         }
+    }
+}
+
+/** 装备/随身格子：品阶色描边 + 星级 + 品阶角标 + 图标/专属图 + 名称 + 槽位名。 */
+@Composable
+private fun SlotTile(
+    slotName: String,
+    item: ItemState?,
+    art: ArchiveArtState,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    if (item == null) {
+        Column(
+            modifier = modifier
+                .height(86.dp)
+                .clip(shape)
+                .background(Color(0xFF1E1A2B).copy(alpha = 0.55f))
+                .border(1.dp, Color(0xFF4A4159), shape)
+                .padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text("＋", color = Color(0xFF7A6F92), fontSize = 18.sp)
+            Text("$slotName · 空", color = Color(0xFF8F83A4), fontSize = 8.5.sp)
+        }
+        return
+    }
+    val g = gradeStyleOf(item)
+    val key = artKeyOf(item.name)
+    val artUri = art.images[key]
+    val generating = art.generating[key] == true
+    Box(
+        modifier = modifier
+            .height(86.dp)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(Color(0xFF2B2639), Color(0xFF181522))))
+            .border(1.5.dp, g.border, shape)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 8.dp, bottom = 3.dp, start = 2.dp, end = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ItemVisual(
+                glyph = glyphOf(item),
+                seal = item.name.take(1),
+                grade = g,
+                artUri = artUri,
+                generating = generating,
+                modifier = Modifier.size(40.dp),
+                radius = 9.dp,
+                glyphSize = 24.dp,
+                sealFont = 18.sp,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                item.name,
+                color = g.light,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 3.dp),
+            )
+            Text(
+                if (generating) "AI 生成中…" else slotName,
+                color = Color(0xFF8F83A4),
+                fontSize = 7.5.sp,
+                maxLines = 1,
+            )
+        }
+        Text(
+            g.stars,
+            color = Color(0xFFFFD76A),
+            fontSize = 6.5.sp,
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 5.dp, top = 4.dp),
+        )
+        Text(
+            g.name,
+            color = g.light,
+            fontSize = 7.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 5.dp, top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.09f))
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+        Text(label, color = Color.White.copy(alpha = 0.55f), fontSize = 8.5.sp)
+    }
+}
+
+@Composable
+private fun BagChip(item: ItemState, hero: ArchiveCharacter, actions: ArchiveActions) {
+    val g = gradeStyleOf(item)
+    val key = artKeyOf(item.name)
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .clickable { actions.openCard(itemCard(item, hero), hero) }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ItemVisual(
+            glyph = glyphOf(item),
+            seal = item.name.take(1),
+            grade = g,
+            artUri = actions.art.images[key],
+            generating = actions.art.generating[key] == true,
+            modifier = Modifier.size(18.dp),
+            radius = 5.dp,
+            glyphSize = 12.dp,
+            sealFont = 9.sp,
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            item.name,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
@@ -757,6 +999,7 @@ private fun CharProfileOverlay(
 ) {
     val c = archive.characters.firstOrNull { it.name == name } ?: return
     val tone = remember(archive.theme.hue) { ArchiveTone.of(archive.theme.hue) }
+    val labels = ModeLabels.of(effectiveMode(state, archive))
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -804,7 +1047,7 @@ private fun CharProfileOverlay(
                 contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "char-header") { CharHeaderCard(c, archive, state, tone, frame) }
+                item(key = "char-header") { CharHeaderCard(c, archive, state, tone, frame, actions, labels) }
                 if (state.charMode == 1 || c.states.isEmpty()) {
                     val evs = archive.eventsOf(c.name)
                     item(key = "char-flow") {
@@ -816,7 +1059,7 @@ private fun CharProfileOverlay(
                 } else {
                     items(c.states, key = { "st-${it.stage}" }) { st ->
                         val stage = archive.stages.getOrNull(st.stage)
-                        StageStateCard(st, stage, tone)
+                        StageStateCard(st, stage, tone, c, actions, labels)
                     }
                 }
             }
@@ -832,6 +1075,8 @@ private fun CharHeaderCard(
     state: BookArchiveUiState,
     tone: ArchiveTone,
     frame: Int,
+    actions: ArchiveActions,
+    labels: ModeLabels,
 ) {
     val heroFlag = c.name == archive.protagonist?.name
     val stageIdx = currentStage(state, archive)
@@ -881,7 +1126,15 @@ private fun CharHeaderCard(
                     if (c.semantic.isNotBlank() && c.semantic != "无") PillSmall("属性 · ${c.semantic}")
                     if (c.temperament.isNotBlank()) PillSmall("气质 · ${c.temperament}")
                     if (c.relKind.isNotBlank()) PillSmall("与主角 · ${c.relKind}")
-                    if (!st?.realm.isNullOrBlank()) PillSmall("境界 · ${st?.realm}", Color(0xFFFFE6A8))
+                    if (!st?.realm.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier.clickable {
+                                st?.let { actions.openCard(realmCard(it, c, labels.realm), c) }
+                            }
+                        ) {
+                            PillSmall("${labels.realm} · ${st?.realm}", Color(0xFFFFE6A8))
+                        }
+                    }
                 }
             }
         }
@@ -905,15 +1158,28 @@ private fun PillSmall(text: String, color: Color = Color.White) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StageStateCard(st: StageState, stage: ArchiveStage?, tone: ArchiveTone) {
-    val empty = st.realm.isBlank() && st.techs.isEmpty() && st.items.isEmpty() && st.rels.isEmpty()
+private fun StageStateCard(
+    st: StageState,
+    stage: ArchiveStage?,
+    tone: ArchiveTone,
+    owner: ArchiveCharacter?,
+    actions: ArchiveActions,
+    labels: ModeLabels,
+) {
+    val empty = st.realm.isBlank() && st.techs.isEmpty() && st.items.isEmpty() && st.rels.isEmpty() && st.bag.isEmpty()
     SectionCard(
         title = "${stage?.name ?: "第 ${st.stage + 1} 阶段"} · 第 ${stage?.from ?: "?"}–${stage?.to ?: "?"} 章",
         accent = tone.strong,
     ) {
         if (st.realm.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-                LabelChip("境界", tone)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { actions.openCard(realmCard(st, owner, labels.realm), owner) }
+                    .padding(bottom = 6.dp, top = 2.dp, end = 8.dp),
+            ) {
+                LabelChip(labels.realm, tone)
                 Text(st.realm, fontSize = 13.sp, fontWeight = FontWeight.Black, color = tone.strong)
                 if (st.realmChapter > 0) {
                     Text("  第${st.realmChapter}章突破", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -922,17 +1188,21 @@ private fun StageStateCard(st: StageState, stage: ArchiveStage?, tone: ArchiveTo
         }
         if (st.techs.isNotEmpty()) {
             Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(bottom = 2.dp)) {
-                LabelChip("功法", tone)
+                LabelChip(labels.tech, tone)
                 FlowRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    st.techs.forEach { t -> TechChipLight(t, tone) }
+                    st.techs.forEach { t ->
+                        TechChipLight(t, tone) { actions.openCard(techCard(t, owner, labels.tech), owner) }
+                    }
                 }
             }
         }
         if (st.items.isNotEmpty()) {
             Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(bottom = 2.dp)) {
-                LabelChip("物品", tone)
+                LabelChip(labels.item, tone)
                 FlowRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    st.items.forEach { item -> ItemChipLight(item, tone) }
+                    st.items.forEach { item ->
+                        ItemChipLight(item, tone) { actions.openCard(itemCard(item, owner), owner) }
+                    }
                 }
             }
         }
@@ -941,17 +1211,43 @@ private fun StageStateCard(st: StageState, stage: ArchiveStage?, tone: ArchiveTo
                 LabelChip("关系", tone)
                 Column(Modifier.weight(1f)) {
                     st.rels.forEach { r ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { actions.openCard(relChangeCard(r, owner), owner) }
+                                .padding(bottom = 4.dp),
+                        ) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(relColor(r.kind)))
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 "${r.other} · ${r.kind}（${relChangeLabel(r.change)}）",
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
                             )
                             Spacer(Modifier.width(5.dp))
                             Text("第${r.chapter}章", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                    }
+                }
+            }
+        }
+        if (st.bag.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(bottom = 2.dp)) {
+                LabelChip("持有", tone)
+                FlowRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    st.bag.take(12).forEach { item ->
+                        ItemChipLight(item.copy(act = "得"), tone) { actions.openCard(itemCard(item, owner), owner) }
+                    }
+                    if (st.bag.size > 12) {
+                        Text(
+                            "等 ${st.bag.size} 件",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
             }
@@ -961,12 +1257,13 @@ private fun StageStateCard(st: StageState, stage: ArchiveStage?, tone: ArchiveTo
 }
 
 @Composable
-private fun TechChipLight(t: TechState, tone: ArchiveTone) {
+private fun TechChipLight(t: TechState, tone: ArchiveTone, onClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .padding(bottom = 5.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(tone.soft)
+            .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -981,7 +1278,7 @@ private fun TechChipLight(t: TechState, tone: ArchiveTone) {
 }
 
 @Composable
-private fun ItemChipLight(item: ItemState, tone: ArchiveTone) {
+private fun ItemChipLight(item: ItemState, tone: ArchiveTone, onClick: () -> Unit = {}) {
     val gained = item.act == "得" || item.act.isBlank()
     Text(
         text = item.name + (if (item.kind.isNotBlank()) " · ${item.kind}" else "") + (if (gained) "" else "（${item.act}）"),
@@ -992,6 +1289,7 @@ private fun ItemChipLight(item: ItemState, tone: ArchiveTone) {
             .padding(bottom = 5.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(if (gained) tone.soft else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
@@ -1230,41 +1528,48 @@ private fun RelationListCard(
                     val dead = !r.active
                     val ca = archive.characters.firstOrNull { it.name == r.a }
                     val cb = archive.characters.firstOrNull { it.name == r.b }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                        if (ca != null) {
-                            CharAvatar(
-                                ca, 30.dp,
-                                modifier = Modifier.clickable { actions.openChar(ca.name) },
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { actions.openCard(relationCard(r, stage), null) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            if (ca != null) {
+                                CharAvatar(
+                                    ca, 30.dp,
+                                    modifier = Modifier.clickable { actions.openChar(ca.name) },
+                                )
+                            }
+                            Text(r.a, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 5.dp))
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(relColor(kind).copy(alpha = 0.55f))
                             )
+                            Text(r.b, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 5.dp))
+                            if (cb != null) {
+                                CharAvatar(
+                                    cb, 30.dp,
+                                    modifier = Modifier.clickable { actions.openChar(cb.name) },
+                                )
+                            }
                         }
-                        Text(r.a, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 5.dp))
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(1.dp)
-                                .background(relColor(kind).copy(alpha = 0.55f))
+                        Text(
+                            buildString {
+                                append("第${r.since}章起")
+                                if (dead) append(" · 第${r.until}章已断")
+                                if (fresh) append(" · 本阶段新")
+                                if (r.note.isNotBlank()) append(" · ${r.note}")
+                            },
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
                         )
-                        Text(r.b, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 5.dp))
-                        if (cb != null) {
-                            CharAvatar(
-                                cb, 30.dp,
-                                modifier = Modifier.clickable { actions.openChar(cb.name) },
-                            )
-                        }
                     }
-                    Text(
-                        buildString {
-                            append("第${r.since}章起")
-                            if (dead) append(" · 第${r.until}章已断")
-                            if (fresh) append(" · 本阶段新")
-                            if (r.note.isNotBlank()) append(" · ${r.note}")
-                        },
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
-                    )
                 }
             }
         }
@@ -1401,7 +1706,7 @@ private fun EventRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { actions.jump((ev.chapter - 1).coerceAtLeast(0)) }
+            .clickable { actions.openCard(eventCard(ev), null) }
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {

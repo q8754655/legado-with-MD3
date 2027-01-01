@@ -34,6 +34,8 @@ data class BookArchiveUiState(
     val stageIndex: Int = -1,
     /** -1 = 按主题语义自动选头像框；>=0 用户手动循环后的款式 */
     val frameStyle: Int = -1,
+    /** -1 = 按题材自动选面板（战斗文装备栏 / 都市文随身面板）；0 = 装备栏；1 = 随身面板 */
+    val modeStyle: Int = -1,
     val selectedChar: String? = null,
     /** 0 阶段卡（P1） / 1 流水（P3） */
     val charMode: Int = 0,
@@ -71,6 +73,17 @@ class BookArchiveViewModel(
         runCatching { AppConfigStore.putInt(framePrefKey(), style) }
     }
 
+    /** 面板皮肤按书持久化：-1 自动（按题材判定），0 装备栏，1 随身面板。 */
+    private fun modePrefKey(): String = "archive_mode_" + bookUrl.hashCode().toString(16)
+
+    private fun savedMode(): Int = runCatching {
+        AppConfigStore.getInt(modePrefKey()) ?: -1
+    }.getOrDefault(-1)
+
+    private fun saveMode(style: Int) {
+        runCatching { AppConfigStore.putInt(modePrefKey(), style) }
+    }
+
     init {
         load()
     }
@@ -85,6 +98,7 @@ class BookArchiveViewModel(
             val readCh = ((b?.durChapterIndex ?: 0) + 1).coerceAtLeast(1)
             val cached = if (local) runCatching { useCase.loadCached(bookUrl) }.getOrNull() else null
             val frame = savedFrame()
+            val mode = savedMode()
             _state.update {
                 it.copy(
                     bookName = b?.name.orEmpty(),
@@ -94,6 +108,7 @@ class BookArchiveViewModel(
                     loading = false,
                     archive = cached,
                     frameStyle = frame,
+                    modeStyle = mode,
                 )
             }
             when {
@@ -186,6 +201,21 @@ class BookArchiveViewModel(
         val next = (n + 1) % FRAME_COUNT
         saveFrame(next)
         _state.update { it.copy(frameStyle = next) }
+    }
+
+    /** 面板皮肤切换：装备栏（战斗/修仙）⇄ 随身面板（都市/日常）。 */
+    fun cycleMode() {
+        val s = _state.value
+        val arc = s.archive
+        val cur = when {
+            s.modeStyle == 0 -> 0
+            s.modeStyle == 1 -> 1
+            arc != null && arc.theme.mode == "combat" -> 0
+            else -> 1
+        }
+        val next = 1 - cur
+        saveMode(next)
+        _state.update { it.copy(modeStyle = next) }
     }
 
     fun openChar(name: String) = _state.update {

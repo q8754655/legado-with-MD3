@@ -1737,6 +1737,7 @@ fun MainActivity.mainEntryProvider(
             onSelectTab = viewModel::selectTab,
             onSelectStage = viewModel::selectStage,
             onCycleFrame = viewModel::cycleFrame,
+            onCycleMode = viewModel::cycleMode,
             onOpenChar = viewModel::openChar,
             onCloseChar = viewModel::closeChar,
             onSetCharMode = viewModel::setCharMode,

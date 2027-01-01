@@ -104,7 +104,7 @@ class GenerateBookArchiveUseCase(
         val volBreaks = allChapters.filter { it.isVolume }.map { it.index }.toSet()
         val archive = buildArchive(deltas, chapters.size, volBreaks, bookUrl, coverHueOf(book))
         persistFinal(bookUrl, "reaggregate", archive)
-        Log.i(TAG, "reaggregate analyzedTo=${archive.analyzedTo}/${chapters.size} stages=${archive.stages.size} hue=${archive.theme.hue} src=${archive.theme.source}")
+        Log.i(TAG, "reaggregate analyzedTo=${archive.analyzedTo}/${chapters.size} stages=${archive.stages.size} hue=${archive.theme.hue} src=${archive.theme.source} mode=${archive.theme.mode}")
         archive
     }
 
@@ -201,7 +201,7 @@ class GenerateBookArchiveUseCase(
         }
         val archive = buildArchive(ordered, totalCh, volBreaks, book.bookUrl, coverHueOf(book))
         persistFinal(book.bookUrl, preset.model.id, archive)
-        Log.i(TAG, "archive analyzedTo=${archive.analyzedTo}/$totalCh stages=${archive.stages.size} chars=${archive.characters.size} rels=${archive.relations.size} events=${archive.events.size} hero=${archive.theme.protagonist} hue=${archive.theme.hue} sem=${archive.theme.semantic}")
+        Log.i(TAG, "archive analyzedTo=${archive.analyzedTo}/$totalCh stages=${archive.stages.size} chars=${archive.characters.size} rels=${archive.relations.size} events=${archive.events.size} hero=${archive.theme.protagonist} hue=${archive.theme.hue} sem=${archive.theme.semantic} mode=${archive.theme.mode}")
         if (failedRanges.isNotEmpty()) {
             error("${failedRanges.joinToString("、")}分析失败（${lastError.get()?.takeIf { it.isNotBlank() } ?: "AI 未返回可用内容"}）。已完成的部分已缓存，重试只会补失败的部分。")
         }
@@ -488,7 +488,15 @@ class GenerateBookArchiveUseCase(
                     val t = te.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
                     val n = t.jStr("n").trim()
                     if (n.isNotEmpty()) {
-                        techs.add(TechState(n.take(20), cleanVal(t.jStr("lv")).take(16), "", clampC(t.jInt("c"))))
+                        techs.add(
+                            TechState(
+                                name = n.take(20),
+                                level = cleanVal(t.jStr("lv")).take(16),
+                                prevLevel = "",
+                                chapter = clampC(t.jInt("c")),
+                                detail = cleanVal(t.jStr("d")).take(40),
+                            )
+                        )
                     }
                 }
                 val items = ArrayList<ItemState>()
@@ -499,10 +507,12 @@ class GenerateBookArchiveUseCase(
                         items.add(
                             ItemState(
                                 name = n.take(20),
-                                kind = cleanVal(t.jStr("k")).take(8).ifBlank { "杂物" },
+                                kind = normalizeKind(t.jStr("k")),
                                 act = cleanVal(t.jStr("act")).take(4).ifBlank { "得" },
                                 chapter = clampC(t.jInt("c")),
                                 note = cleanVal(t.jStr("note")).take(24),
+                                grade = normalizeGrade(t.jStr("g")),
+                                detail = cleanVal(t.jStr("d")).take(80),
                             )
                         )
                     }
@@ -589,6 +599,60 @@ class GenerateBookArchiveUseCase(
         if (t in EMPTY_VALS) return ""
         if (t.startsWith("未知")) return ""
         return t
+    }
+
+    /** 物品大类归一到受控词表：兵器/防具/饰物/丹药/符箓/秘籍/资产/证件/信物/交通/电子/杂物。 */
+    private fun normalizeKind(raw: String): String {
+        val k = cleanVal(raw)
+        if (k.isEmpty()) return "杂物"
+        return when {
+            k.contains("兵器") || k.contains("武器") || k.contains("法宝") || k.contains("装备") -> "兵器"
+            k.contains("防具") || k.contains("护甲") || k.contains("盔甲") -> "防具"
+            k.contains("饰") -> "饰物"
+            k.contains("丹") || k.contains("药") -> "丹药"
+            k.contains("符") -> "符箓"
+            k.contains("秘籍") || k.contains("功法") || k.contains("书") || k.contains("卷") -> "秘籍"
+            k.contains("资产") || k.contains("房产") -> "资产"
+            k.contains("证") || k.contains("照") || k.contains("合同") -> "证件"
+            k.contains("信物") || k.contains("礼") -> "信物"
+            k.contains("交通") || k.contains("车") -> "交通"
+            k.contains("电子") || k.contains("设备") || k.contains("手机") -> "电子"
+            else -> "杂物"
+        }
+    }
+
+    /** 品阶归一到 凡品/良品/精良/史诗/传说；模型没给就留空。 */
+    private fun normalizeGrade(raw: String): String {
+        val g = cleanVal(raw).take(8)
+        if (g.isEmpty()) return ""
+        return ArchivePalette.GRADE_NAMES[ArchivePalette.gradeTier(g)]
+    }
+
+    /** 题材判定：战斗文（装备栏皮肤） vs 都市/日常（随身面板皮肤）。 */
+    private fun detectMode(ds: List<ArchiveDelta>): String {
+        val sb = StringBuilder()
+        ds.forEach { d ->
+            d.events.forEach { sb.append(it.text).append(' ') }
+            d.changes.forEach { ch ->
+                sb.append(ch.identity).append(' ').append(ch.realm).append(' ')
+                ch.techs.forEach { sb.append(it.name).append(' ').append(it.level).append(' ').append(it.detail).append(' ') }
+                ch.items.forEach { sb.append(it.name).append(' ').append(it.kind).append(' ').append(it.detail).append(' ') }
+            }
+            d.rels.forEach { sb.append(it.kind).append(' ') }
+        }
+        val text = sb.toString()
+        fun score(words: List<String>): Int = words.sumOf { w ->
+            var n = 0
+            var i = text.indexOf(w)
+            while (i >= 0 && n < 3) {
+                n++
+                i = text.indexOf(w, i + w.length)
+            }
+            n
+        }
+        val combat = score(COMBAT_WORDS)
+        val daily = score(DAILY_WORDS)
+        return if (combat > daily && combat >= 2) "combat" else "daily"
     }
 
     private fun extractJson(text: String, open: Char, close: Char): String? {
@@ -1000,6 +1064,7 @@ class GenerateBookArchiveUseCase(
                 coverHue != null -> "cover"
                 else -> "fallback"
             },
+            mode = detectMode(ds),
         )
         val colored = ArchivePalette.assignColors(withTier, themeHue, hero)
 
@@ -1035,6 +1100,8 @@ class GenerateBookArchiveUseCase(
         var realm = ""
         var realmCh = 0
         val techMap = LinkedHashMap<String, TechState>()
+        // 累计库存：得 → 放入；失/毁/送 → 移出；重复提到同一件物品时合并新的品阶/介绍
+        val bagMap = LinkedHashMap<String, ItemState>()
         stages.forEach { st ->
             val stageItems = ArrayList<ItemState>()
             val stageRels = ArrayList<RelChange>()
@@ -1051,16 +1118,28 @@ class GenerateBookArchiveUseCase(
                         if (t.name.isBlank()) return@forEach
                         val prev = techMap[t.name]?.level.orEmpty()
                         val ch2 = t.chapter.takeIf { it in d.from..d.to } ?: d.from
-                        techMap[t.name] = TechState(t.name.trim().take(20), t.level.trim().take(16), prev, ch2)
+                        val oldDetail = techMap[t.name]?.detail.orEmpty()
+                        techMap[t.name] = TechState(t.name.trim().take(20), t.level.trim().take(16), prev, ch2, t.detail.ifBlank { oldDetail })
                     }
                     ch.items.forEach { item ->
                         if (item.name.isBlank()) return@forEach
-                        stageItems.add(
-                            item.copy(
-                                name = item.name.trim().take(20),
-                                chapter = item.chapter.takeIf { it in d.from..d.to } ?: d.from,
-                            )
+                        val it2 = item.copy(
+                            name = item.name.trim().take(20),
+                            chapter = item.chapter.takeIf { it in d.from..d.to } ?: d.from,
                         )
+                        stageItems.add(it2)
+                        val key = it2.name
+                        if (it2.act == "失" || it2.act == "毁" || it2.act == "送") {
+                            bagMap.remove(key)
+                        } else {
+                            val old = bagMap[key]
+                            bagMap[key] = it2.copy(
+                                act = "得",
+                                chapter = old?.chapter ?: it2.chapter,
+                                grade = it2.grade.ifBlank { old?.grade.orEmpty() },
+                                detail = it2.detail.ifBlank { old?.detail.orEmpty() },
+                            )
+                        }
                     }
                 }
                 d.rels.forEach { r ->
@@ -1091,6 +1170,7 @@ class GenerateBookArchiveUseCase(
                         techs = techMap.values.toList(),
                         items = stageItems.distinctBy { it.name + it.act },
                         rels = stageRels.distinctBy { it.other + it.kind + it.change },
+                        bag = bagMap.values.toList(),
                     )
                 )
             }
@@ -1172,9 +1252,9 @@ class GenerateBookArchiveUseCase(
 
     companion object {
         private const val TAG = "WBArchive"
-        const val VERSION = "archive_v3"
-        /** 整档聚合逻辑版本：只影响最终档案（阶段划分/主题色），升级时可离线重聚合、不重调 AI。 */
-        const val AGG_VERSION = "agg_v2"
+        const val VERSION = "archive_v4"
+        /** 整档聚合逻辑版本：只影响最终档案（阶段划分/主题色/题材面板），升级时可离线重聚合、不重调 AI。 */
+        const val AGG_VERSION = "agg_v3"
         private const val TASK_FINAL = "archive_final"
         private const val TASK_DELTA = "archive_delta"
         private const val BLOCK_CHAPTERS = 10
@@ -1189,13 +1269,30 @@ class GenerateBookArchiveUseCase(
         private const val REQUEST_TIMEOUT_MS = 180_000L
         private val running = AtomicBoolean(false)
 
+        /** 题材判定词表：战斗/修仙/网游 → 装备栏皮肤；都市/职场/日常 → 随身面板皮肤。 */
+        private val COMBAT_WORDS = listOf(
+            "兵器", "法宝", "丹药", "符箓", "秘籍", "功法", "境界", "修士", "灵气", "宗门",
+            "灵根", "筑基", "金丹", "元婴", "武魂", "魂环", "修仙", "修真", "灵兽", "妖兽",
+            "丹炉", "练气", "炼气", "武技", "内力", "真气", "斗气", "魔核", "战技", "剑修",
+            "剑", "刀", "枪", "斧", "戟", "法宝", "灵器", "仙门", "洞府",
+        )
+        private val DAILY_WORDS = listOf(
+            "公司", "集团", "总裁", "董事", "经理", "主管", "老板", "项目", "合同", "股权",
+            "股份", "上市", "融资", "投资", "股票", "房价", "别墅", "豪车", "跑车", "手机",
+            "大学", "学校", "医院", "娱乐圈", "明星", "导演", "综艺", "律师", "警察", "案件",
+            "记者", "直播", "网红", "同事", "相亲", "创业", "收购", "职场", "办公室", "楼盘",
+            "签约", "经纪人", "专辑", "演唱会", "票房", "剧本", "剧组", "资本", "市值",
+            "同学", "班主任", "课堂", "高考", "外卖", "奶茶", "结婚", "离婚", "前任", "房东",
+            "房租", "工资", "加班", "面试", "简历", "老板", "上班", "打工", "市民", "小区",
+        )
+
         private val DELTA_SYSTEM_PROMPT = """
 你是小说剧情档案整理员。下面会给你一部小说的一段正文，每章以【本段 k】《章节标题》开头，k 是这块里的章号（1、2、3…）。
 请只提取这段正文里明确写到的事实，输出一个 JSON 对象（不要 markdown 代码块、不要任何解释）。
 
 输出格式（键名固定）：
-{"chg":[{"n":"人名","id":"身份不超过12字","realm":"境界不超过10字","rc":章号,"tech":[{"n":"功法名","lv":"层数或等级","c":章号}],"items":[{"n":"物品名","k":"兵器|法宝|丹药|杂物","act":"得|失|送|毁","c":章号}]}],
- "rel":[{"a":"甲","b":"乙","k":"师徒|道侣|同门|亲族|盟友|仇敌|主仆|其他","s":"新|变|断","c":章号,"note":"不超过20字"}],
+{"chg":[{"n":"人名","id":"身份不超过12字","realm":"境界或地位不超过10字","rc":章号,"tech":[{"n":"功法或本事名","lv":"层数或等级","c":章号,"d":"效果或特点"}],"items":[{"n":"物品名","k":"兵器|防具|饰物|丹药|符箓|秘籍|资产|证件|信物|交通|电子|杂物","act":"得|失|送|毁","c":章号,"g":"品阶","d":"详细介绍"}]}],
+ "rel":[{"a":"甲","b":"乙","k":"师徒|道侣|同门|亲族|盟友|仇敌|主仆|同事|上司|下属|同学|朋友|恋人|家人|合作|竞争|对手|其他","s":"新|变|断","c":章号,"note":"不超过20字"}],
  "new":[{"n":"人名","sem":"火|木|毒|水|冰|剑|雷|暗|魅|风|土|光|阵|无","tem":"冷峻|炽烈|沉静|温润|狡黠|霸气|孤僻|神秘|开朗|阴鸷|洒脱|阴郁","id":"身份","imp":1}],
  "ev":[{"c":章号,"ty":"突破|习得|获得|失去|结识|反目|战斗|其他","p":["人名"],"x":"事件,不超过35字"}],
  "arc":{"e":false,"n":""}}
@@ -1203,12 +1300,18 @@ class GenerateBookArchiveUseCase(
 硬性规则：
 1. c、rc、tech.c、items.c 全部填该章开头【本段 k】里的 k（阿拉伯数字 1 到本段章数），不要填章节标题里的数字，不要写字母。
 2. ev 最多 10 条，只写推动剧情的大事（突破、得宝、学功法、结识重要人物、反目、大战、揭秘），每条 x 不超过 35 字；不要重复同一条事件。
-3. 主角的 id 必须以「主角·」开头（如「主角·外门弟子」）；主角的 sem 从上面词表选一个最核心的能力词。
+3. 主角的 id 必须以「主角·」开头（如「主角·外门弟子」「主角·实习医生」）；主角的 sem 从上面词表选一个最核心的能力或风格词。
 4. new 只列这一段第一次出场的人物，最多 6 个；sem、tem 必须从上面词表原样选一个词；imp：1 路人、2 重要、3 核心。
-5. chg 只写有变化的人：突破境界才写 realm（没有就省略该字段，不要写「无」）；新学功法或层数提升才写 tech（lv 写「三层」「第3层」这类）；得到/失去/送出/损毁物品才写 items。
-6. rel 只写两人之间的关系变化：新建立 s=新、类型改变 s=变、决裂 s=断；k 必须从给定词里选；敌人不能写成同门。
-7. arc.e 只有这一段结尾明显进入新的剧情阶段才写 true，并在 arc.n 给 4 到 8 字的阶段名；否则 false、n 空字符串。
-8. 所有文字用简体中文，不要编造原文没有的内容；输出必须是完整合法的 JSON（以 { 开头、以 } 结尾）。
+5. chg 只写有变化的人：突破境界、升职或地位变化才写 realm（没有就省略该字段，不要写「无」）；新学功法或本事、层数提升才写 tech（lv 写「三层」「第3层」「入门」这类）；得到、失去、送出或损毁物品才写 items。
+6. 每件物品都要尽量带 g（品阶）和 d（详细介绍）：
+   - g 必须从「凡品|良品|精良|史诗|传说」里选一个；原文没明说就按剧情分量估：普通杂物=凡品，日常用品或一般好东西=良品，小有名气的好物=精良，重要装备或核心道具=史诗，全书级的至宝=传说。同一件物品每次出现用同一品阶。
+   - d 写 15–45 字介绍：是什么、什么来历、有什么用途或效果、外形特点。正文明确写了功能/效果/限制的（如「能挡一次致命伤」「每月只能用一次」）必须写进去；正文没写的不要编造功效，也不要把「未知」「无」写进 d。
+   - 都市/现代背景的物品（手机、车、房产、合同、证件、信物、礼物等）同样要写 g 和 d；k 按上面词表选最贴切的一类：车=交通，房/股权/合同=资产，手机/电脑=电子，证件=证件，礼物/信物=信物，首饰=饰物。
+   - 法宝、兵器、防具、丹药分别归 兵器/防具/饰物/丹药；功法秘籍归 秘籍；符箓归 符箓；说不上来的归 杂物。
+7. tech 的 d 写 10–30 字：这门功法或本事有什么用、特点是什么（如「炼体功法，共九层，练成后肉身如铁」）；原文没写就不写 d。
+8. rel 只写两人之间的关系变化：新建立 s=新、类型改变 s=变、决裂 s=断；k 必须从给定词里选；敌人不能写成同门，职场里用 同事/上司/下属/合作/竞争。
+9. arc.e 只有这一段结尾明显进入新的剧情阶段才写 true，并在 arc.n 给 4 到 8 字的阶段名；否则 false、n 空字符串。
+10. 所有文字用简体中文，不要编造原文没有的内容；输出必须是完整合法的 JSON（以 { 开头、以 } 结尾）。
 """.trimIndent()
     }
 }

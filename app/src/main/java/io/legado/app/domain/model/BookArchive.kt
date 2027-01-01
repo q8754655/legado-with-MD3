@@ -114,12 +114,15 @@ data class ArchiveTheme(
     val semantic: String = "",
     val protagonist: String = "",
     val source: String = "fallback",
+    /** 题材面板：combat = 战斗文（境界/功法/装备栏）；daily = 都市/日常（身份/本事/随身面板） */
+    val mode: String = "combat",
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("h", hue)
         addProperty("sem", semantic)
         addProperty("hero", protagonist)
         addProperty("src", source)
+        addProperty("md", mode)
     }
 
     companion object {
@@ -128,6 +131,7 @@ data class ArchiveTheme(
             semantic = o.s("sem"),
             protagonist = o.s("hero"),
             source = o.s("src"),
+            mode = o.s("md").ifBlank { "combat" },
         )
     }
 }
@@ -153,16 +157,19 @@ data class TechState(
     val level: String = "",
     val prevLevel: String = "",
     val chapter: Int = 0,
+    /** 功法/本事介绍（效果、特点），最多约 40 字 */
+    val detail: String = "",
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("n", name)
         addProperty("lv", level)
         addProperty("pv", prevLevel)
         addProperty("c", chapter)
+        if (detail.isNotBlank()) addProperty("d", detail)
     }
 
     companion object {
-        fun fromJson(o: JsonObject) = TechState(o.s("n"), o.s("lv"), o.s("pv"), o.i("c"))
+        fun fromJson(o: JsonObject) = TechState(o.s("n"), o.s("lv"), o.s("pv"), o.i("c"), o.s("d"))
     }
 }
 
@@ -172,6 +179,10 @@ data class ItemState(
     val act: String = "得",
     val chapter: Int = 0,
     val note: String = "",
+    /** 品阶：凡品 / 良品 / 精良 / 史诗 / 传说（可空） */
+    val grade: String = "",
+    /** 物品详细介绍（用途、来历、效果），最多约 60 字 */
+    val detail: String = "",
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("n", name)
@@ -179,10 +190,14 @@ data class ItemState(
         addProperty("a", act)
         addProperty("c", chapter)
         if (note.isNotBlank()) addProperty("note", note)
+        if (grade.isNotBlank()) addProperty("g", grade)
+        if (detail.isNotBlank()) addProperty("d", detail)
     }
 
     companion object {
-        fun fromJson(o: JsonObject) = ItemState(o.s("n"), o.s("k"), o.s("a").ifBlank { "得" }, o.i("c"), o.s("note"))
+        fun fromJson(o: JsonObject) = ItemState(
+            o.s("n"), o.s("k"), o.s("a").ifBlank { "得" }, o.i("c"), o.s("note"), o.s("g"), o.s("d"),
+        )
     }
 }
 
@@ -211,8 +226,11 @@ data class StageState(
     val realm: String = "",
     val realmChapter: Int = 0,
     val techs: List<TechState> = emptyList(),
+    /** 本阶段发生变动的物品（得/失/送/毁） */
     val items: List<ItemState> = emptyList(),
     val rels: List<RelChange> = emptyList(),
+    /** 截至本阶段结束仍持有的全部物品（累计库存，供装备/随身面板用） */
+    val bag: List<ItemState> = emptyList(),
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("st", stage)
@@ -222,6 +240,7 @@ data class StageState(
         add("tech", JsonArray().apply { techs.forEach { add(it.toJson()) } })
         add("item", JsonArray().apply { items.forEach { add(it.toJson()) } })
         add("rel", JsonArray().apply { rels.forEach { add(it.toJson()) } })
+        if (bag.isNotEmpty()) add("bag", JsonArray().apply { bag.forEach { add(it.toJson()) } })
     }
 
     companion object {
@@ -233,6 +252,7 @@ data class StageState(
             techs = o.arr("tech").mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject?.let { TechState.fromJson(it) } },
             items = o.arr("item").mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject?.let { ItemState.fromJson(it) } },
             rels = o.arr("rel").mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject?.let { RelChange.fromJson(it) } },
+            bag = o.arr("bag").mapNotNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject?.let { ItemState.fromJson(it) } },
         )
     }
 }

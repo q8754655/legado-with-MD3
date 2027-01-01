@@ -74,6 +74,42 @@ internal fun effectiveFrame(state: BookArchiveUiState, archive: BookArchive): In
     return ArchivePalette.autoFrame(archive.theme.semantic) % FRAME_COUNT
 }
 
+/** 面板皮肤：combat = 装备栏（境界/功法/装备格）；daily = 随身面板（身份/本事/随身格）。 */
+internal fun effectiveMode(state: BookArchiveUiState, archive: BookArchive): String = when (state.modeStyle) {
+    0 -> "combat"
+    1 -> "daily"
+    else -> if (archive.theme.mode == "combat") "combat" else "daily"
+}
+
+/** 面板文案（按皮肤切换叫法，避免都市文里出现「境界/功法/装备」）。 */
+internal data class ModeLabels(
+    val realm: String,
+    val tech: String,
+    val item: String,
+    val panel: String,
+    val panelHint: String,
+    val slotsTitle: String,
+) {
+    companion object {
+        fun of(mode: String): ModeLabels =
+            if (isDailyMode(mode)) ModeLabels(
+                realm = "身份地位",
+                tech = "本事",
+                item = "物件",
+                panel = "随身面板",
+                panelHint = "点格子看详情 · 手机/车/资产/证件/信物",
+                slotsTitle = "随身格",
+            ) else ModeLabels(
+                realm = "境界",
+                tech = "功法",
+                item = "装备",
+                panel = "装备栏",
+                panelHint = "点格子看详情 · 点主角头像换金框",
+                slotsTitle = "装备格",
+            )
+    }
+}
+
 /** 普通人物头像：语义色圆底 + 与主角的关系色外环。 */
 @Composable
 internal fun CharAvatar(
