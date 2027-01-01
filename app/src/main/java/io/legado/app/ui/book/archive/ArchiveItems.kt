@@ -93,7 +93,8 @@ internal fun collectArchiveItems(archive: BookArchive): List<ArchiveItemEntry> {
         c.states.lastOrNull()?.bag?.forEach { finalHeld.add(it.name.trim()) }
     }
     return map.values.map { acc ->
-        val holders = acc.holders.toList()
+        val heroName = archive.theme.protagonist
+        val holders = acc.holders.toList().sortedBy { if (it == heroName) 0 else 1 }
         ArchiveItemEntry(
             item = acc.item.copy(act = "得"),
             holders = holders,

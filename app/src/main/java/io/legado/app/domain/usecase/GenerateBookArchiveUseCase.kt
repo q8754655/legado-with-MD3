@@ -540,16 +540,23 @@ class GenerateBookArchiveUseCase(
                         )
                     }
                 }
-                changes.add(
-                    DeltaChange(
-                        who = who,
-                        identity = cleanVal(o.jStr("id")).take(30),
-                        realm = cleanVal(o.jStr("realm")).take(24),
-                        realmChapter = o.jInt("rc").takeIf { it > 0 }?.let { clampC(it) } ?: 0,
-                        techs = techs.distinctBy { it.name }.take(6),
-                        items = items.distinctBy { it.name }.take(8),
+                val id = cleanVal(o.jStr("id")).take(30)
+                val realm = cleanVal(o.jStr("realm")).take(24)
+                val techsD = techs.distinctBy { it.name }.take(6)
+                val itemsD = items.distinctBy { it.name }.take(8)
+                // 丢掉只有人名、没有任何实质变化（身份/境界/功法/物品全空）的垃圾条目
+                if (id.isNotEmpty() || realm.isNotEmpty() || techsD.isNotEmpty() || itemsD.isNotEmpty()) {
+                    changes.add(
+                        DeltaChange(
+                            who = who,
+                            identity = id,
+                            realm = realm,
+                            realmChapter = o.jInt("rc").takeIf { it > 0 }?.let { clampC(it) } ?: 0,
+                            techs = techsD,
+                            items = itemsD,
+                        )
                     )
-                )
+                }
             }
         }
         val rels = ArrayList<DeltaRel>()
@@ -984,7 +991,12 @@ class GenerateBookArchiveUseCase(
         val names = LinkedHashSet<String>()
         introMap.keys.forEach { names.add(it) }
         ds.forEach { d ->
-            d.changes.forEach { val n = cleanName(it.who); if (n.isNotEmpty()) names.add(n) }
+            d.changes.forEach {
+                val n = cleanName(it.who)
+                val substantive = it.identity.isNotBlank() || it.realm.isNotBlank() ||
+                    it.techs.isNotEmpty() || it.items.isNotEmpty()
+                if (n.isNotEmpty() && substantive) names.add(n)
+            }
             d.rels.forEach {
                 val a = cleanName(it.a); val b = cleanName(it.b)
                 if (a.isNotEmpty()) names.add(a)
@@ -1237,8 +1249,12 @@ class GenerateBookArchiveUseCase(
         return counter.entries.sortedByDescending { it.value }.take(30).map { it.key }
     }
 
-    private fun cleanName(raw: String): String =
-        raw.trim().substringBefore("（").substringBefore("(").trim()
+    private fun cleanName(raw: String): String {
+        val n = raw.trim().substringBefore("（").substringBefore("(").trim()
+        // 模型偶尔把角色说明写进人名（如「主角·老板」）：统一归到「主角」，避免出现带前缀的怪名字
+        if (n.startsWith("主角·") || n.startsWith("主角:")) return "主角"
+        return n
+    }
 
     // ---------------------------------------------------------------------
     // 私有 JSON 扩展
@@ -1299,7 +1315,7 @@ class GenerateBookArchiveUseCase(
         private const val TAG = "WBArchive"
         const val VERSION = "archive_v5"
         /** 整档聚合逻辑版本：只影响最终档案（阶段划分/主题色/题材面板），升级时可离线重聚合、不重调 AI。 */
-        const val AGG_VERSION = "agg_v4"
+        const val AGG_VERSION = "agg_v5"
         /** 单块正文少于此字数（10 章合计）视为预览残章，跳过不调 AI。 */
         private const val MIN_BLOCK_CHARS = 800
         private const val TASK_FINAL = "archive_final"
@@ -1355,7 +1371,7 @@ class GenerateBookArchiveUseCase(
 硬性规则：
 1. c、rc、tech.c、items.c 全部填该章开头【本段 k】里的 k（阿拉伯数字 1 到本段章数），不要填章节标题里的数字，不要写字母。
 2. ev 最多 10 条，只写推动剧情的大事（突破、得宝、学功法、结识重要人物、反目、大战、揭秘），每条 x 不超过 35 字；不要重复同一条事件。
-3. 主角的 id 必须以「主角·」开头（如「主角·外门弟子」「主角·实习医生」）；主角的 sem 从上面词表选一个最核心的能力或风格词。
+3. n 字段只写原文里的人物真名（如「江遇」「夏天」），绝对不要把「主角·」或身份写进 n；只有 id 字段必须以「主角·」开头（如「主角·外门弟子」「主角·实习医生」）。主角的 sem 从上面词表选一个最核心的能力或风格词。
 4. new 只列这一段第一次出场的人物，最多 6 个；sem、tem 必须从上面词表原样选一个词；imp：1 路人、2 重要、3 核心。
 5. chg 只写有变化的人：只要本段出现境界突破、修为提升或身份/职位变化，realm 就必须填（如「练气三层」「筑基初期」「高中生」「咖啡店老板」「主管」，不超过 10 字），这是必填；确实没有任何变化才省略该字段，不要写「无」。新学功法或本事、层数提升才写 tech（lv 写「三层」「第3层」「入门」这类）；得到、失去、送出或损毁物品才写 items。
 6. 每件物品都要尽量带 g（品阶）和 d（详细介绍）：
