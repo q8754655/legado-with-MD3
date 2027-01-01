@@ -161,7 +161,11 @@ object ChapterCommentRepository {
                     wbcc("load err: ${e.localizedMessage}")
                     Result(ok = false, message = "本章说获取失败：${e.localizedMessage ?: "网络异常"}")
                 }
-                .copy(paragraphs = paragraphs)
+                .let { r ->
+                    // 番茄/七猫/书旗的 paragraphId 按「不含首行标题」的正文段编号，其 paragraphs 已给出不含标题的正文段；
+                    // 起点沿用含标题的 splitParagraphs。仅当结果未带 paragraphs 时用含标题的段落表补（避免整章面板引文错位一段）。
+                    if (r.paragraphs.isEmpty()) r.copy(paragraphs = paragraphs) else r
+                }
             wbcc("load ${book.name}|${chapter.index} ok=${result.ok} site=${result.site} total=${result.total} groups=${result.groups.size} msg=${result.message}")
             if (cache.size >= CACHE_MAX) {
                 val oldest = cache.entries.minByOrNull { it.value.at }?.key

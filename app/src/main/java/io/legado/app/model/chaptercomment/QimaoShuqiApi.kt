@@ -85,7 +85,6 @@ object QimaoShuqiApi {
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
             val body = r.body?.string().orEmpty()
-            log("GET ${url.take(110)} -> ${r.code} len=${body.length} head=${body.take(140).replace("\n", " ")}")
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return body
         }
@@ -96,7 +95,6 @@ object QimaoShuqiApi {
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
             val text = r.body?.string().orEmpty()
-            log("POST ${url.take(110)} -> ${r.code} len=${text.length} body=${if (text.length <= 420) text else text.take(140)}")
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return text
         }
@@ -120,7 +118,7 @@ object QimaoShuqiApi {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            log("POSTC ${url.take(110)} -> $code len=${text.length} body=${if (text.length <= 420) text else text.take(140)}")
+            log("POSTC ${url.take(110)} -> $code len=${text.length}")
             if (code !in 200..299) error("HTTP $code")
             return text
         } finally {
@@ -421,7 +419,6 @@ object QimaoShuqiApi {
         p["key"] = "sq_h5_gateway"
         p["_public"] = SQ_FP
         val body = sqQs(p)
-        log("sqOcean uid=$uid host=$host path=$path body=$body")
         return httpPostConn(
             "$host$path", body,
             mapOf(
@@ -502,12 +499,14 @@ object QimaoShuqiApi {
                     val o = el.asJsonObject
                     val meme = o.obj("memeInfo")
                     val img = meme?.str("imgUrl").orEmpty().ifBlank { meme?.str("url").orEmpty() }.ifBlank { meme?.str("iconUrl").orEmpty() }
+                    val rawText = o.str("text").trim()
+                    val content = rawText.ifBlank { if (img.isNotBlank()) "[图片]" else "[表情]" }
                     out.add(
                         Comment(
                             id = o.str("mid"),
                             nick = o.str("nickname").trim().ifBlank { "书友" },
                             avatar = o.str("userPhoto"),
-                            content = o.str("text").trim(),
+                            content = content,
                             image = img,
                             likeCount = o.str("likes").toIntOrNull() ?: 0,
                             time = sqTime(o.str("pubTime")),
