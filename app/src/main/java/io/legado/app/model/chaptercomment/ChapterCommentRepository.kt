@@ -610,7 +610,7 @@ object ChapterCommentRepository {
     }
 
     private val CHAPTER_NO_PREFIX = Regex(
-        """^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*[章节回话]\s*"""
+        """^第\s*[【\[（(]?\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*[】\]）)]?\s*[章节回话]\s*"""
     )
     private val VOLUME_PREFIX = Regex(
         """^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*卷"""
@@ -712,7 +712,7 @@ object ChapterCommentRepository {
 
     /** 提取「第XXX章/节/回」里的章节号，支持阿拉伯数字与中文数字。 */
     private fun parseChapterNumber(title: String): Int? {
-        val m = Regex("""第\s*([0-9０-９零〇一二两三四五六七八九十百千万]+)\s*[章节回话]""").find(title)
+        val m = Regex("""第\s*[【\[（(]?\s*([0-9０-９零〇一二两三四五六七八九十百千万]+)\s*[】\]）)]?\s*[章节回话]""").find(title)
             ?: return null
         val raw = m.groupValues[1].map { c ->
             if (c in '０'..'９') ('0' + (c - '０')) else c
@@ -1143,7 +1143,10 @@ object ChapterCommentRepository {
         return map
     }
 
-    /** 书旗气泡表：段落表按 orderId（0 起，正文段）给出评论数，与 bodyParagraphs 下标一一对应。 */
+    /**
+     * 书旗气泡表：段落表 orderId 是 1 起的正文段号（实测 orderId 0 是章节标题行，orderId k 对应 bodyParagraphs[k-1]），
+     * 与阅读器 1 起的段落气泡编号一致，直接作为 paragraphId。
+     */
     private fun shuqiStatMap(
         target: ShuqiTarget,
         bodyParagraphs: List<String>,
@@ -1155,9 +1158,9 @@ object ChapterCommentRepository {
         keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
         val map = HashMap<String, ParagraphCommentStat>()
         paras.forEach { p ->
-            if (p.count > 0) {
-                val pk = keys.getOrNull(p.orderId).orEmpty()
-                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(p.orderId + 1, p.count)
+            if (p.count > 0 && p.orderId >= 1) {
+                val pk = keys.getOrNull(p.orderId - 1).orEmpty()
+                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(p.orderId, p.count)
             }
         }
         return map
@@ -1245,7 +1248,7 @@ object ChapterCommentRepository {
         }
     }
 
-    /** 单段书旗段评（段落表 orderId 0 起 → 正文段下标，itemIndex 翻页最多 2 页）。 */
+    /** 单段书旗段评（段落表 orderId 1 起对应正文段号，同 paragraphIndex；itemIndex 翻页最多 2 页）。 */
     private fun loadShuqiParagraph(
         target: ShuqiTarget,
         chapter: BookChapter,
@@ -1253,15 +1256,14 @@ object ChapterCommentRepository {
         bodyParagraphs: List<String>,
     ): Result {
         return try {
-            val order = paragraphIndex - 1
-            if (order < 0) {
+            if (paragraphIndex < 1) {
                 return Result(
                     ok = false, site = "书旗", message = "段落序号无效",
                     paragraphs = bodyParagraphs, localBook = target.local,
                 )
             }
             val paras = sqParagraphs(target.bookId, target.chapterId)
-            val para = paras.firstOrNull { it.orderId == order }
+            val para = paras.firstOrNull { it.orderId == paragraphIndex }
                 ?: return Result(
                     ok = false, site = "书旗", message = "该段暂无书友评论",
                     paragraphs = bodyParagraphs, localBook = target.local,
@@ -1357,9 +1359,8 @@ object ChapterCommentRepository {
         val body = fanqieBodyParagraphs(chapter, splitParagraphs(chapterContent))
         return try {
             val paras = sqParagraphs(target.bookId, target.chapterId)
-            val hits = paras.filter { it.count > 0 }
+            val hits = paras.filter { it.count > 0 && it.orderId in 1..body.size }
                 .sortedByDescending { it.count }
-                .filter { it.orderId in body.indices }
                 .take(12)
             if (hits.isEmpty()) {
                 return Result(
@@ -1372,7 +1373,7 @@ object ChapterCommentRepository {
                 val page = runCatching {
                     QimaoShuqiApi.sqComments(target.bookId, target.chapterId, p.paragraphId)
                 }.getOrNull() ?: return@forEach
-                val pid = p.orderId + 1
+                val pid = p.orderId
                 val comments = page.comments.map { shuqiCommentItem(it, pid) }
                 if (comments.isNotEmpty()) groups.add(ParagraphGroup(pid, p.count, comments))
             }
