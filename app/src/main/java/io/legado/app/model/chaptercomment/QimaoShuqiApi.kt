@@ -7,6 +7,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -97,6 +99,32 @@ object QimaoShuqiApi {
             log("POST ${url.take(110)} -> ${r.code} len=${text.length} body=${if (text.length <= 420) text else text.take(140)}")
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return text
+        }
+    }
+
+    /**
+     * 书旗 ocean 网关专用 POST：走 HttpURLConnection（HTTP/1.1，和原书源 jsoup 通道同一底层）。
+     * 实测 OkHttp 发同样字节的请求会被网关返回 success 但 paragraphList 为空的降级模板；换栈后正常。
+     */
+    private fun httpPostConn(url: String, body: String, headers: Map<String, String>): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10000
+            readTimeout = 15000
+            instanceFollowRedirects = true
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            log("POSTC ${url.take(110)} -> $code len=${text.length} body=${if (text.length <= 420) text else text.take(140)}")
+            if (code !in 200..299) error("HTTP $code")
+            return text
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -394,7 +422,14 @@ object QimaoShuqiApi {
         p["_public"] = SQ_FP
         val body = sqQs(p)
         log("sqOcean uid=$uid host=$host path=$path body=$body")
-        return httpPost("$host$path", body, mapOf("User-Agent" to UA_MOBILE))
+        return httpPostConn(
+            "$host$path", body,
+            mapOf(
+                "User-Agent" to UA_MOBILE,
+                "Content-Type" to "application/x-www-form-urlencoded",
+                "Accept" to "*/*",
+            ),
+        )
     }
 
     /** 书旗段评段落表：orderId（0 起，正文段）+ 段 ID + 评论数。 */
