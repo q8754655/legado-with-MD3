@@ -934,7 +934,9 @@ class GenerateBookArchiveUseCase(
         coverHue: Int? = null,
     ): BookArchive {
         val ds = deltas.sortedBy { it.from }
-        val analyzedTo = ds.maxOf { it.to }
+        val analyzedTo = ds.maxOf { it.to }.coerceAtMost(totalCh)
+        // 跳过块（预览残章）只占进度范围，不参与阶段切分，否则会凭空切出一堆空阶段
+        val realDs = ds.filter { !it.skipped }
 
         // ---------- 1) 阶段（J4 混合） ----------
         val stageList = ArrayList<ArchiveStage>()
@@ -942,7 +944,7 @@ class GenerateBookArchiveUseCase(
         var pendingArc = ""
         // 本段内有没有出现过卷界 / AI 弧信号：都没有时按 MID_STAGE 兜底切段，避免整本只剩一个阶段
         var segSignal = false
-        ds.forEach { d ->
+        realDs.forEach { d ->
             val len = d.to - start + 1
             if (d.arcName.isNotBlank()) pendingArc = d.arcName
             val crossVol = volBreaks.any { it in start until d.to }
@@ -959,6 +961,10 @@ class GenerateBookArchiveUseCase(
             } else if (signal) {
                 segSignal = true
             }
+        }
+        if (realDs.isEmpty() && analyzedTo >= start) {
+            stageList.add(ArchiveStage(0, "预览残章", start, analyzedTo, open = false))
+            start = analyzedTo + 1
         }
         if (start <= analyzedTo) {
             val name = pendingArc.ifBlank { "第 ${stageList.size + 1} 阶段" }
@@ -1165,7 +1171,9 @@ class GenerateBookArchiveUseCase(
             characters = characters,
             relations = relations,
             events = events,
-            shortBlocks = ds.filter { it.skipped }.map { "第 ${it.from}–${it.to} 章" },
+            shortBlocks = ds.filter { it.skipped }.map {
+                "第 ${it.from.coerceAtMost(totalCh)}–${it.to.coerceAtMost(totalCh)} 章"
+            },
         )
     }
 
@@ -1339,7 +1347,7 @@ class GenerateBookArchiveUseCase(
         private const val TAG = "WBArchive"
         const val VERSION = "archive_v5"
         /** 整档聚合逻辑版本：只影响最终档案（阶段划分/主题色/题材面板），升级时可离线重聚合、不重调 AI。 */
-        const val AGG_VERSION = "agg_v5"
+        const val AGG_VERSION = "agg_v6"
         /** 单块正文少于此字数（10 章合计）视为预览残章，跳过不调 AI。 */
         private const val MIN_BLOCK_CHARS = 800
         /** 单章去掉占位句后至少要有这么多字才算「有实质正文」；不足一半章节有实质正文的块同样按预览残章跳过。 */
