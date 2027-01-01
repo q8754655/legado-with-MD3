@@ -28,9 +28,11 @@ import java.util.concurrent.TimeUnit
  * 本章说（段评 / 章评）抓取。
  *
  * 目前接入：起点（m.qidian.com 的 reviewsummary4m / reviewlist4m，匿名可读，VIP 章同样可读）、
- * 番茄（App 端 commentapi idea/list + comment/list，匿名设备注册 + 签名，见 FanqieReadingApi）。
- * 本地同名书：按书名 + 作者在起点搜书页找 bookId，再按章节名匹配目录，段落评论按段落序号对齐。
- * 其他站点（番茄需设备签名、刺猬猫需登录 token、飞卢网页只有整本书评）后续再扩展。
+ * 番茄（App 端 commentapi idea/list + comment/list，匿名设备注册 + 签名，见 FanqieReadingApi）、
+ * 七猫（wtzw.com 段落气泡 p = md5(段落正文).take(8)，匿名可读）、
+ * 书旗（shuqi ocean h5 网关，段评按段落 orderId 0 起对齐，含付费章段评，见 QimaoShuqiApi）。
+ * 本地同名书：按书名 + 作者在站点搜书页找 bookId，再按章节名匹配目录，段落评论按段落序号 / 段落文本对齐。
+ * 七猫 / 书旗是免费站，收录了大量起点收费小说，可替代起点 VIP 章节的本章说。
  */
 object ChapterCommentRepository {
 
@@ -99,6 +101,15 @@ object ChapterCommentRepository {
     private val alignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
     private val fanqieBookIdCache = ConcurrentHashMap<String, String>()
     private val fanqieAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
+    private val qmBookIdCache = ConcurrentHashMap<String, String>()
+    private val qmBookMissCache = ConcurrentHashMap<String, Long>()
+    private val qmChapterCache = ConcurrentHashMap<String, List<QimaoShuqiApi.Chapter>>()
+    private val qmAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
+    private val sqBookIdCache = ConcurrentHashMap<String, String>()
+    private val sqBookMissCache = ConcurrentHashMap<String, Long>()
+    private val sqChapterCache = ConcurrentHashMap<String, List<QimaoShuqiApi.Chapter>>()
+    private val sqAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
+    private val sqParaCache = ConcurrentHashMap<String, List<QimaoShuqiApi.Paragraph>>()
 
     private val cookieJar = object : CookieJar {
         private val store = HashMap<String, MutableList<Cookie>>()
@@ -178,17 +189,29 @@ object ChapterCommentRepository {
             val result: Map<String, ParagraphCommentStat> = try {
                 val target = resolveTarget(book, chapter)
                 if (target == null) {
-                    // 起点未命中（在线番茄书 / 本地书）→ 番茄段评
+                    // 起点未命中（在线番茄书 / 本地书）→ 番茄段评 → 七猫 → 书旗
                     val fq = resolveFanqieTarget(book, chapter)
-                    if (fq == null) {
-                        emptyMap<String, ParagraphCommentStat>()
-                    } else {
+                    if (fq != null) {
                         val stats = FanqieReadingApi.commentStats(fq.chapterId)
                         if (stats.isEmpty()) {
                             emptyMap<String, ParagraphCommentStat>()
                         } else {
                             val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
                             fanqieStatMap(stats, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
+                        }
+                    } else {
+                        val qm = resolveQimaoTarget(book, chapter)
+                        if (qm == null) {
+                            val sq = resolveShuqiTarget(book, chapter)
+                            if (sq == null) {
+                                emptyMap()
+                            } else {
+                                val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+                                shuqiStatMap(sq, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
+                            }
+                        } else {
+                            val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+                            qimaoStatMap(qm, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
                         }
                     }
                 } else {
@@ -243,16 +266,24 @@ object ChapterCommentRepository {
         try {
             val target = resolveTarget(book, chapter)
             if (target == null) {
+                val body = fanqieBodyParagraphs(chapter, paragraphs)
                 val fq = resolveFanqieTarget(book, chapter)
                 if (fq != null) {
-                    return@withContext loadFanqieParagraph(
-                        fq, chapter, paragraphIndex, fanqieBodyParagraphs(chapter, paragraphs)
-                    )
+                    return@withContext loadFanqieParagraph(fq, chapter, paragraphIndex, body)
+                }
+                val qm = resolveQimaoTarget(book, chapter)
+                if (qm != null) {
+                    return@withContext loadQimaoParagraph(qm, chapter, paragraphIndex, body)
+                }
+                val sq = resolveShuqiTarget(book, chapter)
+                if (sq != null) {
+                    return@withContext loadShuqiParagraph(sq, chapter, paragraphIndex, body)
                 }
                 return@withContext Result(
                     ok = false,
                     site = "",
-                    message = if (localBook) "本地书未在起点/番茄找到同名同作者的作品" else "当前书源暂不支持本章说（已支持：起点、番茄）",
+                    message = if (localBook) "本地书未在起点/番茄/七猫/书旗找到同名同作者的作品"
+                    else "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗）",
                     localBook = localBook,
                     paragraphs = paragraphs,
                 )
@@ -368,40 +399,67 @@ object ChapterCommentRepository {
                 ?: return Result(ok = false, site = "起点", message = "无法识别起点章节 ID")
             return fetchQidian(onlineBookId, chapterId, chapterContent, book, local = false, chapter = chapter)
         }
-        // 本地书：按书名 + 作者匹配起点同名书
+        // 本地书：按书名 + 作者匹配起点同名书；起点目录 / 未匹配则依次回退 番茄 / 七猫 / 书旗
         if (!book.bookUrl.startsWith("http", ignoreCase = true)) {
             val matchedBookId = bookIdCache[book.bookUrl]
                 ?: searchQidianBookId(book.name, book.author)?.also { bookIdCache[book.bookUrl] = it }
-            if (matchedBookId == null) {
-                val fq = resolveFanqieTarget(book, chapter)
-                if (fq != null) return fetchFanqie(fq, chapter, chapterContent, local = true)
+            if (matchedBookId != null) {
+                val alignKey = "${book.bookUrl}|$matchedBookId"
+                val aligned = alignCache[alignKey]
+                    ?: alignLocalChapters(book, matchedBookId)?.also { alignCache[alignKey] = it }
+                val matched = aligned?.get(chapter.index) ?: matchQidianChapter(matchedBookId, chapter)
+                val chapterId = matched?.first
+                if (chapterId != null) {
+                    return fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
+                }
+                // 起点目录拿不到（匿名目录接口失效等）或未对齐 → 换 番茄 / 七猫 / 书旗
+                val alt = runCatching {
+                    fetchAlternatives(book, chapter, chapterContent, local = true)
+                }.getOrNull()
+                if (alt != null) return alt
                 return Result(
-                    ok = false,
-                    site = "",
-                    message = "本地书未在起点/番茄找到同名同作者的作品，无法获取本章说",
-                    localBook = true,
-                )
-            }
-            val alignKey = "${book.bookUrl}|$matchedBookId"
-            val aligned = alignCache[alignKey]
-                ?: alignLocalChapters(book, matchedBookId)?.also { alignCache[alignKey] = it }
-            val matched = aligned?.get(chapter.index) ?: matchQidianChapter(matchedBookId, chapter)
-            val chapterId = matched?.first
-                ?: return Result(
                     ok = false,
                     site = "起点",
                     message = "起点目录中未匹配到本章（${chapter.title}）",
                     qidianBookId = matchedBookId,
                     localBook = true,
                 )
-            return fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
+            }
+            val alt = runCatching {
+                fetchAlternatives(book, chapter, chapterContent, local = true)
+            }.getOrNull()
+            if (alt != null) return alt
+            return Result(
+                ok = false,
+                site = "",
+                message = "本地书未在起点/番茄/七猫/书旗找到同名同作者的作品，无法获取本章说",
+                localBook = true,
+            )
         }
-        val fq = resolveFanqieTarget(book, chapter)
-        if (fq != null) return fetchFanqie(fq, chapter, chapterContent, local = false)
+        val alt = runCatching {
+            fetchAlternatives(book, chapter, chapterContent, local = false)
+        }.getOrNull()
+        if (alt != null) return alt
         return Result(
             ok = false,
-            message = "当前书源暂不支持本章说（已支持：起点、番茄；刺猬猫/飞卢待接入）",
+            message = "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗）",
         )
+    }
+
+    /** 起点未匹配时的替代来源：番茄 → 七猫 → 书旗，全部未命中返回 null。 */
+    private fun fetchAlternatives(
+        book: Book,
+        chapter: BookChapter,
+        chapterContent: String?,
+        local: Boolean,
+    ): Result? {
+        val fq = resolveFanqieTarget(book, chapter)
+        if (fq != null) return fetchFanqie(fq, chapter, chapterContent, local)
+        val qm = resolveQimaoTarget(book, chapter)
+        if (qm != null) return fetchQimao(qm, chapter, chapterContent)
+        val sq = resolveShuqiTarget(book, chapter)
+        if (sq != null) return fetchShuqi(sq, chapter, chapterContent)
+        return null
     }
 
     // ---------------- 起点 ----------------
@@ -953,6 +1011,387 @@ object ChapterCommentRepository {
                 ok = false, site = "番茄",
                 message = "番茄本章说获取失败：${e.localizedMessage ?: "网络异常"}",
                 paragraphs = paragraphs, localBook = local,
+            )
+        }
+    }
+
+    // ---------------- 七猫 / 书旗（免费站，含起点收费书的免费版段评） ----------------
+
+    private data class QimaoTarget(
+        val bookId: String,
+        val chapterId: String,
+        val chapterMd5: String,
+        val local: Boolean,
+    )
+
+    private data class ShuqiTarget(val bookId: String, val chapterId: String, val local: Boolean)
+
+    private fun httpsUrl(u: String): String =
+        if (u.startsWith("http://", ignoreCase = true)) "https://" + u.substring(7) else u
+
+    private fun isLocalBook(book: Book): Boolean = !book.bookUrl.startsWith("http", ignoreCase = true)
+
+    private fun qmCachedBookId(book: Book): String? {
+        qmBookIdCache[book.bookUrl]?.takeIf { it.isNotBlank() }?.let { return it }
+        val missAt = qmBookMissCache[book.bookUrl]
+        if (missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS) return null
+        val id = runCatching { QimaoShuqiApi.qmSearch(book.name, book.author)?.id }.getOrNull()
+        if (id.isNullOrBlank()) {
+            if (qmBookMissCache.size >= 60) qmBookMissCache.clear()
+            qmBookMissCache[book.bookUrl] = System.currentTimeMillis()
+            return null
+        }
+        qmBookIdCache[book.bookUrl] = id
+        return id
+    }
+
+    private fun qmChapters(bookId: String): List<QimaoShuqiApi.Chapter> {
+        qmChapterCache[bookId]?.let { return it }
+        val list = runCatching { QimaoShuqiApi.qmChapters(bookId) }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) {
+            if (qmChapterCache.size >= 30) qmChapterCache.clear()
+            qmChapterCache[bookId] = list
+        }
+        return list
+    }
+
+    /** 解析七猫目标：在线七猫书 / 本地书（或其它书源）按书名 + 作者匹配七猫同名书，再按章节名对齐。 */
+    private fun resolveQimaoTarget(book: Book, chapter: BookChapter): QimaoTarget? {
+        val bookId = qmCachedBookId(book) ?: return null
+        val chapters = qmChapters(bookId)
+        if (chapters.isEmpty()) return null
+        val pairs = chapters.map { it.id to it.title }
+        val alignKey = "${book.bookUrl}|$bookId"
+        val aligned = qmAlignCache[alignKey]
+            ?: alignLocalToRemote(book, pairs)?.also { qmAlignCache[alignKey] = it }
+        val chapterId = (aligned?.get(chapter.index) ?: matchRemoteChapter(pairs, chapter))?.first
+            ?: return null
+        val md5 = chapters.firstOrNull { it.id == chapterId }?.md5.orEmpty()
+        if (md5.isBlank()) return null
+        return QimaoTarget(bookId, chapterId, md5, isLocalBook(book))
+    }
+
+    private fun sqCachedBookId(book: Book): String? {
+        sqBookIdCache[book.bookUrl]?.takeIf { it.isNotBlank() }?.let { return it }
+        val missAt = sqBookMissCache[book.bookUrl]
+        if (missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS) return null
+        val id = runCatching { QimaoShuqiApi.sqSearch(book.name, book.author)?.id }.getOrNull()
+        if (id.isNullOrBlank()) {
+            if (sqBookMissCache.size >= 60) sqBookMissCache.clear()
+            sqBookMissCache[book.bookUrl] = System.currentTimeMillis()
+            return null
+        }
+        sqBookIdCache[book.bookUrl] = id
+        return id
+    }
+
+    private fun sqChapters(bookId: String): List<QimaoShuqiApi.Chapter> {
+        sqChapterCache[bookId]?.let { return it }
+        val list = runCatching { QimaoShuqiApi.sqChapters(bookId) }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) {
+            if (sqChapterCache.size >= 30) sqChapterCache.clear()
+            sqChapterCache[bookId] = list
+        }
+        return list
+    }
+
+    /** 解析书旗目标：在线书旗书 / 本地书（或其它书源）按书名 + 作者匹配书旗同名书，再按章节名对齐。 */
+    private fun resolveShuqiTarget(book: Book, chapter: BookChapter): ShuqiTarget? {
+        val bookId = sqCachedBookId(book) ?: return null
+        val chapters = sqChapters(bookId)
+        if (chapters.isEmpty()) return null
+        val pairs = chapters.map { it.id to it.title }
+        val alignKey = "${book.bookUrl}|$bookId"
+        val aligned = sqAlignCache[alignKey]
+            ?: alignLocalToRemote(book, pairs)?.also { sqAlignCache[alignKey] = it }
+        val chapterId = (aligned?.get(chapter.index) ?: matchRemoteChapter(pairs, chapter))?.first
+            ?: return null
+        return ShuqiTarget(bookId, chapterId, isLocalBook(book))
+    }
+
+    private fun sqParagraphs(bookId: String, chapterId: String): List<QimaoShuqiApi.Paragraph> {
+        val key = "$bookId|$chapterId"
+        sqParaCache[key]?.let { return it }
+        val list = runCatching { QimaoShuqiApi.sqParagraphs(bookId, chapterId) }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) {
+            if (sqParaCache.size >= 80) sqParaCache.clear()
+            sqParaCache[key] = list
+        }
+        return list
+    }
+
+    /**
+     * 七猫气泡表：p = md5(trim(段落正文)).take(8)，与段落顺序无关，直接用本地正文段落算 hash 匹配。
+     * 同章重复段落无法区分，宁可不显示。
+     */
+    private fun qimaoStatMap(
+        target: QimaoTarget,
+        bodyParagraphs: List<String>,
+    ): Map<String, ParagraphCommentStat> {
+        val bubbles = QimaoShuqiApi.qmBubbles(target.bookId, target.chapterId, target.chapterMd5)
+        if (bubbles.isEmpty()) return emptyMap()
+        val keys = bodyParagraphs.map { paragraphKey(it) }
+        val dup = HashMap<String, Int>()
+        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
+        val map = HashMap<String, ParagraphCommentStat>()
+        bodyParagraphs.forEachIndexed { idx, text ->
+            val pk = keys[idx]
+            if (pk.isEmpty() || dup[pk] != 1) return@forEachIndexed
+            val c = bubbles[QimaoShuqiApi.qmParagraphHash(text)] ?: 0
+            if (c > 0) map[pk] = ParagraphCommentStat(idx + 1, c)
+        }
+        return map
+    }
+
+    /** 书旗气泡表：段落表按 orderId（0 起，正文段）给出评论数，与 bodyParagraphs 下标一一对应。 */
+    private fun shuqiStatMap(
+        target: ShuqiTarget,
+        bodyParagraphs: List<String>,
+    ): Map<String, ParagraphCommentStat> {
+        val paras = sqParagraphs(target.bookId, target.chapterId)
+        if (paras.isEmpty()) return emptyMap()
+        val keys = bodyParagraphs.map { paragraphKey(it) }
+        val dup = HashMap<String, Int>()
+        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
+        val map = HashMap<String, ParagraphCommentStat>()
+        paras.forEach { p ->
+            if (p.count > 0) {
+                val pk = keys.getOrNull(p.orderId).orEmpty()
+                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(p.orderId + 1, p.count)
+            }
+        }
+        return map
+    }
+
+    private fun qimaoCommentItem(c: QimaoShuqiApi.Comment, paragraphIndex: Int): CommentItem =
+        CommentItem(
+            id = c.id,
+            paragraphIndex = paragraphIndex,
+            nickName = c.nick.ifBlank { "书友" },
+            avatar = httpsUrl(c.avatar),
+            content = c.content,
+            likeCount = c.likeCount,
+            time = c.time,
+            quoteContent = "",
+        )
+
+    private fun shuqiCommentItem(c: QimaoShuqiApi.Comment, paragraphIndex: Int): CommentItem =
+        CommentItem(
+            id = c.id,
+            paragraphIndex = paragraphIndex,
+            nickName = c.nick.ifBlank { "书友" },
+            avatar = httpsUrl(c.avatar),
+            content = c.content,
+            likeCount = c.likeCount,
+            time = c.time,
+            quoteContent = if (c.replyTo.isNotBlank()) "回复 @${c.replyTo}" else "",
+        )
+
+    /** 单段七猫段评（最多翻 3 页；段落 hash 由该段正文算出）。 */
+    private fun loadQimaoParagraph(
+        target: QimaoTarget,
+        chapter: BookChapter,
+        paragraphIndex: Int,
+        bodyParagraphs: List<String>,
+    ): Result {
+        return try {
+            val text = bodyParagraphs.getOrNull(paragraphIndex - 1)
+            if (text.isNullOrBlank()) {
+                return Result(
+                    ok = false, site = "七猫", message = "段落序号无效",
+                    paragraphs = bodyParagraphs, localBook = target.local,
+                )
+            }
+            val hash = QimaoShuqiApi.qmParagraphHash(text)
+            val all = ArrayList<QimaoShuqiApi.Comment>()
+            var next = ""
+            var total = 0
+            var pages = 0
+            while (pages < 3 && hash.isNotEmpty()) {
+                val page = QimaoShuqiApi.qmComments(target.bookId, target.chapterId, hash, next)
+                if (pages == 0) total = page.total
+                all.addAll(page.comments)
+                pages++
+                if (page.next.isBlank() || page.next == next || page.comments.isEmpty()) break
+                next = page.next
+            }
+            val summaryCount = runCatching {
+                QimaoShuqiApi.qmBubbles(target.bookId, target.chapterId, target.chapterMd5)[hash] ?: 0
+            }.getOrDefault(0)
+            val comments = all.map { qimaoCommentItem(it, paragraphIndex) }
+            Result(
+                ok = comments.isNotEmpty(),
+                site = "七猫",
+                message = if (comments.isEmpty()) "该段暂无书友评论" else "",
+                total = when {
+                    summaryCount > 0 -> summaryCount
+                    total > 0 -> total
+                    else -> comments.size
+                },
+                loaded = comments.size,
+                groups = if (comments.isEmpty()) emptyList() else listOf(
+                    ParagraphGroup(paragraphIndex, comments.size, comments)
+                ),
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = bodyParagraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "七猫",
+                message = "七猫本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = bodyParagraphs, localBook = target.local,
+            )
+        }
+    }
+
+    /** 单段书旗段评（段落表 orderId 0 起 → 正文段下标，itemIndex 翻页最多 2 页）。 */
+    private fun loadShuqiParagraph(
+        target: ShuqiTarget,
+        chapter: BookChapter,
+        paragraphIndex: Int,
+        bodyParagraphs: List<String>,
+    ): Result {
+        return try {
+            val order = paragraphIndex - 1
+            if (order < 0) {
+                return Result(
+                    ok = false, site = "书旗", message = "段落序号无效",
+                    paragraphs = bodyParagraphs, localBook = target.local,
+                )
+            }
+            val paras = sqParagraphs(target.bookId, target.chapterId)
+            val para = paras.firstOrNull { it.orderId == order }
+                ?: return Result(
+                    ok = false, site = "书旗", message = "该段暂无书友评论",
+                    paragraphs = bodyParagraphs, localBook = target.local,
+                )
+            val all = ArrayList<QimaoShuqiApi.Comment>()
+            var idx = 0
+            var pages = 0
+            while (pages < 2) {
+                val page = QimaoShuqiApi.sqComments(target.bookId, target.chapterId, para.paragraphId, idx)
+                all.addAll(page.comments)
+                pages++
+                if (page.next.isBlank() || page.comments.isEmpty()) break
+                val ni = page.next.toIntOrNull() ?: break
+                if (ni == idx) break
+                idx = ni
+            }
+            val comments = all.map { shuqiCommentItem(it, paragraphIndex) }
+            Result(
+                ok = comments.isNotEmpty(),
+                site = "书旗",
+                message = if (comments.isEmpty()) "该段暂无书友评论" else "",
+                total = if (para.count > 0) para.count else comments.size,
+                loaded = comments.size,
+                groups = if (comments.isEmpty()) emptyList() else listOf(
+                    ParagraphGroup(paragraphIndex, comments.size, comments)
+                ),
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = bodyParagraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "书旗",
+                message = "书旗本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = bodyParagraphs, localBook = target.local,
+            )
+        }
+    }
+
+    /** 整章七猫本章说（更多操作 → 本章说）：评论最多的前 12 段。 */
+    private fun fetchQimao(
+        target: QimaoTarget,
+        chapter: BookChapter,
+        chapterContent: String?,
+    ): Result {
+        val body = fanqieBodyParagraphs(chapter, splitParagraphs(chapterContent))
+        return try {
+            val bubbles = QimaoShuqiApi.qmBubbles(target.bookId, target.chapterId, target.chapterMd5)
+            if (bubbles.isEmpty()) {
+                return Result(
+                    ok = false, site = "七猫", message = "本章暂无本章说",
+                    paragraphs = body, localBook = target.local,
+                )
+            }
+            val hits = bubbles.mapNotNull { (hash, cnt) ->
+                val idx = body.indexOfFirst { QimaoShuqiApi.qmParagraphHash(it) == hash }
+                if (idx < 0 || cnt <= 0) null else Triple(idx + 1, hash, cnt)
+            }.sortedByDescending { it.third }.take(12)
+            val groups = mutableListOf<ParagraphGroup>()
+            hits.forEach { (pid, hash, cnt) ->
+                val page = runCatching {
+                    QimaoShuqiApi.qmComments(target.bookId, target.chapterId, hash)
+                }.getOrNull() ?: return@forEach
+                val comments = page.comments.map { qimaoCommentItem(it, pid) }
+                if (comments.isNotEmpty()) groups.add(ParagraphGroup(pid, cnt, comments))
+            }
+            Result(
+                ok = groups.isNotEmpty(),
+                site = "七猫",
+                message = if (groups.isEmpty()) "本章暂无本章说" else "",
+                total = bubbles.values.sum(),
+                loaded = groups.sumOf { it.comments.size },
+                groups = groups,
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = body,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "七猫",
+                message = "七猫本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = body, localBook = target.local,
+            )
+        }
+    }
+
+    /** 整章书旗本章说：评论最多的前 12 段。 */
+    private fun fetchShuqi(
+        target: ShuqiTarget,
+        chapter: BookChapter,
+        chapterContent: String?,
+    ): Result {
+        val body = fanqieBodyParagraphs(chapter, splitParagraphs(chapterContent))
+        return try {
+            val paras = sqParagraphs(target.bookId, target.chapterId)
+            val hits = paras.filter { it.count > 0 }
+                .sortedByDescending { it.count }
+                .filter { it.orderId in body.indices }
+                .take(12)
+            if (hits.isEmpty()) {
+                return Result(
+                    ok = false, site = "书旗", message = "本章暂无本章说",
+                    paragraphs = body, localBook = target.local,
+                )
+            }
+            val groups = mutableListOf<ParagraphGroup>()
+            hits.forEach { p ->
+                val page = runCatching {
+                    QimaoShuqiApi.sqComments(target.bookId, target.chapterId, p.paragraphId)
+                }.getOrNull() ?: return@forEach
+                val pid = p.orderId + 1
+                val comments = page.comments.map { shuqiCommentItem(it, pid) }
+                if (comments.isNotEmpty()) groups.add(ParagraphGroup(pid, p.count, comments))
+            }
+            Result(
+                ok = groups.isNotEmpty(),
+                site = "书旗",
+                message = if (groups.isEmpty()) "本章暂无本章说" else "",
+                total = paras.sumOf { maxOf(it.count, 0) },
+                loaded = groups.sumOf { it.comments.size },
+                groups = groups,
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = body,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "书旗",
+                message = "书旗本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = body, localBook = target.local,
             )
         }
     }
