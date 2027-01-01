@@ -375,6 +375,15 @@ class GenerateBookArchiveUseCase(
                     append("（前文已出现的人物，仅供统一姓名用：").append(knownNames.joinToString("、")).append("）\n")
                 }
                 append(block.text.take(MAX_BLOCK_CHARS))
+                if (attempt >= 2) {
+                    append("\n\n【输出提醒】上一次提取过于简略。请重新通读全文，完整输出 JSON：")
+                    append("ev 写本段所有推动剧情的大事（通常 3–8 条）；")
+                    append("chg 写每位有变化的人物，其中 items 必须列出本段出现、获得、失去、送出的每件物品，并尽量带 g（品阶）与 d（15–45 字介绍）；")
+                    append("rel 写本段所有人物关系的新建立、变化或决裂；new 写本段首次出场的人物。")
+                    append("只输出 JSON，不要解释。")
+                } else {
+                    append("\n\n（请完整提取，宁多勿漏；只输出 JSON。）")
+                }
             }
             val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 3500, lastError) ?: continue
             val delta = parseDelta(out.text, block.from, block.to)
