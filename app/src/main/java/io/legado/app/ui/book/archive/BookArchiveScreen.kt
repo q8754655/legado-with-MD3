@@ -73,9 +73,15 @@ import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import io.legado.app.ui.widget.components.topbar.TopBarTextActionButton
+import io.legado.app.utils.sendToClip
 import io.legado.app.utils.share
 import io.legado.app.utils.toastOnUi
 import java.io.File
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -170,11 +176,18 @@ fun BookArchiveScreen(
                                     state.archive?.let { arc ->
                                         runCatching {
                                             val md = ArchiveExport.toMarkdown(arc, state.bookName, state.author)
-                                            val dir = File(ctx.cacheDir, "archive_export").apply { mkdirs() }
                                             val name = "《${safeExportFileName(state.bookName)}》伴读档案.md"
-                                            val file = File(dir, name)
-                                            file.writeText(md, Charsets.UTF_8)
-                                            ctx.share(file, "text/markdown", "分享伴读档案")
+                                            val dir = File(ctx.cacheDir, "archive_export").apply { mkdirs() }
+                                            val file = File(dir, name).apply { writeText(md, Charsets.UTF_8) }
+                                            // 总是先把 Markdown 复制到剪贴板（没有可接收分享的 App 时也能直接用）
+                                            runCatching { ctx.sendToClip(md) }
+                                            val saved = runCatching { saveArchiveExportToDownloads(ctx, name, md) }.getOrDefault(false)
+                                            if (saved && !hasTextShareTarget(ctx)) {
+                                                ctx.toastOnUi("已保存到 Download/阅读MD3导出，并复制到剪贴板")
+                                            }
+                                            if (hasTextShareTarget(ctx)) {
+                                                ctx.share(file, "text/plain", "分享伴读档案")
+                                            }
                                         }.onFailure { e ->
                                             ctx.toastOnUi("导出失败：${e.localizedMessage ?: "未知错误"}")
                                         }
@@ -1956,4 +1969,29 @@ private fun ErrorView(message: String, onRetry: () -> Unit) {
                 .padding(horizontal = 22.dp, vertical = 9.dp),
         )
     }
+}
+
+
+/** 系统里有没有能接收纯文本分享的 App（模拟器/精简系统可能没有）。 */
+private fun hasTextShareTarget(ctx: Context): Boolean = runCatching {
+    val probe = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_TEXT, "x")
+    }
+    ctx.packageManager.queryIntentActivities(probe, 0).isNotEmpty()
+}.getOrDefault(false)
+
+/** 把导出的 Markdown 写入公共下载目录 Download/阅读MD3导出（Android 10+ 走 MediaStore，无需存储权限）。 */
+private fun saveArchiveExportToDownloads(ctx: Context, name: String, md: String): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, "text/markdown")
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/阅读MD3导出")
+    }
+    val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+    ctx.contentResolver.openOutputStream(uri)?.use { os ->
+        os.write(md.toByteArray(Charsets.UTF_8))
+    } ?: return false
+    return true
 }
