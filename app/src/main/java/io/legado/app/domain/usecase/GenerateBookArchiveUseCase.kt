@@ -507,7 +507,7 @@ class GenerateBookArchiveUseCase(
                         items.add(
                             ItemState(
                                 name = n.take(20),
-                                kind = normalizeKind(t.jStr("k")),
+                                kind = normalizeKind(t.jStr("k"), n),
                                 act = cleanVal(t.jStr("act")).take(4).ifBlank { "得" },
                                 chapter = clampC(t.jInt("c")),
                                 note = cleanVal(t.jStr("note")).take(24),
@@ -602,10 +602,10 @@ class GenerateBookArchiveUseCase(
     }
 
     /** 物品大类归一到受控词表：兵器/防具/饰物/丹药/符箓/秘籍/资产/证件/信物/交通/电子/杂物。 */
-    private fun normalizeKind(raw: String): String {
+    private fun normalizeKind(raw: String, name: String = ""): String {
         val k = cleanVal(raw)
-        if (k.isEmpty()) return "杂物"
-        return when {
+        val byRaw = when {
+            k.isEmpty() || k == "杂物" || k == "其他" || k == "其它" -> ""
             k.contains("兵器") || k.contains("武器") || k.contains("法宝") || k.contains("装备") -> "兵器"
             k.contains("防具") || k.contains("护甲") || k.contains("盔甲") -> "防具"
             k.contains("饰") -> "饰物"
@@ -617,9 +617,25 @@ class GenerateBookArchiveUseCase(
             k.contains("信物") || k.contains("礼") -> "信物"
             k.contains("交通") || k.contains("车") -> "交通"
             k.contains("电子") || k.contains("设备") || k.contains("手机") -> "电子"
+            else -> ""
+        }
+        if (byRaw.isNotEmpty()) return byRaw
+        // 模型给了「杂物/空」时，按物品名兜底归类（都市物件也能落到正确大类并入格）
+        return when {
+            nameHas(name, "手机", "电脑", "相机", "平板", "耳机", "手表", "芯片", "钥匙") -> "电子"
+            nameHas(name, "车", "摩托", "飞机", "游艇", "单车") -> "交通"
+            nameHas(name, "房", "别墅", "楼", "宅", "庄园", "店铺", "公司", "集团", "大厦", "股权", "股份", "股票", "基金", "地产") -> "资产"
+            nameHas(name, "证", "照", "合同", "协议", "文凭", "档案", "契约", "成绩单", "奖状", "证明") -> "证件"
+            nameHas(name, "信物", "礼", "花", "照片", "情书", "日记", "项链", "戒", "镯", "吊坠") -> "信物"
+            nameHas(name, "剑", "刀", "枪", "矛", "弓箭", "弓", "弩", "戟", "棒", "棍", "锤", "鞭", "斧", "杖") -> "兵器"
+            nameHas(name, "甲", "铠", "盔", "盾", "袍", "靴", "鞋") -> "防具"
+            nameHas(name, "丹", "丸", "药", "散", "膏") -> "丹药"
+            nameHas(name, "符", "卷", "册", "经", "诀") -> "符箓"
             else -> "杂物"
         }
     }
+
+    private fun nameHas(text: String, vararg words: String): Boolean = words.any { text.contains(it) }
 
     /** 品阶归一到 凡品/良品/精良/史诗/传说；模型没给就留空。 */
     private fun normalizeGrade(raw: String): String {

@@ -93,24 +93,31 @@ internal fun slotOf(item: ItemState, mode: String): String? {
             k == "饰物" || k == "信物" ->
                 if (n.contains("戒") || n.contains("环") || n.contains("镯")) "戒指" else "饰品"
             n.contains("徽") || n.contains("章") || n.contains("令") || n.contains("牌") -> "徽章"
-            n.contains("戒") -> "戒指"
-            n.contains("靴") || n.contains("鞋") -> "靴子"
-            n.contains("甲") || n.contains("盾") || n.contains("盔") -> "护甲"
-            n.contains("项链") || n.contains("坠") || n.contains("佩") || n.contains("链") -> "饰品"
+            n.contains("戒") || n.contains("指环") -> "戒指"
+            n.contains("靴") || n.contains("履") || n.contains("鞋") -> "靴子"
+            n.contains("甲") || n.contains("盾") || n.contains("盔") || n.contains("铠") || n.contains("袍") -> "护甲"
+            n.contains("项链") || n.contains("坠") || n.contains("佩") || n.contains("链") || n.contains("镯") -> "饰品"
+            n.contains("剑") || n.contains("刀") || n.contains("枪") || n.contains("矛") || n.contains("弓") ||
+                n.contains("弩") || n.contains("戟") || n.contains("棒") || n.contains("棍") || n.contains("锤") ||
+                n.contains("鞭") || n.contains("斧") || n.contains("杖") -> "武器"
             else -> null
         }
     } else {
         when {
             k == "电子" || n.contains("手机") || n.contains("钥匙") || n.contains("电脑") ||
-                n.contains("相机") || n.contains("手表") || n.contains("耳机") -> "随身"
+                n.contains("相机") || n.contains("手表") || n.contains("耳机") || n.contains("平板") -> "随身"
             k == "交通" || n.contains("车") || n.contains("摩托") || n.contains("飞机") || n.contains("游艇") -> "代步"
             k == "资产" || n.contains("房") || n.contains("别墅") || n.contains("楼") || n.contains("公司") ||
-                n.contains("股权") || n.contains("合同") || n.contains("店铺") -> "资产"
+                n.contains("股权") || n.contains("股份") || n.contains("股票") || n.contains("基金") ||
+                n.contains("店铺") || n.contains("地产") || n.contains("大厦") -> "资产"
+            k == "证件" || n.contains("证") || n.contains("执照") || n.contains("成绩单") || n.contains("奖状") ||
+                n.contains("合同") || n.contains("协议") || n.contains("文凭") || n.contains("档案") -> "证件"
             k == "信物" || k == "饰物" || n.contains("信物") || n.contains("礼") || n.contains("戒") ||
-                n.contains("项链") || n.contains("花") || n.contains("照片") -> "信物"
-            k == "证件" || n.contains("证") || n.contains("照") || n.contains("卡") -> "证件"
+                n.contains("项链") || n.contains("花") || n.contains("照片") || n.contains("情书") ||
+                n.contains("日记") || n.contains("吊坠") || n.contains("镯") -> "信物"
             k == "丹药" || k == "符箓" || k == "秘籍" || n.contains("玉") || n.contains("珠") ||
-                n.contains("古董") || n.contains("字画") || n.contains("宝石") -> "收藏"
+                n.contains("古董") || n.contains("字画") || n.contains("宝石") || n.contains("晶") ||
+                n.contains("符") || n.contains("卷") || n.contains("经") || n.contains("丹") -> "收藏"
             else -> null
         }
     }
