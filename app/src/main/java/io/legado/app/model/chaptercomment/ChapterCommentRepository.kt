@@ -241,25 +241,28 @@ object ChapterCommentRepository {
         return map
     }
 
-    /** 替代来源的气泡表：番茄 → 七猫 → 书旗（起点未命中或起点无数据时使用）。 */
+    /** 替代来源的气泡表：番茄 → 七猫 → 书旗 逐个尝试，前者未匹配/无数据/异常继续试后者。 */
     private fun alternativeStatMap(book: Book, chapter: BookChapter): Map<String, ParagraphCommentStat> {
-        val fq = resolveFanqieTarget(book, chapter)
-        if (fq != null) {
-            val stats = FanqieReadingApi.commentStats(fq.chapterId)
-            if (stats.isEmpty()) return emptyMap()
-            val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-            return fanqieStatMap(stats, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
-        }
         val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
         val body = fanqieBodyParagraphs(chapter, splitParagraphs(content))
+        val fq = resolveFanqieTarget(book, chapter)
+        if (fq != null) {
+            val stats = runCatching { FanqieReadingApi.commentStats(fq.chapterId) }.getOrDefault(emptyMap())
+            if (stats.isNotEmpty()) return fanqieStatMap(stats, body)
+        }
         val qm = resolveQimaoTarget(book, chapter)
-        if (qm != null) return qimaoStatMap(qm, body)
+        if (qm != null) {
+            val m = runCatching { qimaoStatMap(qm, body) }.getOrDefault(emptyMap())
+            if (m.isNotEmpty()) return m
+        }
         val sq = resolveShuqiTarget(book, chapter)
-        if (sq != null) return shuqiStatMap(sq, body)
+        if (sq != null) {
+            return runCatching { shuqiStatMap(sq, body) }.getOrDefault(emptyMap())
+        }
         return emptyMap()
     }
 
-    /** 替代来源的单段本章说：番茄 → 七猫 → 书旗；都未匹配返回 null。 */
+    /** 替代来源的单段本章说：番茄 → 七猫 → 书旗；取第一个有评论的源，全空返回首个可用结果，全未匹配返回 null。 */
     private fun alternativeParagraph(
         book: Book,
         chapter: BookChapter,
@@ -267,13 +270,28 @@ object ChapterCommentRepository {
         paragraphs: List<String>,
     ): Result? {
         val body = fanqieBodyParagraphs(chapter, paragraphs)
+        var firstOk: Result? = null
+        var firstAny: Result? = null
+        fun consider(r: Result?): Result? {
+            if (r == null) return null
+            if (r.ok && r.groups.isNotEmpty()) return r
+            if (r.ok && firstOk == null) firstOk = r
+            if (firstAny == null) firstAny = r
+            return null
+        }
         val fq = resolveFanqieTarget(book, chapter)
-        if (fq != null) return loadFanqieParagraph(fq, chapter, paragraphIndex, body)
+        if (fq != null) {
+            consider(runCatching { loadFanqieParagraph(fq, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
+        }
         val qm = resolveQimaoTarget(book, chapter)
-        if (qm != null) return loadQimaoParagraph(qm, chapter, paragraphIndex, body)
+        if (qm != null) {
+            consider(runCatching { loadQimaoParagraph(qm, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
+        }
         val sq = resolveShuqiTarget(book, chapter)
-        if (sq != null) return loadShuqiParagraph(sq, chapter, paragraphIndex, body)
-        return null
+        if (sq != null) {
+            consider(runCatching { loadShuqiParagraph(sq, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
+        }
+        return firstOk ?: firstAny
     }
 
     /** 单段本章说（阅读页点段落末尾气泡弹窗用）：返回该段评论列表与段落引用。 */
@@ -493,20 +511,33 @@ object ChapterCommentRepository {
         )
     }
 
-    /** 起点未匹配时的替代来源：番茄 → 七猫 → 书旗，全部未命中返回 null。 */
+    /** 起点未匹配/无数据时的替代来源：番茄 → 七猫 → 书旗，取第一个真正拿到评论的源；全部未匹配返回 null。 */
     private fun fetchAlternatives(
         book: Book,
         chapter: BookChapter,
         chapterContent: String?,
         local: Boolean,
     ): Result? {
+        var firstAny: Result? = null
         val fq = resolveFanqieTarget(book, chapter)
-        if (fq != null) return fetchFanqie(fq, chapter, chapterContent, local)
+        if (fq != null) {
+            val r = runCatching { fetchFanqie(fq, chapter, chapterContent, local) }.getOrNull()
+            if (r != null && r.ok) return r
+            if (r != null) firstAny = r
+        }
         val qm = resolveQimaoTarget(book, chapter)
-        if (qm != null) return fetchQimao(qm, chapter, chapterContent)
+        if (qm != null) {
+            val r = runCatching { fetchQimao(qm, chapter, chapterContent) }.getOrNull()
+            if (r != null && r.ok) return r
+            if (r != null && firstAny == null) firstAny = r
+        }
         val sq = resolveShuqiTarget(book, chapter)
-        if (sq != null) return fetchShuqi(sq, chapter, chapterContent)
-        return null
+        if (sq != null) {
+            val r = runCatching { fetchShuqi(sq, chapter, chapterContent) }.getOrNull()
+            if (r != null && r.ok) return r
+            if (r != null && firstAny == null) firstAny = r
+        }
+        return firstAny
     }
 
     // ---------------- 起点 ----------------
