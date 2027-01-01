@@ -165,14 +165,17 @@ class GenerateBookArchiveUseCase(
         if (readable.isEmpty()) {
             error("读取不到《${book.name}》的正文：书籍文件的访问权限可能已失效，请先打开这本书，按提示重新授权书籍所在文件夹后再试")
         }
-        // 预览残章（每章只有几十字）：整块正文过短 → 不调 AI，直接记为「已跳过」的空 delta
-        val shortBlocks = readable.filter { it.text.length < MIN_BLOCK_CHARS }
+        // 预览残章（每章只有几十字，或正文只有「本章内容暂不可用」占位）：整块正文过短 / 过半章节没有实质正文
+        // → 不调 AI，直接记为「已跳过」的空 delta
+        val shortBlocks = readable.filter { b ->
+            b.text.length < MIN_BLOCK_CHARS || b.realChapters * 2 < b.chapters.size
+        }
         val shortOrders = shortBlocks.map { it.order }.toSet()
         shortBlocks.forEach { b ->
             val d = ArchiveDelta(from = b.from, to = b.to, skipped = true)
             deltas[b.order] = d
             runCatching { persistDelta(book.bookUrl, b, preset.model.id, d) }
-            Log.i(TAG, "block#${b.order} ${b.from}-${b.to} SKIP 正文过短（${b.text.length} 字，疑似预览残章），不调 AI")
+            Log.i(TAG, "block#${b.order} ${b.from}-${b.to} SKIP 正文过短（${b.text.length} 字，实质章节 ${b.realChapters}/${b.chapters.size}，疑似预览残章），不调 AI")
         }
         val forced = if (forceRange == null) emptySet()
         else readable.filter { b -> b.to >= forceRange.first && b.from <= forceRange.last }.map { it.order }.toSet()
@@ -257,6 +260,8 @@ class GenerateBookArchiveUseCase(
         val to: Int,
         val chapters: List<BookChapter>,
         var text: String = "",
+        /** 有实质正文（去占位句/空白后 >= MIN_REAL_CHAPTER_CHARS 字）的章节数 */
+        var realChapters: Int = 0,
     ) {
         fun hashKey(): String = MD5Utils.md5Encode("$from-$to\n$text")
     }
@@ -273,20 +278,30 @@ class GenerateBookArchiveUseCase(
 
     private suspend fun readBlockText(book: Book, block: Block) {
         if (block.text.isNotEmpty()) return
+        var real = 0
         block.text = buildString {
             block.chapters.forEachIndexed { i, ch ->
                 val body = readPlainContent(book, ch)
                 if (body.isNotBlank()) {
+                    if (stripPlaceholder(body).length >= MIN_REAL_CHAPTER_CHARS) real++
                     append("【本段 ${i + 1}】《${ch.title.trim()}》\n")
                     append(body.trim())
                     append("\n\n")
                 }
             }
         }.trim()
+        block.realChapters = real
     }
 
     private suspend fun readPlainContent(book: Book, chapter: BookChapter): String {
-        val raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        var raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        if (!raw.isNullOrBlank() && isReadFailure(raw)) {
+            // 读到的是「获取本地书籍内容失败 / Permission Denial」这类错误文案（多为重装后 SAF 授权丢失被写进章节缓存）：
+            // 删掉这份脏缓存重读一次；仍失败就当这一章读不到，绝不把错误文案当正文喂给 AI。
+            runCatching { BookHelp.delContent(book, chapter) }
+            raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+            if (!raw.isNullOrBlank() && isReadFailure(raw)) return ""
+        }
         if (raw.isNullOrBlank()) return ""
         return runCatching {
             ContentProcessor.get(book).getContent(
@@ -300,6 +315,15 @@ class GenerateBookArchiveUseCase(
             ).toString()
         }.getOrDefault(raw).trim()
     }
+
+    private fun isReadFailure(raw: String): Boolean =
+        raw.contains("获取本地书籍内容失败") ||
+            raw.contains("Permission Denial") ||
+            raw.contains("requires that you obtain access")
+
+    /** 去掉「本章内容暂不可用」等预览占位句与空白，剩下的才算这一章的实质正文。 */
+    private fun stripPlaceholder(body: String): String =
+        PLACEHOLDER_REGEX.replace(body, "").replace(Regex("\\s+"), "")
 
     // ---------------------------------------------------------------------
     // 缓存（ai_artifacts）
@@ -1318,6 +1342,12 @@ class GenerateBookArchiveUseCase(
         const val AGG_VERSION = "agg_v5"
         /** 单块正文少于此字数（10 章合计）视为预览残章，跳过不调 AI。 */
         private const val MIN_BLOCK_CHARS = 800
+        /** 单章去掉占位句后至少要有这么多字才算「有实质正文」；不足一半章节有实质正文的块同样按预览残章跳过。 */
+        private const val MIN_REAL_CHAPTER_CHARS = 100
+        private val PLACEHOLDER_REGEX = Regex(
+            "本章内容暂不可用|本章内容暂时不可用|本章节内容暂不可用|本章内容正在手打中?|本章内容正在更新中?|" +
+                "本章节内容正在手打中?|内容正在更新中?|本章尚未发布|本章内容缺失|内容加载失败|请稍后刷新|敬请期待",
+        )
         private const val TASK_FINAL = "archive_final"
         private const val TASK_DELTA = "archive_delta"
         private const val BLOCK_CHAPTERS = 10

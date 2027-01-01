@@ -310,9 +310,11 @@ private fun ArchiveContent(
         }
         if (archive.shortBlocks.isNotEmpty()) {
             item(key = "short") {
+                val shortShown = archive.shortBlocks.take(4).joinToString("、") +
+                    if (archive.shortBlocks.size > 4) " 等（共 ${archive.shortBlocks.size} 段）" else ""
                 Text(
                     text = "已跳过 ${archive.shortBlocks.size} 段正文过短的区间（疑似预览残章，未调用 AI）：" +
-                        archive.shortBlocks.joinToString("、"),
+                        shortShown,
                     fontSize = 11.5.sp,
                     color = Color(0xFF3D5670),
                     lineHeight = 17.sp,
