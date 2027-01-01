@@ -16,6 +16,7 @@ import io.legado.app.domain.model.AiMessage
 import io.legado.app.domain.model.AiMessageRole
 import io.legado.app.domain.model.AiTaskPresetConfig
 import io.legado.app.domain.model.AiTaskType
+import io.legado.app.domain.model.BookArchive
 import io.legado.app.domain.model.BookTimeline
 import io.legado.app.domain.model.BookTimelineEra
 import io.legado.app.domain.model.BookTimelineEvent
@@ -60,16 +61,102 @@ class GenerateBookTimelineUseCase(
         val total: Int = 0,
     )
 
-    /** 读取已缓存的全本总结；没有或解析失败返回 null。 */
+    /**
+     * 读取已缓存的全本总结；没有时尝试复用同一本书的伴读档案（共享抽取，不额外调 AI）。
+     */
     suspend fun loadCached(bookUrl: String): BookTimeline? {
         val art = runCatching {
             aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_FINAL).first()
         }.getOrNull().orEmpty()
             .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() && it.promptHash == PROMPT_VERSION }
             .maxByOrNull { it.updatedAt }
-            ?: return null
-        val timeline = runCatching { BookTimeline.fromJson(art.output.orEmpty()) }.getOrNull() ?: return null
-        return timeline.takeIf { it.events.isNotEmpty() || it.span.isNotBlank() }
+        if (art != null) {
+            val timeline = runCatching { BookTimeline.fromJson(art.output.orEmpty()) }.getOrNull()
+            if (timeline != null && (timeline.events.isNotEmpty() || timeline.span.isNotBlank())) return timeline
+        }
+        return loadFromArchive(bookUrl)
+    }
+
+    /**
+     * 共享抽取：伴读档案（archive_final）已经按 10 章一块抽过事件，直接转成时间线展示并写回全本总结缓存，
+     * 避免同一本书为了「全本总结」再整本调一次 AI。用户点「重新生成」仍会走完整 AI 流程。
+     */
+    private suspend fun loadFromArchive(bookUrl: String): BookTimeline? {
+        val art = runCatching {
+            aiArtifactGateway.observeBookArtifacts(bookUrl, ARCHIVE_TASK_FINAL).first()
+        }.getOrNull().orEmpty()
+            .filter { it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() }
+            .maxByOrNull { it.updatedAt } ?: return null
+        val archive = runCatching { BookArchive.fromJson(art.output.orEmpty()) }.getOrNull() ?: return null
+        val timeline = archiveToTimeline(archive) ?: return null
+        val now = System.currentTimeMillis()
+        runCatching {
+            aiArtifactGateway.upsertArtifact(
+                AiArtifact(
+                    id = "${bookUrl}_$TASK_FINAL",
+                    taskType = TASK_FINAL,
+                    bookUrl = bookUrl,
+                    chapterIndex = archive.analyzedTo,
+                    contentHash = MD5Utils.md5Encode("book_timeline|archive|${archive.analyzedTo}|${timeline.events.size}"),
+                    promptHash = PROMPT_VERSION,
+                    modelProfileId = "archive_share",
+                    status = AiArtifact.STATUS_SUCCESS,
+                    output = timeline.toJson(),
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+        Log.i(TAG, "share from archive analyzedTo=${archive.analyzedTo}/${archive.totalChapters} events=${timeline.events.size} eras=${timeline.eras.size}")
+        return timeline
+    }
+
+    /** 伴读档案 → 全本总结时间线（阶段=年代段，档案事件=时间线事件）。 */
+    private fun archiveToTimeline(a: BookArchive): BookTimeline? {
+        val evs = a.events.filter { it.text.isNotBlank() }
+        if (evs.isEmpty()) return null
+        val stages = a.stages
+        val eras = if (stages.isNotEmpty()) {
+            stages.map { s ->
+                BookTimelineEra(
+                    name = s.name.ifBlank { "第${s.from}–${s.to}章" },
+                    scene = "第${s.from}–${s.to}章",
+                )
+            }
+        } else {
+            listOf(BookTimelineEra("已分析章节", "第1–${a.analyzedTo}章"))
+        }
+        val maxEra = eras.lastIndex
+        val events = evs.map { e ->
+            val text = e.text.trim()
+            val long = text.length > 26
+            val title = if (long) text.take(26).trimEnd('，', '。', '、', '；', ' ', ',') + "…" else text
+            val era = when {
+                stages.isEmpty() -> 0
+                else -> stages.indexOfLast { e.chapter >= it.from }.takeIf { it >= 0 }
+                    ?: e.stage.coerceIn(0, stages.lastIndex)
+            }.coerceIn(0, maxEra)
+            BookTimelineEvent(
+                time = "",
+                title = title,
+                people = e.people,
+                summary = if (long) text else "",
+                impact = "",
+                fromChapter = e.chapter.coerceAtLeast(1),
+                toChapter = e.chapter.coerceAtLeast(1),
+                backfill = e.backfill,
+                revealChapter = e.reveal.takeIf { it > 0 },
+                era = era,
+            )
+        }.sortedWith(compareBy<BookTimelineEvent> { it.fromChapter }.thenBy { it.backfill })
+        val span = buildString {
+            append("第 1–${a.analyzedTo.coerceAtLeast(1)} 章")
+            if (a.totalChapters > a.analyzedTo && a.totalChapters > 0) {
+                append("（全书 ${a.totalChapters} 章，已分析至第 ${a.analyzedTo} 章）")
+            }
+            append(" · 复用伴读档案抽取结果")
+        }
+        return BookTimeline(span = span, eras = eras, events = events)
     }
 
     /**
@@ -966,6 +1053,9 @@ class GenerateBookTimelineUseCase(
         const val TASK_CHUNK = "book_timeline_chunk"
         /** 最终时间线缓存（ai_artifacts.taskType）。 */
         const val TASK_FINAL = "book_timeline"
+
+        /** 伴读档案最终结果（GenerateBookArchiveUseCase.TASK_FINAL），用于共享抽取 */
+        private const val ARCHIVE_TASK_FINAL = "archive_final"
 
         private const val PROMPT_VERSION = "book_timeline_v3"
         private const val TAG = "WBSummary"

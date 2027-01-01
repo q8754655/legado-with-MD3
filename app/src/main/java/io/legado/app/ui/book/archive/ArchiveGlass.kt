@@ -91,6 +91,8 @@ internal data class GlassCard(
     val chapter: Int = 0,
     val artKey: String = "",
     val artPrompt: String = "",
+    /** 物品变动沿革（同名物品跨阶段/跨持有者合并后的版本历史），每行一条 */
+    val history: List<String> = emptyList(),
 )
 
 internal fun artKeyOf(name: String): String = MD5Utils.md5Encode("art|$name")
@@ -104,12 +106,30 @@ internal fun itemArtPrompt(item: ItemState): String = buildString {
     append("。单个物品居中，正方形构图，深色纯净背景带柔和光晕，精致 2.5D 手绘游戏 UI 图标风格，高细节，不要文字，不要水印")
 }
 
-internal fun itemCard(item: ItemState, holder: ArchiveCharacter?): GlassCard {
+internal fun itemCard(
+    item: ItemState,
+    holder: ArchiveCharacter?,
+    versions: List<ItemVersion> = emptyList(),
+): GlassCard {
     val g = gradeStyleOf(item)
     val gained = item.act == "得" || item.act.isBlank()
     val footer = buildString {
         append("第${item.chapter}章 ").append(if (gained) "获得" else item.act)
         if (holder != null) append(" · 持有者 ${holder.name}")
+    }
+    val history = versions.sortedWith(
+        compareBy<ItemVersion> { if (it.chapter <= 0) Int.MAX_VALUE else it.chapter }
+            .thenBy { it.holder }
+    ).map { v ->
+        buildString {
+            append(if (v.chapter > 0) "第${v.chapter}章" else "章节未记")
+            append(" · ").append(v.holder.ifBlank { "未知" })
+            append(" · ").append(v.act)
+            if (v.grade.isNotBlank()) append(" · ").append(v.grade)
+            if (v.detail.isNotBlank()) {
+                append("「").append(v.detail.take(20)).append(if (v.detail.length > 20) "…" else "").append("」")
+            }
+        }
     }
     return GlassCard(
         kind = "item",
@@ -131,6 +151,7 @@ internal fun itemCard(item: ItemState, holder: ArchiveCharacter?): GlassCard {
         chapter = item.chapter,
         artKey = artKeyOf(item.name),
         artPrompt = itemArtPrompt(item),
+        history = history,
     )
 }
 
@@ -549,6 +570,48 @@ internal fun GlassCardOverlay(
                                 .fillMaxWidth()
                                 .padding(top = 8.dp, start = 4.dp, end = 4.dp),
                         )
+                    }
+                    if (card.history.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Hairline(accent)
+                        Text(
+                            "变动沿革 · ${card.history.size} 条",
+                            color = Color(0xFFD8D0E6),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                        card.history.take(5).forEach { line ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 1.5.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .padding(top = 5.dp)
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.copy(alpha = 0.85f))
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    line,
+                                    color = Color(0xFFCFC6DF),
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 15.sp,
+                                )
+                            }
+                        }
+                        if (card.history.size > 5) {
+                            Text(
+                                "…还有 ${card.history.size - 5} 条，完整沿革可在「全书物品」总览查看",
+                                color = Color(0xFFA99FBB),
+                                fontSize = 9.5.sp,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                     if (card.footer.isNotBlank()) {
                         Text(

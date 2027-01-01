@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 data class BookArchiveUiState(
     val bookUrl: String,
     val bookName: String = "",
+    val author: String = "",
     val isLocal: Boolean = false,
     val totalChapters: Int = 0,
     /** 当前读到第几章（1-based） */
@@ -102,6 +103,7 @@ class BookArchiveViewModel(
             _state.update {
                 it.copy(
                     bookName = b?.name.orEmpty(),
+                    author = b?.author.orEmpty(),
                     isLocal = local,
                     totalChapters = total,
                     readChapter = readCh,

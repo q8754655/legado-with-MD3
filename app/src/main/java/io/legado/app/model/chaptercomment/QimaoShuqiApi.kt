@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  *  - 七猫：sign = md5(按 key 升序拼接 k=v + "d3dGiJc651gSQ8w1")；
  *          段落气泡 p = md5(段落正文).take(8)，所以直接用本地段落的 hash 就能对上，不依赖分段序号。
  *  - 书旗：walden 签名 = md5(按 key 升序拼接 v + key)，ocean h5 网关签名 = md5(k=urlencode(v)&... + "&skey=" + key)；
- *          段评按段落 orderId（0 起，正文段）挂载，与番茄 para_index 类似。
+ *          段评段落表 orderId 0 = 章节标题行，orderId k(>=1) = 正文第 k 段（bodyParagraphs[k-1]）。
  */
 object QimaoShuqiApi {
 
@@ -45,7 +45,7 @@ object QimaoShuqiApi {
 
     data class CommentPage(val comments: List<Comment>, val next: String = "", val total: Int = 0)
 
-    /** 书旗段评落点：orderId 从 0 起（正文段），paragraphId 是接口给的段 ID（有 p000 六位形态，也有 32 位 hash 形态）。 */
+    /** 书旗段评落点：orderId 1 起对应正文第 N 段（0 为章节标题行），paragraphId 是接口给的段 ID。 */
     data class Paragraph(val orderId: Int, val paragraphId: String, val count: Int)
 
     private const val UA_MOBILE = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
@@ -429,7 +429,7 @@ object QimaoShuqiApi {
         )
     }
 
-    /** 书旗段评段落表：orderId（0 起，正文段）+ 段 ID + 评论数。 */
+    /** 书旗段评段落表：orderId（1 起正文段，0 为标题行）+ 段 ID + 评论数。 */
     fun sqParagraphs(bookId: String, chapterId: String): List<Paragraph> {
         var lastErr: Exception? = null
         for ((uid, host, _) in SQ_ATTEMPTS) {
@@ -500,7 +500,7 @@ object QimaoShuqiApi {
                     val meme = o.obj("memeInfo")
                     val img = meme?.str("imgUrl").orEmpty().ifBlank { meme?.str("url").orEmpty() }.ifBlank { meme?.str("iconUrl").orEmpty() }
                     val rawText = o.str("text").trim()
-                    val content = rawText.ifBlank { if (img.isNotBlank()) "[图片]" else "[表情]" }
+                    val content = sqFaces(rawText).ifBlank { if (img.isNotBlank()) "[图片]" else "[表情]" }
                     out.add(
                         Comment(
                             id = o.str("mid"),
@@ -525,6 +525,28 @@ object QimaoShuqiApi {
         if (lastErr != null) throw lastErr
         return CommentPage(emptyList())
     }
+
+    /** 书旗评论里的方括号表情码（如 [微笑] [赞] [捂脸]）转成 emoji；未收录的原样保留。 */
+    private fun sqFaces(text: String): String {
+        if (!text.contains('[')) return text
+        var out = text
+        SQ_FACES.forEach { (code, emoji) -> out = out.replace(code, emoji) }
+        return out
+    }
+
+    private val SQ_FACES: Map<String, String> = mapOf(
+        "[微笑]" to "😊", "[笑]" to "😄", "[大笑]" to "😂", "[偷笑]" to "🤭", "[捂脸]" to "🤦",
+        "[笑哭]" to "😂", "[呲牙]" to "😁", "[酷]" to "😎", "[得意]" to "😏", "[害羞]" to "😳",
+        "[尴尬]" to "😅", "[流泪]" to "😢", "[大哭]" to "😭", "[泪]" to "😭", "[生气]" to "😠",
+        "[怒]" to "😡", "[白眼]" to "🙄", "[思考]" to "🤔", "[惊]" to "😱", "[惊讶]" to "😲",
+        "[晕]" to "😵", "[睡]" to "😴", "[困]" to "😪", "[汗]" to "😅", "[呵呵]" to "😅",
+        "[赞]" to "👍", "[点赞]" to "👍", "[鼓掌]" to "👏", "[握手]" to "🤝", "[爱心]" to "❤️",
+        "[心]" to "❤️", "[玫瑰]" to "🌹", "[礼物]" to "🎁", "[钱]" to "💰", "[咖啡]" to "☕",
+        "[啤酒]" to "🍺", "[加油]" to "💪", "[抱拳]" to "🙏", "[祈祷]" to "🙏", "[ok]" to "👌",
+        "[OK]" to "👌", "[胜利]" to "✌️", "[弱]" to "👎", "[吐]" to "🤮", "[疑问]" to "❓",
+        "[问号]" to "❓", "[感叹]" to "❗", "[星星]" to "⭐", "[太阳]" to "☀️", "[月亮]" to "🌙",
+        "[狗头]" to "🐶", "[doge]" to "🐶", "[滑稽]" to "😏", "[狗]" to "🐶", "[猫]" to "🐱",
+    )
 
     private fun sqTime(raw: String): String {
         val ms = raw.toLongOrNull() ?: return raw.trim()

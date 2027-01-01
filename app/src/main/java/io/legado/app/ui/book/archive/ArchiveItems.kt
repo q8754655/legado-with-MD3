@@ -46,27 +46,59 @@ import io.legado.app.domain.model.ArchivePalette
 import io.legado.app.domain.model.BookArchive
 import io.legado.app.domain.model.ItemState
 
+/** 同名物品的一条版本记录（谁在哪个章节以什么方式持有、当时的品阶/介绍）。 */
+internal data class ItemVersion(
+    val holder: String,
+    val chapter: Int,
+    val act: String,
+    val grade: String,
+    val detail: String,
+)
+
 /** 全书物品总览里的一条（同名物品跨阶段/跨持有者合并）。 */
 internal data class ArchiveItemEntry(
     val item: ItemState,
     val holders: List<String>,
     val lost: Boolean,
     val owner: ArchiveCharacter?,
+    /** 跨阶段/跨持有者的变动历史（同名物品版本合并后保留沿革） */
+    val history: List<ItemVersion> = emptyList(),
 )
 
 /** 汇总全书物品：扫描每个有阶段状态的人物（累计库存 bag + 变动 items），同名合并取更高品阶 / 更长介绍 / 最早获得章。 */
 internal fun collectArchiveItems(archive: BookArchive): List<ArchiveItemEntry> {
-    class Acc(var item: ItemState, val holders: LinkedHashSet<String> = LinkedHashSet())
+    class Acc(var item: ItemState, val holders: LinkedHashSet<String> = LinkedHashSet()) {
+        val history = LinkedHashMap<String, ItemVersion>()
+    }
     val map = LinkedHashMap<String, Acc>()
+    fun record(acc: Acc, c: ArchiveCharacter, raw: ItemState) {
+        val act = raw.act.ifBlank { "得" }
+        val v = ItemVersion(
+            holder = c.name,
+            chapter = raw.chapter.coerceAtLeast(0),
+            act = act,
+            grade = raw.grade,
+            detail = raw.detail,
+        )
+        val key = "${v.holder}|${v.chapter}|${v.act}|${v.grade}|${v.detail}"
+        if (acc.history.containsKey(key)) return
+        // 同一条目后续阶段重复出现且没变化时只保留最新一条（最新状态覆盖旧状态）
+        val prev = acc.history.values.lastOrNull { it.holder == v.holder }
+        if (prev != null && prev.grade == v.grade && prev.detail == v.detail && prev.act == v.act) return
+        acc.history[key] = v
+    }
     fun put(c: ArchiveCharacter, raw: ItemState) {
         val n = raw.name.trim()
         if (n.isEmpty()) return
         val cur = map[n]
         if (cur == null) {
-            map[n] = Acc(raw.copy(name = n), LinkedHashSet<String>().apply { add(c.name) })
+            val acc = Acc(raw.copy(name = n), LinkedHashSet<String>().apply { add(c.name) })
+            record(acc, c, raw)
+            map[n] = acc
             return
         }
         cur.holders.add(c.name)
+        record(cur, c, raw)
         val old = cur.item
         cur.item = old.copy(
             kind = old.kind.ifBlank { raw.kind },
@@ -100,6 +132,11 @@ internal fun collectArchiveItems(archive: BookArchive): List<ArchiveItemEntry> {
             holders = holders,
             lost = acc.item.name.trim() !in finalHeld,
             owner = archive.characters.firstOrNull { it.name == holders.firstOrNull() } ?: archive.protagonist,
+            history = acc.history.values.sortedWith(
+                compareBy<ItemVersion> { if (it.chapter <= 0) Int.MAX_VALUE else it.chapter }
+                    .thenBy { if (it.holder == archive.theme.protagonist) 0 else 1 }
+                    .thenBy { it.holder }
+            ),
         )
     }.sortedWith(
         compareByDescending<ArchiveItemEntry> { ArchivePalette.gradeTier(it.item.grade) }
@@ -114,7 +151,7 @@ internal fun ArchiveItemsOverlay(
     archive: BookArchive,
     tone: ArchiveTone,
     art: ArchiveArtState,
-    onPick: (ItemState, ArchiveCharacter?) -> Unit,
+    onPick: (ItemState, ArchiveCharacter?, List<ItemVersion>) -> Unit,
     onClose: () -> Unit,
 ) {
     val all = remember(archive) { collectArchiveItems(archive) }
@@ -250,7 +287,7 @@ internal fun ArchiveItemsOverlay(
 private fun ItemRow(
     e: ArchiveItemEntry,
     art: ArchiveArtState,
-    onPick: (ItemState, ArchiveCharacter?) -> Unit,
+    onPick: (ItemState, ArchiveCharacter?, List<ItemVersion>) -> Unit,
 ) {
     val item = e.item
     val gs = gradeStyleOf(item)
@@ -260,7 +297,7 @@ private fun ItemRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = 0.05f))
-            .clickable { onPick(item, e.owner) }
+            .clickable { onPick(item, e.owner, e.history) }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -287,7 +324,8 @@ private fun ItemRow(
             )
             Text(
                 text = "${item.grade.ifBlank { gs.name }} ${gs.stars} · ${item.kind.ifBlank { "物品" }} · 第${item.chapter}章" +
-                    if (e.lost) " · 已失去" else "",
+                    (if (e.lost) " · 已失去" else "") +
+                    (if (e.history.size > 1) " · 沿革 ${e.history.size} 条" else ""),
                 color = Color.White.copy(alpha = 0.62f),
                 fontSize = 10.5.sp,
                 maxLines = 1,

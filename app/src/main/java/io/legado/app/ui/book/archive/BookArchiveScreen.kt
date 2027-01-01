@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +72,10 @@ import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
+import io.legado.app.ui.widget.components.topbar.TopBarTextActionButton
+import io.legado.app.utils.share
+import io.legado.app.utils.toastOnUi
+import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -120,6 +125,7 @@ fun BookArchiveScreen(
     onJumpToChapter: (Int) -> Unit,
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
+    val ctx = LocalContext.current
     var showRegenerateConfirm by rememberSaveable { mutableStateOf(false) }
     val art = rememberArchiveArt()
     var popupCard by remember { mutableStateOf<GlassCard?>(null) }
@@ -159,6 +165,24 @@ fun BookArchiveScreen(
                     navigationIcon = { TopBarNavigationButton(onClick = onBack) },
                     actions = {
                         if (state.archive != null && !state.generating) {
+                            TopBarTextActionButton(
+                                onClick = {
+                                    state.archive?.let { arc ->
+                                        runCatching {
+                                            val md = ArchiveExport.toMarkdown(arc, state.bookName, state.author)
+                                            val dir = File(ctx.cacheDir, "archive_export").apply { mkdirs() }
+                                            val name = "《${safeExportFileName(state.bookName)}》伴读档案.md"
+                                            val file = File(dir, name)
+                                            file.writeText(md, Charsets.UTF_8)
+                                            ctx.share(file, "text/markdown", "分享伴读档案")
+                                        }.onFailure { e ->
+                                            ctx.toastOnUi("导出失败：${e.localizedMessage ?: "未知错误"}")
+                                        }
+                                    }
+                                },
+                                text = "导出",
+                                contentDescription = "导出 Markdown",
+                            )
                             TopBarActionButton(
                                 onClick = onRefreshAll,
                                 imageVector = Icons.Default.Refresh,
@@ -198,8 +222,8 @@ fun BookArchiveScreen(
                 archive = archive,
                 tone = itemsTone,
                 art = art,
-                onPick = { item, owner ->
-                    popupCard = itemCard(item, owner)
+                onPick = { item, owner, history ->
+                    popupCard = itemCard(item, owner, history)
                     popupOwner = owner
                 },
                 onClose = { showItems = false },

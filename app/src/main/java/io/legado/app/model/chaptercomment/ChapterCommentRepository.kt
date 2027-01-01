@@ -1517,7 +1517,8 @@ object ChapterCommentRepository {
                 ok = groups.isNotEmpty(),
                 site = "书旗",
                 message = if (groups.isEmpty()) "本章暂无本章说" else "",
-                total = paras.sumOf { maxOf(it.count, 0) },
+                // 章节标题行（orderId 0）的评论不计入本章正文段评总数
+                total = paras.filter { it.orderId >= 1 }.sumOf { maxOf(it.count, 0) },
                 loaded = groups.sumOf { it.comments.size },
                 groups = groups,
                 chapterTitle = chapter.title,
