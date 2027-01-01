@@ -94,7 +94,7 @@ object QimaoShuqiApi {
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
             val text = r.body?.string().orEmpty()
-            log("POST ${url.take(110)} -> ${r.code} len=${text.length} head=${text.take(140).replace("\n", " ")}")
+            log("POST ${url.take(110)} -> ${r.code} len=${text.length} body=${if (text.length <= 420) text else text.take(140)}")
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return text
         }
@@ -392,7 +392,9 @@ object QimaoShuqiApi {
         p["sign"] = sqSignB(p, SQ_OKEY)
         p["key"] = "sq_h5_gateway"
         p["_public"] = SQ_FP
-        return httpPost("$host$path", sqQs(p), mapOf("User-Agent" to UA_MOBILE))
+        val body = sqQs(p)
+        log("sqOcean uid=$uid host=$host path=$path body=$body")
+        return httpPost("$host$path", body, mapOf("User-Agent" to UA_MOBILE))
     }
 
     /** 书旗段评段落表：orderId（0 起，正文段）+ 段 ID + 评论数。 */
