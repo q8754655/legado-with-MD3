@@ -257,7 +257,7 @@ private fun ArchiveContent(
             }
         }
         when (state.tab) {
-            1 -> item(key = "chars") { CharacterList(archive, stageIdx, tone, actions) }
+            1 -> item(key = "chars") { CharacterList(archive, stageIdx, tone, actions, effectiveMode(state, archive)) }
             2 -> item(key = "rels") { RelationSection(archive, stageIdx, tone, state, actions) }
             3 -> timelineContent(archive, tone, actions)
             else -> item(key = "stage") { StageOverview(archive, stageIdx, tone, state, actions) }
@@ -883,7 +883,9 @@ private fun CharacterList(
     stageIdx: Int,
     tone: ArchiveTone,
     actions: ArchiveActions,
+    mode: String,
 ) {
+    val labels = ModeLabels.of(mode)
     val hero = archive.protagonist
     val core = archive.characters.filter { it.tier >= 2 }
     val l1 = archive.characters.filter { it.tier == 1 }
@@ -892,14 +894,14 @@ private fun CharacterList(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionCard(title = "核心人物 · ${core.size}", accent = tone.strong) {
             core.forEach { c ->
-                CharRow(c, archive, stageIdx, tone, c.name == hero?.name) { actions.openChar(c.name) }
+                CharRow(c, archive, stageIdx, tone, c.name == hero?.name, labels) { actions.openChar(c.name) }
             }
             if (core.isEmpty()) EmptyHint("还没有识别到核心人物")
         }
         if (l1.isNotEmpty()) {
             SectionCard(title = "重点人物 · ${l1.size}", accent = tone.accent) {
                 l1.forEach { c ->
-                    CharRow(c, archive, stageIdx, tone, false) { actions.openChar(c.name) }
+                    CharRow(c, archive, stageIdx, tone, false, labels) { actions.openChar(c.name) }
                 }
             }
         }
@@ -915,7 +917,7 @@ private fun CharacterList(
                     )
                 } else {
                     l0.forEach { c ->
-                        CharRow(c, archive, stageIdx, tone, false) { actions.openChar(c.name) }
+                        CharRow(c, archive, stageIdx, tone, false, labels) { actions.openChar(c.name) }
                     }
                 }
             }
@@ -930,6 +932,7 @@ private fun CharRow(
     stageIdx: Int,
     tone: ArchiveTone,
     heroFlag: Boolean,
+    labels: ModeLabels,
     onClick: () -> Unit,
 ) {
     val st = archive.stateOf(c, stageIdx)
@@ -966,8 +969,8 @@ private fun CharRow(
             }
             val sub = listOfNotNull(
                 (st?.identity?.takeIf { it.isNotBlank() } ?: c.role.takeIf { it.isNotBlank() }),
-                st?.realm?.takeIf { it.isNotBlank() }?.let { "境界 $it" },
-                st?.techs?.takeIf { it.isNotEmpty() }?.let { "功法 ${it.size}" },
+                st?.realm?.takeIf { it.isNotBlank() }?.let { "${labels.realm} $it" },
+                st?.techs?.takeIf { it.isNotEmpty() }?.let { "${labels.tech} ${it.size}" },
             ).joinToString(" · ")
             if (sub.isNotBlank()) {
                 Text(
