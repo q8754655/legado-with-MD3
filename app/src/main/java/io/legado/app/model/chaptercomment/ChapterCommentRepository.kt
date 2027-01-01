@@ -101,6 +101,7 @@ object ChapterCommentRepository {
     private val alignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
     private val fanqieBookIdCache = ConcurrentHashMap<String, String>()
     private val fanqieAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
+    private val fanqieMissCache = ConcurrentHashMap<String, Long>()
     private val qmBookIdCache = ConcurrentHashMap<String, String>()
     private val qmBookMissCache = ConcurrentHashMap<String, Long>()
     private val qmChapterCache = ConcurrentHashMap<String, List<QimaoShuqiApi.Chapter>>()
@@ -188,58 +189,16 @@ object ChapterCommentRepository {
             }
             val result: Map<String, ParagraphCommentStat> = try {
                 val target = resolveTarget(book, chapter)
-                if (target == null) {
-                    // 起点未命中（在线番茄书 / 本地书）→ 番茄段评 → 七猫 → 书旗
-                    val fq = resolveFanqieTarget(book, chapter)
-                    if (fq != null) {
-                        val stats = FanqieReadingApi.commentStats(fq.chapterId)
-                        if (stats.isEmpty()) {
-                            emptyMap<String, ParagraphCommentStat>()
-                        } else {
-                            val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-                            fanqieStatMap(stats, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
-                        }
-                    } else {
-                        val qm = resolveQimaoTarget(book, chapter)
-                        if (qm == null) {
-                            val sq = resolveShuqiTarget(book, chapter)
-                            if (sq == null) {
-                                emptyMap()
-                            } else {
-                                val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-                                shuqiStatMap(sq, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
-                            }
-                        } else {
-                            val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-                            qimaoStatMap(qm, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
-                        }
-                    }
+                // 起点有数据优先用起点；起点未命中 / 返回空（收费章匿名受限、接口失败等）→ 番茄 → 七猫 → 书旗
+                val qRes = if (target != null) runCatching { qidianStatMap(target, book, chapter) } else null
+                val qidianMap = qRes?.getOrNull().orEmpty()
+                if (qidianMap.isNotEmpty()) {
+                    qidianMap
                 } else {
-                    val data = qidianSummary(target)
-                    if (data == null || data.int("enableReview") == 0) {
-                        emptyMap()
-                    } else {
-                        val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
-                        val paragraphs = splitParagraphs(content)
-                        val keys = paragraphs.map { paragraphKey(it) }
-                        val dup = HashMap<String, Int>()
-                        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
-                        val map = HashMap<String, ParagraphCommentStat>()
-                        data.arr("list").forEach { el ->
-                            if (!el.isJsonObject) return@forEach
-                            val o = el.asJsonObject
-                            val pid = o.int("paragraphId")
-                            val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
-                            if (pid > 0 && count > 0) {
-                                val pk = keys.getOrNull(pid - 1).orEmpty()
-                                // 同一章里文本完全相同的段落无法确定是哪一段，宁可不显示也不能张冠李戴。
-                                if (pk.isNotEmpty() && dup[pk] == 1) {
-                                    map[pk] = ParagraphCommentStat(pid, count)
-                                }
-                            }
-                        }
-                        map
-                    }
+                    val altMap = alternativeStatMap(book, chapter)
+                    // 起点本身异常且替代源也没有数据：不落缓存，下次进入还能重试
+                    if (altMap.isEmpty() && qRes?.isFailure == true) throw qRes.exceptionOrNull()!!
+                    altMap
                 }
             } catch (e: Exception) {
                 // 网络/解析异常不落缓存：下次进入该章还能重试，不能把一次失败钉死 10 分钟无气泡。
@@ -251,6 +210,71 @@ object ChapterCommentRepository {
             countsCache[key] = System.currentTimeMillis() to result
             result
         }
+
+    /** 起点段评气泡表（reviewsummary4m 的段落 textCount/reviewNum）。接口无数据或未开启返回空表。 */
+    private fun qidianStatMap(
+        target: Target,
+        book: Book,
+        chapter: BookChapter,
+    ): Map<String, ParagraphCommentStat> {
+        val data = qidianSummary(target) ?: return emptyMap()
+        if (data.int("enableReview") == 0) return emptyMap()
+        val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        val paragraphs = splitParagraphs(content)
+        val keys = paragraphs.map { paragraphKey(it) }
+        val dup = HashMap<String, Int>()
+        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
+        val map = HashMap<String, ParagraphCommentStat>()
+        data.arr("list").forEach { el ->
+            if (!el.isJsonObject) return@forEach
+            val o = el.asJsonObject
+            val pid = o.int("paragraphId")
+            val count = o.int("textCount").let { if (it > 0) it else o.int("reviewNum") }
+            if (pid > 0 && count > 0) {
+                val pk = keys.getOrNull(pid - 1).orEmpty()
+                // 同一章里文本完全相同的段落无法确定是哪一段，宁可不显示也不能张冠李戴。
+                if (pk.isNotEmpty() && dup[pk] == 1) {
+                    map[pk] = ParagraphCommentStat(pid, count)
+                }
+            }
+        }
+        return map
+    }
+
+    /** 替代来源的气泡表：番茄 → 七猫 → 书旗（起点未命中或起点无数据时使用）。 */
+    private fun alternativeStatMap(book: Book, chapter: BookChapter): Map<String, ParagraphCommentStat> {
+        val fq = resolveFanqieTarget(book, chapter)
+        if (fq != null) {
+            val stats = FanqieReadingApi.commentStats(fq.chapterId)
+            if (stats.isEmpty()) return emptyMap()
+            val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+            return fanqieStatMap(stats, fanqieBodyParagraphs(chapter, splitParagraphs(content)))
+        }
+        val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+        val body = fanqieBodyParagraphs(chapter, splitParagraphs(content))
+        val qm = resolveQimaoTarget(book, chapter)
+        if (qm != null) return qimaoStatMap(qm, body)
+        val sq = resolveShuqiTarget(book, chapter)
+        if (sq != null) return shuqiStatMap(sq, body)
+        return emptyMap()
+    }
+
+    /** 替代来源的单段本章说：番茄 → 七猫 → 书旗；都未匹配返回 null。 */
+    private fun alternativeParagraph(
+        book: Book,
+        chapter: BookChapter,
+        paragraphIndex: Int,
+        paragraphs: List<String>,
+    ): Result? {
+        val body = fanqieBodyParagraphs(chapter, paragraphs)
+        val fq = resolveFanqieTarget(book, chapter)
+        if (fq != null) return loadFanqieParagraph(fq, chapter, paragraphIndex, body)
+        val qm = resolveQimaoTarget(book, chapter)
+        if (qm != null) return loadQimaoParagraph(qm, chapter, paragraphIndex, body)
+        val sq = resolveShuqiTarget(book, chapter)
+        if (sq != null) return loadShuqiParagraph(sq, chapter, paragraphIndex, body)
+        return null
+    }
 
     /** 单段本章说（阅读页点段落末尾气泡弹窗用）：返回该段评论列表与段落引用。 */
     suspend fun loadParagraphAt(
@@ -266,19 +290,10 @@ object ChapterCommentRepository {
         try {
             val target = resolveTarget(book, chapter)
             if (target == null) {
-                val body = fanqieBodyParagraphs(chapter, paragraphs)
-                val fq = resolveFanqieTarget(book, chapter)
-                if (fq != null) {
-                    return@withContext loadFanqieParagraph(fq, chapter, paragraphIndex, body)
-                }
-                val qm = resolveQimaoTarget(book, chapter)
-                if (qm != null) {
-                    return@withContext loadQimaoParagraph(qm, chapter, paragraphIndex, body)
-                }
-                val sq = resolveShuqiTarget(book, chapter)
-                if (sq != null) {
-                    return@withContext loadShuqiParagraph(sq, chapter, paragraphIndex, body)
-                }
+                val alt = runCatching {
+                    alternativeParagraph(book, chapter, paragraphIndex, paragraphs)
+                }.getOrNull()
+                if (alt != null) return@withContext alt
                 return@withContext Result(
                     ok = false,
                     site = "",
@@ -289,13 +304,14 @@ object ChapterCommentRepository {
                 )
             }
             val data = qidianSummary(target)
-                ?: return@withContext Result(
-                    ok = false, site = "起点", message = "起点本章说接口无数据",
-                    qidianBookId = target.bookId, localBook = target.local, paragraphs = paragraphs,
-                )
-            if (data.int("enableReview") == 0) {
+            if (data == null || data.int("enableReview") == 0) {
+                val alt = runCatching {
+                    alternativeParagraph(book, chapter, paragraphIndex, paragraphs)
+                }.getOrNull()
+                if (alt != null && alt.ok) return@withContext alt
                 return@withContext Result(
-                    ok = false, site = "起点", message = "本章未开启本章说",
+                    ok = false, site = "起点",
+                    message = if (data == null) "起点本章说接口无数据" else "本章未开启本章说",
                     qidianBookId = target.bookId, localBook = target.local, paragraphs = paragraphs,
                 )
             }
@@ -337,6 +353,13 @@ object ChapterCommentRepository {
                 } ?: false
                 if (isEnd || list.size() == 0) break
             }
+            // 起点本段没有评论（收费章匿名限制等）→ 尝试番茄 / 七猫 / 书旗
+            if (comments.isEmpty()) {
+                val alt = runCatching {
+                    alternativeParagraph(book, chapter, paragraphIndex, paragraphs)
+                }.getOrNull()
+                if (alt != null && alt.ok) return@withContext alt
+            }
             val groups = if (comments.isEmpty()) emptyList() else listOf(
                 ParagraphGroup(paragraphIndex, comments.size, comments)
             )
@@ -353,6 +376,10 @@ object ChapterCommentRepository {
                 paragraphs = paragraphs,
             )
         } catch (e: Exception) {
+            val alt = runCatching {
+                alternativeParagraph(book, chapter, paragraphIndex, paragraphs)
+            }.getOrNull()
+            if (alt != null && alt.ok) return@withContext alt
             Result(
                 ok = false, site = "起点",
                 message = "本章说获取失败：${e.localizedMessage ?: "网络异常"}",
@@ -397,7 +424,15 @@ object ChapterCommentRepository {
         if (onlineBookId != null) {
             val chapterId = qidianChapterIdFromUrl(chapter.url)
                 ?: return Result(ok = false, site = "起点", message = "无法识别起点章节 ID")
-            return fetchQidian(onlineBookId, chapterId, chapterContent, book, local = false, chapter = chapter)
+            val q = runCatching {
+                fetchQidian(onlineBookId, chapterId, chapterContent, book, local = false, chapter = chapter)
+            }.getOrNull()
+            if (q != null && q.ok) return q
+            val alt = runCatching {
+                fetchAlternatives(book, chapter, chapterContent, local = false)
+            }.getOrNull()
+            if (alt != null) return alt
+            return q ?: Result(ok = false, site = "起点", message = "起点本章说获取失败")
         }
         // 本地书：按书名 + 作者匹配起点同名书；起点目录 / 未匹配则依次回退 番茄 / 七猫 / 书旗
         if (!book.bookUrl.startsWith("http", ignoreCase = true)) {
@@ -410,7 +445,19 @@ object ChapterCommentRepository {
                 val matched = aligned?.get(chapter.index) ?: matchQidianChapter(matchedBookId, chapter)
                 val chapterId = matched?.first
                 if (chapterId != null) {
-                    return fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
+                    val q = runCatching {
+                        fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
+                    }.getOrNull()
+                    if (q != null && q.ok) return q
+                    // 起点有书但本章没有本章说（收费章匿名限制等）→ 换 番茄 / 七猫 / 书旗
+                    val alt = runCatching {
+                        fetchAlternatives(book, chapter, chapterContent, local = true)
+                    }.getOrNull()
+                    if (alt != null) return alt
+                    return q ?: Result(
+                        ok = false, site = "起点", message = "起点本章说获取失败",
+                        qidianBookId = matchedBookId, localBook = true,
+                    )
                 }
                 // 起点目录拿不到（匿名目录接口失效等）或未对齐 → 换 番茄 / 七猫 / 书旗
                 val alt = runCatching {
@@ -798,9 +845,22 @@ object ChapterCommentRepository {
             val chapterId = fanqieChapterIdFromUrl(chapter.url) ?: return null
             return FanqieTarget(bookId, chapterId, false)
         }
-        val matched = fanqieBookIdCache[book.bookUrl]
-            ?: searchFanqieBookId(book.name, book.author)?.also { fanqieBookIdCache[book.bookUrl] = it }
-            ?: return null
+        val cachedId = fanqieBookIdCache[book.bookUrl]
+        val missAt = fanqieMissCache[book.bookUrl]
+        val matched: String? = when {
+            cachedId != null -> cachedId
+            missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS -> null
+            else -> {
+                val id = searchFanqieBookId(book.name, book.author)
+                if (id != null) {
+                    fanqieBookIdCache[book.bookUrl] = id
+                } else {
+                    if (fanqieMissCache.size >= 60) fanqieMissCache.clear()
+                    fanqieMissCache[book.bookUrl] = System.currentTimeMillis()
+                }
+                id
+            }
+        } ?: return null
         val alignKey = "${book.bookUrl}|$matched"
         val aligned = fanqieAlignCache[alignKey]
             ?: alignLocalToRemote(book, runCatching { fanqieChapterList(matched) }.getOrNull())
