@@ -847,7 +847,7 @@ object ChapterCommentRepository {
         }
         val cachedId = fanqieBookIdCache[book.bookUrl]
         val missAt = fanqieMissCache[book.bookUrl]
-        val matched: String? = when {
+        val matched = when {
             cachedId != null -> cachedId
             missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS -> null
             else -> {
