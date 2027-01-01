@@ -74,11 +74,16 @@ internal fun effectiveFrame(state: BookArchiveUiState, archive: BookArchive): In
     return ArchivePalette.autoFrame(archive.theme.semantic) % FRAME_COUNT
 }
 
-/** 面板皮肤：combat = 装备栏（境界/功法/装备格）；daily = 随身面板（身份/本事/随身格）。 */
+/** 面板皮肤：combat = 装备栏（境界/功法/装备格）；daily = 随身面板（身份/本事/随身格）；mystery = 线索面板（身份/技能/线索格）。 */
 internal fun effectiveMode(state: BookArchiveUiState, archive: BookArchive): String = when (state.modeStyle) {
     0 -> "combat"
     1 -> "daily"
-    else -> if (archive.theme.mode == "combat") "combat" else "daily"
+    2 -> "mystery"
+    else -> when (archive.theme.mode) {
+        "combat" -> "combat"
+        "mystery" -> "mystery"
+        else -> "daily"
+    }
 }
 
 /** 面板文案（按皮肤切换叫法，避免都市文里出现「境界/功法/装备」）。 */
@@ -91,15 +96,24 @@ internal data class ModeLabels(
     val slotsTitle: String,
 ) {
     companion object {
-        fun of(mode: String): ModeLabels =
-            if (isDailyMode(mode)) ModeLabels(
+        fun of(mode: String): ModeLabels = when (mode) {
+            "mystery" -> ModeLabels(
+                realm = "身份",
+                tech = "技能",
+                item = "物品",
+                panel = "线索面板",
+                panelHint = "点格子看详情 · 线索/道具/随身/身份/信物",
+                slotsTitle = "线索格",
+            )
+            "daily" -> ModeLabels(
                 realm = "身份地位",
                 tech = "本事",
                 item = "物件",
                 panel = "随身面板",
                 panelHint = "点格子看详情 · 手机/车/资产/证件/信物",
                 slotsTitle = "随身格",
-            ) else ModeLabels(
+            )
+            else -> ModeLabels(
                 realm = "境界",
                 tech = "功法",
                 item = "装备",
@@ -107,6 +121,7 @@ internal data class ModeLabels(
                 panelHint = "点格子看详情 · 点主角头像换金框",
                 slotsTitle = "装备格",
             )
+        }
     }
 }
 

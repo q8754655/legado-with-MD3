@@ -34,7 +34,7 @@ data class BookArchiveUiState(
     val stageIndex: Int = -1,
     /** -1 = 按主题语义自动选头像框；>=0 用户手动循环后的款式 */
     val frameStyle: Int = -1,
-    /** -1 = 按题材自动选面板（战斗文装备栏 / 都市文随身面板）；0 = 装备栏；1 = 随身面板 */
+    /** -1 = 按题材自动选面板（战斗文装备栏 / 都市文随身面板 / 悬疑线索面板）；0 = 装备栏；1 = 随身面板；2 = 线索面板 */
     val modeStyle: Int = -1,
     val selectedChar: String? = null,
     /** 0 阶段卡（P1） / 1 流水（P3） */
@@ -132,6 +132,18 @@ class BookArchiveViewModel(
         startGenerate(upTo = Int.MAX_VALUE, force = true)
     }
 
+    /** 重分析本阶段：只强制重抽当前阶段覆盖的块，其余块仍吃缓存。 */
+    fun regenerateStage() {
+        if (_state.value.generating) return
+        val s = _state.value
+        val arc = s.archive ?: return
+        if (arc.stages.isEmpty()) return
+        val idx = if (s.stageIndex in arc.stages.indices) s.stageIndex else arc.stages.lastIndex
+        val st = arc.stages.getOrNull(idx) ?: return
+        if (st.from <= 0 || st.to < st.from) return
+        startGenerate(upTo = Int.MAX_VALUE, force = false, forceRange = st.from..st.to)
+    }
+
     fun retry() {
         if (_state.value.generating) return
         val s = _state.value
@@ -139,7 +151,7 @@ class BookArchiveViewModel(
         else startGenerate(upTo = maxOf(s.readChapter, 10), force = false)
     }
 
-    private fun startGenerate(upTo: Int, force: Boolean) {
+    private fun startGenerate(upTo: Int, force: Boolean, forceRange: IntRange? = null) {
         if (job?.isActive == true) return
         val b = book ?: return
         if (!b.isLocal) return
@@ -155,7 +167,7 @@ class BookArchiveViewModel(
                 )
             }
             val result = runCatching {
-                useCase.generate(b, upTo = upTo, force = force) { p ->
+                useCase.generate(b, upTo = upTo, force = force, forceRange = forceRange) { p ->
                     _state.update { cur ->
                         cur.copy(progress = p.stage, progressDone = p.done, progressTotal = p.total)
                     }
@@ -203,17 +215,21 @@ class BookArchiveViewModel(
         _state.update { it.copy(frameStyle = next) }
     }
 
-    /** 面板皮肤切换：装备栏（战斗/修仙）⇄ 随身面板（都市/日常）。 */
+    /** 面板皮肤循环：装备栏（战斗/修仙）→ 随身面板（都市/日常）→ 线索面板（悬疑/无限流）。 */
     fun cycleMode() {
         val s = _state.value
         val arc = s.archive
-        val cur = when {
-            s.modeStyle == 0 -> 0
-            s.modeStyle == 1 -> 1
-            arc != null && arc.theme.mode == "combat" -> 0
-            else -> 1
+        val cur = when (s.modeStyle) {
+            0 -> 0
+            1 -> 1
+            2 -> 2
+            else -> when (arc?.theme?.mode) {
+                "combat" -> 0
+                "mystery" -> 2
+                else -> 1
+            }
         }
-        val next = 1 - cur
+        val next = (cur + 1) % 3
         saveMode(next)
         _state.update { it.copy(modeStyle = next) }
     }

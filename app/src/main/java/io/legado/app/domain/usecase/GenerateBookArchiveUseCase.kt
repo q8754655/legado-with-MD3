@@ -120,15 +120,18 @@ class GenerateBookArchiveUseCase(
         book: Book,
         upTo: Int = Int.MAX_VALUE,
         force: Boolean = false,
+        forceRange: IntRange? = null,
         onProgress: (Progress) -> Unit = {},
     ): BookArchive = generateMutex.withLock {
-        generateLocked(book, upTo, force, onProgress)
+        generateLocked(book, upTo, force, forceRange, onProgress)
     }
 
+    /** @param forceRange 只强制重抽与该章节区间有交集的块（「重分析本阶段」），其余块仍吃缓存。 */
     private suspend fun generateLocked(
         book: Book,
         upTo: Int,
         force: Boolean,
+        forceRange: IntRange?,
         onProgress: (Progress) -> Unit,
     ): BookArchive = withContext(Dispatchers.IO) {
         if (!book.isLocal) error("伴读档案仅支持本地 EPUB / TXT 书籍")
@@ -162,10 +165,21 @@ class GenerateBookArchiveUseCase(
         if (readable.isEmpty()) {
             error("读取不到《${book.name}》的正文：书籍文件的访问权限可能已失效，请先打开这本书，按提示重新授权书籍所在文件夹后再试")
         }
-        val todo = readable.filter { b ->
-            force || cached[b.order]?.first != b.hashKey()
+        // 预览残章（每章只有几十字）：整块正文过短 → 不调 AI，直接记为「已跳过」的空 delta
+        val shortBlocks = readable.filter { it.text.length < MIN_BLOCK_CHARS }
+        val shortOrders = shortBlocks.map { it.order }.toSet()
+        shortBlocks.forEach { b ->
+            val d = ArchiveDelta(from = b.from, to = b.to, skipped = true)
+            deltas[b.order] = d
+            runCatching { persistDelta(book.bookUrl, b, preset.model.id, d) }
+            Log.i(TAG, "block#${b.order} ${b.from}-${b.to} SKIP 正文过短（${b.text.length} 字，疑似预览残章），不调 AI")
         }
-        Log.i(TAG, "blocks=${blocks.size} targets=${targets.size} cached=${cached.size} todo=${todo.size} force=$force readable=${readable.size}")
+        val forced = if (forceRange == null) emptySet()
+        else readable.filter { b -> b.to >= forceRange.first && b.from <= forceRange.last }.map { it.order }.toSet()
+        val todo = readable.filter { b ->
+            b.order !in shortOrders && (force || b.order in forced || cached[b.order]?.first != b.hashKey())
+        }
+        Log.i(TAG, "blocks=${blocks.size} targets=${targets.size} cached=${cached.size} todo=${todo.size} short=${shortBlocks.size} force=$force forceRange=$forceRange readable=${readable.size}")
 
         val sem = Semaphore(2)
         val doneCount = AtomicInteger(readable.size - todo.size)
@@ -677,7 +691,12 @@ class GenerateBookArchiveUseCase(
         }
         val combat = score(COMBAT_WORDS)
         val daily = score(DAILY_WORDS)
-        return if (combat > daily && combat >= 2) "combat" else "daily"
+        val mystery = score(MYSTERY_WORDS)
+        return when {
+            combat >= 2 && combat >= daily && combat >= mystery -> "combat"
+            mystery >= 2 && (mystery > daily || mystery >= 4) -> "mystery"
+            else -> "daily"
+        }
     }
 
     private fun extractJson(text: String, open: Char, close: Char): String? {
@@ -1110,6 +1129,7 @@ class GenerateBookArchiveUseCase(
             characters = characters,
             relations = relations,
             events = events,
+            shortBlocks = ds.filter { it.skipped }.map { "第 ${it.from}–${it.to} 章" },
         )
     }
 
@@ -1277,9 +1297,11 @@ class GenerateBookArchiveUseCase(
 
     companion object {
         private const val TAG = "WBArchive"
-        const val VERSION = "archive_v4"
+        const val VERSION = "archive_v5"
         /** 整档聚合逻辑版本：只影响最终档案（阶段划分/主题色/题材面板），升级时可离线重聚合、不重调 AI。 */
-        const val AGG_VERSION = "agg_v3"
+        const val AGG_VERSION = "agg_v4"
+        /** 单块正文少于此字数（10 章合计）视为预览残章，跳过不调 AI。 */
+        private const val MIN_BLOCK_CHARS = 800
         private const val TASK_FINAL = "archive_final"
         private const val TASK_DELTA = "archive_delta"
         private const val BLOCK_CHAPTERS = 10
@@ -1311,6 +1333,14 @@ class GenerateBookArchiveUseCase(
             "房租", "工资", "加班", "面试", "简历", "老板", "上班", "打工", "市民", "小区",
         )
 
+        /** 悬疑 / 规则怪谈 / 无限流 / 惊悚 → 线索面板皮肤。 */
+        private val MYSTERY_WORDS = listOf(
+            "规则", "怪谈", "诡异", "诡", "副本", "惊悚", "恐怖", "悬疑", "灵异", "鬼",
+            "尸体", "诅咒", "禁忌", "守则", "校规", "禁区", "解谜", "线索", "失踪", "密室",
+            "逃生", "无限流", "玩家", "通关", "存档", "系统提示", "npc", "血字", "污染",
+            "异变", "收容", "仪式", "调查", "破案", "凶手", "真相",
+        )
+
         private val DELTA_SYSTEM_PROMPT = """
 你是小说剧情档案整理员。下面会给你一部小说的一段正文，每章以【本段 k】《章节标题》开头，k 是这块里的章号（1、2、3…）。
 请只提取这段正文里明确写到的事实，输出一个 JSON 对象（不要 markdown 代码块、不要任何解释）。
@@ -1327,7 +1357,7 @@ class GenerateBookArchiveUseCase(
 2. ev 最多 10 条，只写推动剧情的大事（突破、得宝、学功法、结识重要人物、反目、大战、揭秘），每条 x 不超过 35 字；不要重复同一条事件。
 3. 主角的 id 必须以「主角·」开头（如「主角·外门弟子」「主角·实习医生」）；主角的 sem 从上面词表选一个最核心的能力或风格词。
 4. new 只列这一段第一次出场的人物，最多 6 个；sem、tem 必须从上面词表原样选一个词；imp：1 路人、2 重要、3 核心。
-5. chg 只写有变化的人：突破境界、升职或地位变化才写 realm（没有就省略该字段，不要写「无」）；新学功法或本事、层数提升才写 tech（lv 写「三层」「第3层」「入门」这类）；得到、失去、送出或损毁物品才写 items。
+5. chg 只写有变化的人：只要本段出现境界突破、修为提升或身份/职位变化，realm 就必须填（如「练气三层」「筑基初期」「高中生」「咖啡店老板」「主管」，不超过 10 字），这是必填；确实没有任何变化才省略该字段，不要写「无」。新学功法或本事、层数提升才写 tech（lv 写「三层」「第3层」「入门」这类）；得到、失去、送出或损毁物品才写 items。
 6. 每件物品都要尽量带 g（品阶）和 d（详细介绍）：
    - g 必须从「凡品|良品|精良|史诗|传说」里选一个；原文没明说就按剧情分量估：普通杂物=凡品，日常用品或一般好东西=良品，小有名气的好物=精良，重要装备或核心道具=史诗，全书级的至宝=传说。同一件物品每次出现用同一品阶。
    - d 写 15–45 字介绍：是什么、什么来历、有什么用途或效果、外形特点。正文明确写了功能/效果/限制的（如「能挡一次致命伤」「每月只能用一次」）必须写进去；正文没写的不要编造功效，也不要把「未知」「无」写进 d。

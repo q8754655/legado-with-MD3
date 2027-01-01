@@ -21,6 +21,8 @@ data class BookArchive(
     val characters: List<ArchiveCharacter> = emptyList(),
     val relations: List<ArchiveRelation> = emptyList(),
     val events: List<ArchiveEvent> = emptyList(),
+    /** 正文过短被跳过的区间（如「第 1–10 章」，疑似预览残章，未调 AI） */
+    val shortBlocks: List<String> = emptyList(),
 ) {
     val protagonist: ArchiveCharacter?
         get() = characters.firstOrNull { it.name == theme.protagonist }
@@ -67,6 +69,7 @@ data class BookArchive(
         add("ch", JsonArray().apply { characters.forEach { add(it.toJson()) } })
         add("rel", JsonArray().apply { relations.forEach { add(it.toJson()) } })
         add("ev", JsonArray().apply { events.forEach { add(it.toJson()) } })
+        if (shortBlocks.isNotEmpty()) add("sk", JsonArray().apply { shortBlocks.forEach { add(it) } })
     }.toString()
 
     companion object {
@@ -104,6 +107,7 @@ data class BookArchive(
                 characters = chars,
                 relations = rels,
                 events = events,
+                shortBlocks = root.strArr("sk"),
             )
         }
     }
@@ -114,7 +118,7 @@ data class ArchiveTheme(
     val semantic: String = "",
     val protagonist: String = "",
     val source: String = "fallback",
-    /** 题材面板：combat = 战斗文（境界/功法/装备栏）；daily = 都市/日常（身份/本事/随身面板） */
+    /** 题材面板：combat = 战斗文（境界/功法/装备栏）；daily = 都市/日常（身份/本事/随身面板）；mystery = 悬疑/无限流（身份/技能/线索面板） */
     val mode: String = "combat",
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
@@ -401,6 +405,8 @@ data class ArchiveDelta(
     val intros: List<DeltaIntro> = emptyList(),
     val arcEnd: Boolean = false,
     val arcName: String = "",
+    /** 该块正文过短（疑似预览残章）被跳过，未调用 AI */
+    val skipped: Boolean = false,
 ) {
     fun toJson(): String = JsonObject().apply {
         addProperty("from", from)
@@ -411,6 +417,7 @@ data class ArchiveDelta(
         add("new", JsonArray().apply { intros.forEach { add(it.toJson()) } })
         addProperty("arcEnd", arcEnd)
         if (arcName.isNotBlank()) addProperty("arcName", arcName)
+        if (skipped) addProperty("sk", true)
     }.toString()
 
     companion object {
@@ -426,6 +433,7 @@ data class ArchiveDelta(
                 intros = root.arr("new").mapNotNull { el -> el.takeIf { it.isJsonObject }?.asJsonObject?.let { DeltaIntro.fromJson(it) } },
                 arcEnd = root.bo("arcEnd"),
                 arcName = root.s("arcName"),
+                skipped = root.bo("sk"),
             )
         }
     }

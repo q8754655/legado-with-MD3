@@ -88,6 +88,12 @@ internal class ArchiveActions(
     val jump: (Int) -> Unit,
     val refreshAll: () -> Unit,
     val requestRegenerate: () -> Unit,
+    /** 重试失败/缺失的块（只补没有缓存的） */
+    val retryFailed: () -> Unit,
+    /** 重分析当前阶段（只强制重抽该阶段覆盖的块） */
+    val regenerateStage: () -> Unit,
+    /** 打开全书物品总览 */
+    val openItems: () -> Unit,
     /** 打开 T2 玻璃小窗（owner = 颜色来源角色卡，null 用主题色）。 */
     val openCard: (GlassCard, ArchiveCharacter?) -> Unit,
     val art: ArchiveArtState,
@@ -100,6 +106,7 @@ fun BookArchiveScreen(
     onBack: () -> Unit,
     onRefreshAll: () -> Unit,
     onRegenerate: () -> Unit,
+    onRegenerateStage: () -> Unit,
     onRetry: () -> Unit,
     onSelectTab: (Int) -> Unit,
     onSelectStage: (Int) -> Unit,
@@ -117,6 +124,7 @@ fun BookArchiveScreen(
     val art = rememberArchiveArt()
     var popupCard by remember { mutableStateOf<GlassCard?>(null) }
     var popupOwner by remember { mutableStateOf<ArchiveCharacter?>(null) }
+    var showItems by remember { mutableStateOf(false) }
     val actions = ArchiveActions(
         selectTab = onSelectTab,
         selectStage = onSelectStage,
@@ -130,6 +138,9 @@ fun BookArchiveScreen(
         jump = onJumpToChapter,
         refreshAll = onRefreshAll,
         requestRegenerate = { showRegenerateConfirm = true },
+        retryFailed = onRetry,
+        regenerateStage = onRegenerateStage,
+        openItems = { showItems = true },
         openCard = { card, owner ->
             popupCard = card
             popupOwner = owner
@@ -179,6 +190,20 @@ fun BookArchiveScreen(
         val archive = state.archive
         if (sel != null && archive != null) {
             CharProfileOverlay(archive, sel, state, effectiveFrame(state, archive), actions)
+        }
+        // 全书物品总览（物品柜）：先于 T2 玻璃小窗渲染，点条目再叠一层物品弹窗
+        if (showItems && archive != null) {
+            val itemsTone = remember(archive.theme.hue) { ArchiveTone.of(archive.theme.hue) }
+            ArchiveItemsOverlay(
+                archive = archive,
+                tone = itemsTone,
+                art = art,
+                onPick = { item, owner ->
+                    popupCard = itemCard(item, owner)
+                    popupOwner = owner
+                },
+                onClose = { showItems = false },
+            )
         }
         // T2 玻璃小窗（物品 / 功法本事 / 境界地位 / 事件 / 关系），颜色跟角色卡走
         val card = popupCard
@@ -235,7 +260,15 @@ private fun ArchiveContent(
     ) {
         item(key = "header") { HeaderCard(archive, state, tone, actions) }
         if (archive.stages.isNotEmpty()) {
-            item(key = "rail") { StageRail(archive, stageIdx, tone, actions.selectStage) }
+            item(key = "rail") {
+                StageRail(
+                    archive = archive,
+                    selected = stageIdx,
+                    tone = tone,
+                    onSelect = actions.selectStage,
+                    onReanalyze = if (state.generating) null else actions.regenerateStage,
+                )
+            }
         }
         item(key = "tabs") { TabBar(state.tab, tone, actions.selectTab) }
         if (state.generating) {
@@ -243,15 +276,50 @@ private fun ArchiveContent(
         }
         if (!state.notice.isNullOrBlank()) {
             item(key = "notice") {
-                Text(
-                    text = state.notice.orEmpty(),
-                    fontSize = 11.5.sp,
-                    color = Color(0xFF9A4A00),
-                    lineHeight = 17.sp,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFFFDF3E4))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = state.notice.orEmpty(),
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF9A4A00),
+                        lineHeight = 17.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!state.generating) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "重试失败部分 ›",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF9A4A00),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(Color(0x1F9A4A00))
+                                .clickable { actions.retryFailed() }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (archive.shortBlocks.isNotEmpty()) {
+            item(key = "short") {
+                Text(
+                    text = "已跳过 ${archive.shortBlocks.size} 段正文过短的区间（疑似预览残章，未调用 AI）：" +
+                        archive.shortBlocks.joinToString("、"),
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF3D5670),
+                    lineHeight = 17.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFEAF2FB))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
@@ -280,6 +348,7 @@ private fun HeaderCard(
 ) {
     val total = archive.totalChapters.coerceAtLeast(1)
     val pct = (archive.analyzedTo.toFloat() / total).coerceIn(0f, 1f)
+    val itemCount = remember(archive) { collectArchiveItems(archive).size }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -324,6 +393,18 @@ private fun HeaderCard(
                             .clip(RoundedCornerShape(99.dp))
                             .background(Color.White.copy(alpha = 0.16f))
                             .clickable { actions.cycleMode() }
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "物品总览 · $itemCount ›",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable { actions.openItems() }
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                 }
@@ -387,6 +468,7 @@ private fun StageRail(
     selected: Int,
     tone: ArchiveTone,
     onSelect: (Int) -> Unit,
+    onReanalyze: (() -> Unit)? = null,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(archive.stages) { st ->
@@ -420,6 +502,20 @@ private fun StageRail(
                     color = if (sel) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     fontSize = 10.sp,
                 )
+            }
+        }
+        if (onReanalyze != null) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .clickable { onReanalyze() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("↻ 重分析本阶段", color = tone.strong, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text("只重跑该阶段 AI", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), fontSize = 10.sp)
+                }
             }
         }
     }

@@ -1733,6 +1733,7 @@ fun MainActivity.mainEntryProvider(
             onBack = { onNavigateBack() },
             onRefreshAll = viewModel::refreshAll,
             onRegenerate = viewModel::regenerate,
+            onRegenerateStage = viewModel::regenerateStage,
             onRetry = viewModel::retry,
             onSelectTab = viewModel::selectTab,
             onSelectStage = viewModel::selectStage,

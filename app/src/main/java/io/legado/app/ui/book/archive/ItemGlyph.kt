@@ -79,31 +79,34 @@ internal fun glyphOf(item: ItemState): GlyphKind {
 
 internal val COMBAT_SLOTS = listOf("武器", "护甲", "靴子", "戒指", "饰品", "徽章")
 internal val DAILY_SLOTS = listOf("随身", "代步", "资产", "证件", "信物", "收藏")
+/** 悬疑 / 无限流 / 规则怪谈：线索面板 */
+internal val MYSTERY_SLOTS = listOf("线索", "道具", "随身", "身份", "信物", "收藏")
 
 internal fun isDailyMode(mode: String): Boolean = mode == "daily"
+internal fun isMysteryMode(mode: String): Boolean = mode == "mystery"
 
 /** 物品该放进哪个槽；null = 进下方「物品」条，不占格子。 */
 internal fun slotOf(item: ItemState, mode: String): String? {
     val n = item.name
     val k = item.kind
-    return if (!isDailyMode(mode)) {
-        when {
-            k == "兵器" -> "武器"
-            k == "防具" -> if (n.contains("靴") || n.contains("履") || n.contains("鞋")) "靴子" else "护甲"
-            k == "饰物" || k == "信物" ->
-                if (n.contains("戒") || n.contains("环") || n.contains("镯")) "戒指" else "饰品"
-            n.contains("徽") || n.contains("章") || n.contains("令") || n.contains("牌") -> "徽章"
-            n.contains("戒") || n.contains("指环") -> "戒指"
-            n.contains("靴") || n.contains("履") || n.contains("鞋") -> "靴子"
-            n.contains("甲") || n.contains("盾") || n.contains("盔") || n.contains("铠") || n.contains("袍") -> "护甲"
-            n.contains("项链") || n.contains("坠") || n.contains("佩") || n.contains("链") || n.contains("镯") -> "饰品"
-            n.contains("剑") || n.contains("刀") || n.contains("枪") || n.contains("矛") || n.contains("弓") ||
-                n.contains("弩") || n.contains("戟") || n.contains("棒") || n.contains("棍") || n.contains("锤") ||
-                n.contains("鞭") || n.contains("斧") || n.contains("杖") -> "武器"
-            else -> null
+    return when (mode) {
+        "mystery" -> when {
+            k == "电子" || n.contains("手机") || n.contains("钥匙") || n.contains("手表") ||
+                n.contains("相机") || n.contains("电脑") || n.contains("手电") || n.contains("耳机") -> "随身"
+            k == "证件" || n.contains("证") || n.contains("工牌") || n.contains("门禁") ||
+                n.contains("通行") || n.contains("令牌") -> "身份"
+            k == "信物" || k == "饰物" || n.contains("信物") || n.contains("礼") || n.contains("戒") ||
+                n.contains("项链") || n.contains("花") || n.contains("照片") || n.contains("吊坠") || n.contains("镯") -> "信物"
+            k == "丹药" || k == "符箓" || k == "秘籍" || n.contains("玉") || n.contains("珠") || n.contains("古董") ||
+                n.contains("宝石") || n.contains("晶") || n.contains("丹") -> "收藏"
+            k == "杂物" || n.contains("线索") || n.contains("纸条") || n.contains("日记") || n.contains("笔记") ||
+                n.contains("规则") || n.contains("守则") || n.contains("信件") || n.contains("书信") ||
+                n.contains("信封") || n.contains("档案") || n.contains("卷宗") || n.contains("地图") ||
+                n.contains("录音") || n.contains("录像") || n.contains("报告") || n.contains("新闻") ||
+                n.contains("报纸") || n.contains("便签") -> "线索"
+            else -> "道具"
         }
-    } else {
-        when {
+        "daily" -> when {
             k == "电子" || n.contains("手机") || n.contains("钥匙") || n.contains("电脑") ||
                 n.contains("相机") || n.contains("手表") || n.contains("耳机") || n.contains("平板") -> "随身"
             k == "交通" || n.contains("车") || n.contains("摩托") || n.contains("飞机") || n.contains("游艇") -> "代步"
@@ -120,12 +123,31 @@ internal fun slotOf(item: ItemState, mode: String): String? {
                 n.contains("符") || n.contains("卷") || n.contains("经") || n.contains("丹") -> "收藏"
             else -> null
         }
+        else -> when {
+            k == "兵器" -> "武器"
+            k == "防具" -> if (n.contains("靴") || n.contains("履") || n.contains("鞋")) "靴子" else "护甲"
+            k == "饰物" || k == "信物" ->
+                if (n.contains("戒") || n.contains("环") || n.contains("镯")) "戒指" else "饰品"
+            n.contains("徽") || n.contains("章") || n.contains("令") || n.contains("牌") -> "徽章"
+            n.contains("戒") || n.contains("指环") -> "戒指"
+            n.contains("靴") || n.contains("履") || n.contains("鞋") -> "靴子"
+            n.contains("甲") || n.contains("盾") || n.contains("盔") || n.contains("铠") || n.contains("袍") -> "护甲"
+            n.contains("项链") || n.contains("坠") || n.contains("佩") || n.contains("链") || n.contains("镯") -> "饰品"
+            n.contains("剑") || n.contains("刀") || n.contains("枪") || n.contains("矛") || n.contains("弓") ||
+                n.contains("弩") || n.contains("戟") || n.contains("棒") || n.contains("棍") || n.contains("锤") ||
+                n.contains("鞭") || n.contains("斧") || n.contains("杖") -> "武器"
+            else -> null
+        }
     }
 }
 
 /** 把累计库存分配到 6 个槽 + 剩余物品条（高品阶/新获得的优先上格）。 */
 internal fun assignSlots(bag: List<ItemState>, mode: String): Pair<List<Pair<String, ItemState?>>, List<ItemState>> {
-    val slots = if (isDailyMode(mode)) DAILY_SLOTS else COMBAT_SLOTS
+    val slots = when (mode) {
+        "mystery" -> MYSTERY_SLOTS
+        "daily" -> DAILY_SLOTS
+        else -> COMBAT_SLOTS
+    }
     val remaining = bag.sortedWith(
         compareByDescending<ItemState> { ArchivePalette.gradeTier(it.grade) }.thenByDescending { it.chapter }
     ).toMutableList()
