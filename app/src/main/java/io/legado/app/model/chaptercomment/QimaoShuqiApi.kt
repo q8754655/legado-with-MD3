@@ -74,11 +74,16 @@ object QimaoShuqiApi {
 
     private fun stripHtml(s: String): String = s.replace(Regex("<[^>]+>"), "").trim()
 
+    private fun log(msg: String) {
+        runCatching { android.util.Log.d("WBCC", msg) }
+    }
+
     private fun httpGet(url: String, headers: Map<String, String>): String {
         val b = Request.Builder().url(url)
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
             val body = r.body?.string().orEmpty()
+            log("GET ${url.take(110)} -> ${r.code} len=${body.length} head=${body.take(140).replace("\n", " ")}")
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return body
         }
@@ -89,6 +94,7 @@ object QimaoShuqiApi {
         headers.forEach { (k, v) -> b.header(k, v) }
         client.newCall(b.build()).execute().use { r ->
             val text = r.body?.string().orEmpty()
+            log("POST ${url.take(110)} -> ${r.code} len=${text.length} head=${text.take(140).replace("\n", " ")}")
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return text
         }
@@ -340,7 +346,9 @@ object QimaoShuqiApi {
             if (bid.isNotBlank() && title.isNotBlank()) cands.add(Book(bid, title, o.str("author").trim()))
         }
         // aladdin 是平台第一条推荐的精确匹配项，排在最前去比书名 + 作者
-        return matchBook(cands, bookName, author)
+        val picked = matchBook(cands, bookName, author)
+        log("sqSearch q=$bookName cands=${cands.take(4).joinToString("|") { "${it.id}:${it.title}:${it.author}" }} picked=${picked?.id}:${picked?.title}:${picked?.author}")
+        return picked
     }
 
     /** 书旗目录（walden chapterlist）。 */
@@ -370,6 +378,7 @@ object QimaoShuqiApi {
                 }
             }
         }
+        log("sqChapters book=$bookId count=${out.size}")
         return out
     }
 
@@ -397,9 +406,17 @@ object QimaoShuqiApi {
                     uid, host,
                 )
                 val root = JsonParser.parseString(text).asJsonObject
-                val d = root.obj("data") ?: continue
+                val d = root.obj("data")
+                if (d == null) {
+                    log("sqParagraphs uid=$uid host=$host no data: ${text.take(160)}")
+                    continue
+                }
                 val arr = d.obj("bookChapterExtInfo")?.arr("paragraphList")?.takeIf { it.size() > 0 }
-                    ?: d.arr("paragraphList").takeIf { it.size() > 0 } ?: continue
+                    ?: d.arr("paragraphList").takeIf { it.size() > 0 }
+                if (arr == null) {
+                    log("sqParagraphs uid=$uid host=$host no paragraphList: ${text.take(160)}")
+                    continue
+                }
                 val out = ArrayList<Paragraph>()
                 arr.forEach { el ->
                     if (!el.isJsonObject) return@forEach
@@ -409,8 +426,10 @@ object QimaoShuqiApi {
                     val count = o.str("commentCount").toIntOrNull() ?: 0
                     if (order >= 0 && pid.isNotBlank()) out.add(Paragraph(order, pid, count))
                 }
+                log("sqParagraphs uid=$uid host=$host got=${out.size} withC=${out.count { it.count > 0 }}")
                 if (out.isNotEmpty()) return out
             } catch (e: Exception) {
+                log("sqParagraphs uid=$uid host=$host err=${e.localizedMessage}")
                 lastErr = e
             }
         }

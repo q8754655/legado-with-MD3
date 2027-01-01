@@ -133,6 +133,11 @@ object ChapterCommentRepository {
         .followRedirects(true)
         .build()
 
+    /** 诊断日志（tag WBCC，仅调试定位用）。 */
+    private fun wbcc(msg: String) {
+        runCatching { android.util.Log.d("WBCC", msg) }
+    }
+
     /**
      * 按章节索引加载本章说（供 UI 调用，DAO / 正文读取都收在数据层，避免 UI 直连数据库）。
      */
@@ -153,9 +158,11 @@ object ChapterCommentRepository {
             val paragraphs = splitParagraphs(chapterContent)
             val result = runCatching { fetch(book, chapter, chapterContent) }
                 .getOrElse { e ->
+                    wbcc("load err: ${e.localizedMessage}")
                     Result(ok = false, message = "本章说获取失败：${e.localizedMessage ?: "网络异常"}")
                 }
                 .copy(paragraphs = paragraphs)
+            wbcc("load ${book.name}|${chapter.index} ok=${result.ok} site=${result.site} total=${result.total} groups=${result.groups.size} msg=${result.message}")
             if (cache.size >= CACHE_MAX) {
                 val oldest = cache.entries.minByOrNull { it.value.at }?.key
                 if (oldest != null) cache.remove(oldest)
@@ -189,18 +196,22 @@ object ChapterCommentRepository {
             }
             val result: Map<String, ParagraphCommentStat> = try {
                 val target = resolveTarget(book, chapter)
+                wbcc("counts start ${book.name}|${chapter.index} target=${target?.bookId}/${target?.chapterId}")
                 // 起点有数据优先用起点；起点未命中 / 返回空（收费章匿名受限、接口失败等）→ 番茄 → 七猫 → 书旗
                 val qRes = if (target != null) runCatching { qidianStatMap(target, book, chapter) } else null
                 val qidianMap = qRes?.getOrNull().orEmpty()
                 if (qidianMap.isNotEmpty()) {
+                    wbcc("counts qidian=${qidianMap.size}")
                     qidianMap
                 } else {
                     val altMap = alternativeStatMap(book, chapter)
+                    wbcc("counts alt=${altMap.size} qidianErr=${qRes?.exceptionOrNull()?.localizedMessage}")
                     // 起点本身异常且替代源也没有数据：不落缓存，下次进入还能重试
                     if (altMap.isEmpty() && qRes?.isFailure == true) throw qRes.exceptionOrNull()!!
                     altMap
                 }
             } catch (e: Exception) {
+                wbcc("counts err: ${e.localizedMessage} @ ${e.stackTrace.firstOrNull()}")
                 // 网络/解析异常不落缓存：下次进入该章还能重试，不能把一次失败钉死 10 分钟无气泡。
                 return@withContext emptyMap()
             }
@@ -245,19 +256,29 @@ object ChapterCommentRepository {
     private fun alternativeStatMap(book: Book, chapter: BookChapter): Map<String, ParagraphCommentStat> {
         val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
         val body = fanqieBodyParagraphs(chapter, splitParagraphs(content))
-        val fq = resolveFanqieTarget(book, chapter)
+        wbcc("altMap body=${body.size}")
+        val fq = runCatching { resolveFanqieTarget(book, chapter) }.onFailure { wbcc("altMap fq resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("altMap fq=${fq?.bookId}/${fq?.chapterId}")
         if (fq != null) {
-            val stats = runCatching { FanqieReadingApi.commentStats(fq.chapterId) }.getOrDefault(emptyMap())
+            val statsRes = runCatching { FanqieReadingApi.commentStats(fq.chapterId) }
+            wbcc("altMap fq stats=${statsRes.getOrNull()?.size} err=${statsRes.exceptionOrNull()?.localizedMessage}")
+            val stats = statsRes.getOrDefault(emptyMap())
             if (stats.isNotEmpty()) return fanqieStatMap(stats, body)
         }
-        val qm = resolveQimaoTarget(book, chapter)
+        val qm = runCatching { resolveQimaoTarget(book, chapter) }.onFailure { wbcc("altMap qm resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("altMap qm=${qm?.bookId}/${qm?.chapterId}/${qm?.chapterMd5?.take(8)}")
         if (qm != null) {
-            val m = runCatching { qimaoStatMap(qm, body) }.getOrDefault(emptyMap())
+            val mRes = runCatching { qimaoStatMap(qm, body) }
+            wbcc("altMap qm map=${mRes.getOrNull()?.size} err=${mRes.exceptionOrNull()?.localizedMessage}")
+            val m = mRes.getOrDefault(emptyMap())
             if (m.isNotEmpty()) return m
         }
-        val sq = resolveShuqiTarget(book, chapter)
+        val sq = runCatching { resolveShuqiTarget(book, chapter) }.onFailure { wbcc("altMap sq resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("altMap sq=${sq?.bookId}/${sq?.chapterId}")
         if (sq != null) {
-            return runCatching { shuqiStatMap(sq, body) }.getOrDefault(emptyMap())
+            val mRes = runCatching { shuqiStatMap(sq, body) }
+            wbcc("altMap sq map=${mRes.getOrNull()?.size} err=${mRes.exceptionOrNull()?.localizedMessage}")
+            return mRes.getOrDefault(emptyMap())
         }
         return emptyMap()
     }
@@ -462,10 +483,12 @@ object ChapterCommentRepository {
                     ?: alignLocalChapters(book, matchedBookId)?.also { alignCache[alignKey] = it }
                 val matched = aligned?.get(chapter.index) ?: matchQidianChapter(matchedBookId, chapter)
                 val chapterId = matched?.first
+                wbcc("fetch local ${book.name} qidianBook=$matchedBookId aligned=${aligned?.size} chapterId=$chapterId")
                 if (chapterId != null) {
                     val q = runCatching {
                         fetchQidian(matchedBookId, chapterId, chapterContent, book, local = true, chapter = chapter)
                     }.getOrNull()
+                    wbcc("fetch local qidian res ok=${q?.ok} site=${q?.site} msg=${q?.message} total=${q?.total}")
                     if (q != null && q.ok) return q
                     // 起点有书但本章没有本章说（收费章匿名限制等）→ 换 番茄 / 七猫 / 书旗
                     val alt = runCatching {
@@ -519,21 +542,27 @@ object ChapterCommentRepository {
         local: Boolean,
     ): Result? {
         var firstAny: Result? = null
-        val fq = resolveFanqieTarget(book, chapter)
+        val fq = runCatching { resolveFanqieTarget(book, chapter) }.onFailure { wbcc("fetchAlt fq resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("fetchAlt fq=${fq?.bookId}/${fq?.chapterId}")
         if (fq != null) {
-            val r = runCatching { fetchFanqie(fq, chapter, chapterContent, local) }.getOrNull()
+            val r = runCatching { fetchFanqie(fq, chapter, chapterContent, local) }.onFailure { wbcc("fetchAlt fq err=${it.localizedMessage}") }.getOrNull()
+            wbcc("fetchAlt fq res ok=${r?.ok} total=${r?.total} msg=${r?.message}")
             if (r != null && r.ok) return r
             if (r != null) firstAny = r
         }
-        val qm = resolveQimaoTarget(book, chapter)
+        val qm = runCatching { resolveQimaoTarget(book, chapter) }.onFailure { wbcc("fetchAlt qm resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("fetchAlt qm=${qm?.bookId}/${qm?.chapterId}")
         if (qm != null) {
-            val r = runCatching { fetchQimao(qm, chapter, chapterContent) }.getOrNull()
+            val r = runCatching { fetchQimao(qm, chapter, chapterContent) }.onFailure { wbcc("fetchAlt qm err=${it.localizedMessage}") }.getOrNull()
+            wbcc("fetchAlt qm res ok=${r?.ok} total=${r?.total} msg=${r?.message}")
             if (r != null && r.ok) return r
             if (r != null && firstAny == null) firstAny = r
         }
-        val sq = resolveShuqiTarget(book, chapter)
+        val sq = runCatching { resolveShuqiTarget(book, chapter) }.onFailure { wbcc("fetchAlt sq resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("fetchAlt sq=${sq?.bookId}/${sq?.chapterId}")
         if (sq != null) {
-            val r = runCatching { fetchShuqi(sq, chapter, chapterContent) }.getOrNull()
+            val r = runCatching { fetchShuqi(sq, chapter, chapterContent) }.onFailure { wbcc("fetchAlt sq err=${it.localizedMessage}") }.getOrNull()
+            wbcc("fetchAlt sq res ok=${r?.ok} total=${r?.total} msg=${r?.message}")
             if (r != null && r.ok) return r
             if (r != null && firstAny == null) firstAny = r
         }
@@ -1126,7 +1155,9 @@ object ChapterCommentRepository {
         qmBookIdCache[book.bookUrl]?.takeIf { it.isNotBlank() }?.let { return it }
         val missAt = qmBookMissCache[book.bookUrl]
         if (missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS) return null
-        val id = runCatching { QimaoShuqiApi.qmSearch(book.name, book.author)?.id }.getOrNull()
+        val res = runCatching { QimaoShuqiApi.qmSearch(book.name, book.author) }
+        val id = res.getOrNull()?.id
+        wbcc("qmSearch name=${book.name} author=${book.author} id=$id err=${res.exceptionOrNull()?.localizedMessage}")
         if (id.isNullOrBlank()) {
             if (qmBookMissCache.size >= 60) qmBookMissCache.clear()
             qmBookMissCache[book.bookUrl] = System.currentTimeMillis()
@@ -1138,7 +1169,9 @@ object ChapterCommentRepository {
 
     private fun qmChapters(bookId: String): List<QimaoShuqiApi.Chapter> {
         qmChapterCache[bookId]?.let { return it }
-        val list = runCatching { QimaoShuqiApi.qmChapters(bookId) }.getOrDefault(emptyList())
+        val res = runCatching { QimaoShuqiApi.qmChapters(bookId) }
+        val list = res.getOrDefault(emptyList())
+        wbcc("qmChapters book=$bookId size=${list.size} first=${list.firstOrNull()?.title} err=${res.exceptionOrNull()?.localizedMessage}")
         if (list.isNotEmpty()) {
             if (qmChapterCache.size >= 30) qmChapterCache.clear()
             qmChapterCache[bookId] = list
@@ -1155,8 +1188,9 @@ object ChapterCommentRepository {
         val alignKey = "${book.bookUrl}|$bookId"
         val aligned = qmAlignCache[alignKey]
             ?: alignLocalToRemote(book, pairs)?.also { qmAlignCache[alignKey] = it }
-        val chapterId = (aligned?.get(chapter.index) ?: matchRemoteChapter(pairs, chapter))?.first
-            ?: return null
+        val matched = aligned?.get(chapter.index) ?: matchRemoteChapter(pairs, chapter)
+        wbcc("qmResolve book=$bookId chs=${chapters.size} aligned=${aligned?.size} idx=${chapter.index} title=${chapter.title} matched=${matched?.first}/${matched?.second}")
+        val chapterId = matched?.first ?: return null
         val md5 = chapters.firstOrNull { it.id == chapterId }?.md5.orEmpty()
         if (md5.isBlank()) return null
         return QimaoTarget(bookId, chapterId, md5, isLocalBook(book))
@@ -1166,7 +1200,9 @@ object ChapterCommentRepository {
         sqBookIdCache[book.bookUrl]?.takeIf { it.isNotBlank() }?.let { return it }
         val missAt = sqBookMissCache[book.bookUrl]
         if (missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS) return null
-        val id = runCatching { QimaoShuqiApi.sqSearch(book.name, book.author)?.id }.getOrNull()
+        val res = runCatching { QimaoShuqiApi.sqSearch(book.name, book.author) }
+        val id = res.getOrNull()?.id
+        wbcc("sqSearch name=${book.name} author=${book.author} id=$id err=${res.exceptionOrNull()?.localizedMessage}")
         if (id.isNullOrBlank()) {
             if (sqBookMissCache.size >= 60) sqBookMissCache.clear()
             sqBookMissCache[book.bookUrl] = System.currentTimeMillis()
@@ -1178,7 +1214,9 @@ object ChapterCommentRepository {
 
     private fun sqChapters(bookId: String): List<QimaoShuqiApi.Chapter> {
         sqChapterCache[bookId]?.let { return it }
-        val list = runCatching { QimaoShuqiApi.sqChapters(bookId) }.getOrDefault(emptyList())
+        val res = runCatching { QimaoShuqiApi.sqChapters(bookId) }
+        val list = res.getOrDefault(emptyList())
+        wbcc("sqChapters book=$bookId size=${list.size} first=${list.firstOrNull()?.title} err=${res.exceptionOrNull()?.localizedMessage}")
         if (list.isNotEmpty()) {
             if (sqChapterCache.size >= 30) sqChapterCache.clear()
             sqChapterCache[bookId] = list
@@ -1195,15 +1233,18 @@ object ChapterCommentRepository {
         val alignKey = "${book.bookUrl}|$bookId"
         val aligned = sqAlignCache[alignKey]
             ?: alignLocalToRemote(book, pairs)?.also { sqAlignCache[alignKey] = it }
-        val chapterId = (aligned?.get(chapter.index) ?: matchRemoteChapter(pairs, chapter))?.first
-            ?: return null
+        val matched = aligned?.get(chapter.index) ?: matchRemoteChapter(pairs, chapter)
+        wbcc("sqResolve book=$bookId chs=${chapters.size} aligned=${aligned?.size} idx=${chapter.index} title=${chapter.title} matched=${matched?.first}/${matched?.second}")
+        val chapterId = matched?.first ?: return null
         return ShuqiTarget(bookId, chapterId, isLocalBook(book))
     }
 
     private fun sqParagraphs(bookId: String, chapterId: String): List<QimaoShuqiApi.Paragraph> {
         val key = "$bookId|$chapterId"
         sqParaCache[key]?.let { return it }
-        val list = runCatching { QimaoShuqiApi.sqParagraphs(bookId, chapterId) }.getOrDefault(emptyList())
+        val res = runCatching { QimaoShuqiApi.sqParagraphs(bookId, chapterId) }
+        val list = res.getOrDefault(emptyList())
+        wbcc("sqParagraphs book=$bookId ch=$chapterId size=${list.size} withC=${list.count { it.count > 0 }} err=${res.exceptionOrNull()?.localizedMessage}")
         if (list.isNotEmpty()) {
             if (sqParaCache.size >= 80) sqParaCache.clear()
             sqParaCache[key] = list
