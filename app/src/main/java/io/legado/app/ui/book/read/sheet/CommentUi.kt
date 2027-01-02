@@ -216,12 +216,14 @@ internal fun CommentRichText(
             if (last < text.length) append(text.substring(last))
         }
     }
-    val inline = remember(emojiMatches, emojiSize) {
+    val density = LocalDensity.current
+    val inline = remember(emojiMatches, emojiSize, density) {
+        val emojiTextSize = with(density) { emojiSize.toSp() }
         emojiMatches.mapIndexed { idx, (_, _, url) ->
             "fn_$idx" to InlineTextContent(
                 Placeholder(
-                    width = emojiSize,
-                    height = emojiSize,
+                    width = emojiTextSize,
+                    height = emojiTextSize,
                     placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
                 )
             ) {
