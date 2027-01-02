@@ -950,9 +950,13 @@ class GenerateBookCodexUseCase(
         val type = sys.type
         val tpl = template ?: CodexTemplates.byId(sys.template) ?: CodexTemplates.byFamily(type)
         // 清洗：分类占位词回显、地点/人物/势力等纯杂物词条不进设定集
+        val hasGearShelf = tpl.hasShelf(CodexPresets.T_DAOJU) || tpl.hasShelf(CodexPresets.T_FABAO) || tpl.hasShelf(CodexPresets.T_DANYAO)
         val entriesIn = entriesInIn.mapNotNull { raw ->
             val cat = cleanCategory(raw.category)
-            if (cat in JUNK_CATEGORIES || isJunkCategory(cat) || isJunkEntryName(raw.name)) return@mapNotNull null
+            val gearCat = hasGearShelf && (cat.contains("道具") || cat.contains("物品") || cat.contains("装备") ||
+                cat.contains("材料") || cat.contains("丹药") || cat.contains("法宝") || cat.contains("法宝"))
+            val junkCat = (cat in JUNK_CATEGORIES || isJunkCategory(cat)) && !gearCat
+            if (junkCat || isJunkEntryName(raw.name)) return@mapNotNull null
             raw.copy(category = cat)
         }
         // 书架：以模板书架为准（模板决定本书有哪些阁），词条按模板规则归位
