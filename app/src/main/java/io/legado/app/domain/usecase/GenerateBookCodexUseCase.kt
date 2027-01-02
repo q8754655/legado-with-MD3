@@ -644,10 +644,10 @@ class GenerateBookCodexUseCase(
         val sys = sysObj?.let { o ->
             CodexSystem(
                 type = CodexPresets.normalizeType(o.jStr("t").ifBlank { o.jStr("type") }),
-                name = clip(cleanVal(o.jStr("n").ifBlank { o.jStr("name") }), 30),
-                shelfName = clip(cleanVal(o.jStr("shelf").ifBlank { o.jStr("s") }), 16),
-                ladder = clip(cleanVal(o.jStr("ladder").ifBlank { o.jStr("l") }), 12),
-                note = clip(cleanVal(o.jStr("note")), 80),
+                name = clip(cleanSysText(o.jStr("n").ifBlank { o.jStr("name") }), 30),
+                shelfName = clip(cleanSysText(o.jStr("shelf").ifBlank { o.jStr("s") }), 16),
+                ladder = clip(cleanSysText(o.jStr("ladder").ifBlank { o.jStr("l") }), 12),
+                note = clip(cleanSysText(o.jStr("note")), 80),
             )
         }
         val shelfObjs = if (sysObj != null) jObjectsOf(sysObj.toString(), "shelves") else emptyList()
@@ -921,7 +921,7 @@ class GenerateBookCodexUseCase(
         }
         val mainId = CodexPresets.defaultShelves(type).first().id
         val fixed = entriesIn.map { e ->
-            var sh = e.shelf
+            var sh = normalizeShelfByType(type, e)
             if (sh.isBlank()) sh = mainId
             if (!shelfMap.containsKey(sh)) {
                 shelfMap[sh] = CodexPresets.makeShelf(sh, nextOrder++)
@@ -945,6 +945,39 @@ class GenerateBookCodexUseCase(
             totalChapters = totalCh,
             updatedAt = System.currentTimeMillis(),
         )
+    }
+
+    /**
+     * 模型/回填给的占位词（把提示词里的字段说明原样回显）一律当空，交给题材兜底命名。
+     */
+    private fun cleanSysText(raw: String): String {
+        val t = cleanVal(raw)
+        if (t.isEmpty()) return ""
+        if (t in SYS_PLACEHOLDERS) return ""
+        if (t.contains("概括本书体系") || t.contains("不超过")) return ""
+        return t
+    }
+
+    /**
+     * 按体系类型做书架归一（代码兜底，弥补小模型的分类漂移）：
+     *  - 无限流/规则怪谈：守则/规则/禁忌 → 规则录(guize)；天赋/技能/强化/血统类且落在 功法/异能/法术 → 强化谱(qianghua)
+     *  - 其它题材：不动（修真功法留在藏经阁、异能留在异能阁）
+     */
+    private fun normalizeShelfByType(type: String, e: CodexEntry): String {
+        val sh = e.shelf
+        if (type != "infinite") return sh
+        val name = e.name
+        val cat = e.category
+        val rule = name.startsWith("守则") || name.startsWith("规则") || name.startsWith("禁忌") ||
+            name.startsWith("条例") || name.startsWith("须知") || name.contains("守则：") || name.contains("守则:")
+        val catRule = cat.contains("规则") || cat.contains("禁忌") || cat.contains("守则")
+        if (rule || catRule) return CodexPresets.T_GUIZE
+        val powerCat = cat.contains("天赋") || cat.contains("技能") || cat.contains("强化") ||
+            cat.contains("血统") || cat.contains("异能") || cat.contains("能力")
+        if (powerCat && (sh == CodexPresets.T_GONGFa || sh == CodexPresets.T_YINENG || sh == CodexPresets.T_FASHU || sh.isBlank())) {
+            return CodexPresets.T_QIANGHUA
+        }
+        return sh
     }
 
     // ---- 词条合并 ----
@@ -1356,6 +1389,10 @@ class GenerateBookCodexUseCase(
                 "本章节内容正在手打中?|内容正在更新中?|本章尚未发布|本章内容缺失|内容加载失败|请稍后刷新|敬请期待",
         )
         private val EMPTY_VALS = setOf("无", "暂无", "未知", "未提及", "没有", "none", "null", "n/a", "-", "—", "／", "/", "？", "?")
+        private val SYS_PLACEHOLDERS = setOf(
+            "体系名", "体系名称", "题材阁名", "阁名", "阶梯叫法", "一句话概括本书体系", "概括本书体系",
+            "体系", "xx", "xxx", "示例", "名称", "描述", "简介", "可空",
+        )
 
         private val DELTA_SYSTEM_PROMPT = """
 你是小说设定集的资料员。下面会给你一部小说的一段正文，每章以【本段 k】《章节标题》开头，k 是这块里的章号（1、2、3…）。
@@ -1393,6 +1430,7 @@ class GenerateBookCodexUseCase(
 3. sys 只有能从本段判断时才填（不确定就省略 sys 整个字段）；同一本书尽量保持同一种 t。shelf 用题材叫法：修仙=藏经阁、异能=异能阁、魔法=法师塔、诡秘=灰雾之上、御兽=灵兽谱、无限流=轮回手册、武道=武库、系统=系统面板；多书架题材（如无限流）可同时给 shelves 数组（id 从 gongfa/yineng/fashu/tujing/lingshou/shijie/guize/qianghua/guaiwu/other 里选）。
 4. tiers 写成长阶梯（功法第几层、途径序列几、宠物进化阶段、异能等阶），按从低到高；原文没点到具体层次就不要凭空补数字。
 5. ab 每条词条本段最多列 4 条能力；e/k 原文没写就省略对应字段。
+5.1 书架必须稳定：无限流/规则怪谈书里，守则/规则/禁忌/条例/须知一律放 guize；副本世界/秘境放 shijie；天赋/技能/血统/强化兑换放 qianghua；怪物放 guaiwu；不要把这些塞进 gongfa 或 yineng。御兽/宝可梦书里，灵兽/宠物放 lingshou。
 6. rel 的 t 只能从词表里原样选一个；to 写目标词条名（前文已有的尽量沿用前文名字）。相邻途径互换写 t=相邻可互换，note 写可互换条件（原文写了才写）。进化链写 t=进化。
 7. ppl 只写本段明确提到的学习者/持有者/契约者/兑换者/创造者；lv 写当时层次。
 8. lingshou（灵兽/宠物）用 ex 写 属性/进化形态/习性/弱点；宠物技能写进 ab。shijie（副本）用 ex 写 类型/难度/人数/通关条件；guize（规则）用 ab 或 ex 写触发条件/违反后果；qianghua（强化/血统）用 ex 写 来源/副作用。
@@ -1420,7 +1458,7 @@ class GenerateBookCodexUseCase(
 4. ceil 写「能修炼到哪一步」（如「最高第九层，对应筑基圆满」「序列0 真神」）；req 写条件代价（如「需灵根」「需扮演法消化魔药」「契约需灵兽认可」）。没有就省略。
 5. ex 写题材特有字段：灵兽/宠物可写 属性/进化形态/习性/弱点；副本可写 类型/难度/人数/通关条件；血统强化可写 来源/副作用；规则可写 触发条件/违反后果；途径可写 对应序列/魔药主材。只写适用键，没有就省略。
 6. rel 的 t 只能从词表选；to 优先引用输入里「本书已有词条」的名字；诡秘型书里同组相邻途径之间写 t=相邻可互换，note 写可换条件；宠物进化写 t=进化。
-7. 输出必须是完整合法的 JSON（以 { 开头、以 } 结尾），词条数与顺序与输入一致。
+7. 输出必须是完整合法的 JSON（以 { 开头、以 } 结尾），词条数与顺序与输入一致；sh 字段保持输入里的书架不变（不要改书架），除非输入 sh 为空。
 """.trimIndent()
     }
 }
