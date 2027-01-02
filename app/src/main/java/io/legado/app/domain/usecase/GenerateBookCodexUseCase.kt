@@ -27,6 +27,8 @@ import io.legado.app.domain.model.CodexPresets
 import io.legado.app.domain.model.CodexRelation
 import io.legado.app.domain.model.CodexShelf
 import io.legado.app.domain.model.CodexSystem
+import io.legado.app.domain.model.CodexTemplate
+import io.legado.app.domain.model.CodexTemplates
 import io.legado.app.domain.model.CodexTier
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
@@ -100,11 +102,16 @@ class GenerateBookCodexUseCase(
         if (cached.isEmpty()) return@withContext null
         val deltas = cached.values.map { it.second }.sortedBy { it.from }
         val archive = loadArchive(bookUrl)
-        val merged = buildMerged(deltas, archive, book)
+        val tpl = loadCachedTemplate(bookUrl) ?: keywordTemplate(book)
+            ?: CodexTemplates.byFamily(
+                deltas.mapNotNull { it.sys?.type }.filter { it != "other" }
+                    .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "other"
+            )
+        val merged = buildMerged(deltas, archive, book, tpl)
         val withCache = applyEnrichCache(bookUrl, merged.entries)
-        val codex = finalize(merged, withCache, chapters.size, deltas.maxOf { it.to }.coerceAtMost(chapters.size))
+        val codex = finalize(merged, withCache, chapters.size, deltas.maxOf { it.to }.coerceAtMost(chapters.size), tpl)
         persistFinal(bookUrl, "reaggregate", codex)
-        Log.i(TAG, "reaggregate entries=${codex.entries.size} shelves=${codex.shelves.joinToString("/") { it.name }} type=${codex.system.type}")
+        Log.i(TAG, "reaggregate entries=${codex.entries.size} shelves=${codex.shelves.joinToString("/") { it.name }} type=${codex.system.type} tpl=${codex.system.template}")
         codex
     }
 
@@ -179,13 +186,15 @@ class GenerateBookCodexUseCase(
         val doneCount = java.util.concurrent.atomic.AtomicInteger(readable.size - todo.size)
         val failedRanges = java.util.concurrent.CopyOnWriteArrayList<String>()
         val known = knownHints(cached.values.map { it.second })
+        val template = chooseTemplate(preset, book, readable.firstOrNull()?.text?.take(1500).orEmpty(), lastError)
+        known.shelves = template.shelves.map { "${it.id}=${it.name}" }
 
         coroutineScope {
             todo.map { b ->
                 async {
                     sem.withPermit {
                         onProgress(Progress("正在整理设定词条…（${doneCount.get()}/${readable.size}）", doneCount.get(), readable.size))
-                        val delta = extractBlock(preset, book, b, known, lastError)
+                        val delta = extractBlock(preset, book, b, known, template, lastError)
                         if (delta != null) {
                             deltas[b.order] = delta
                             persistDelta(book.bookUrl, b, preset.model.id, delta)
@@ -206,9 +215,9 @@ class GenerateBookCodexUseCase(
             error("AI 分析失败：${lastError.get()?.takeIf { it.isNotBlank() } ?: "没有返回可用内容"}，请稍后重试")
         }
         val archive = loadArchive(book.bookUrl)
-        val merged = buildMerged(ordered, archive, book)
+        val merged = buildMerged(ordered, archive, book, template)
         // 先预排一次，拿到书架归属用于补全提示与缓存键
-        val draft = finalize(merged, merged.entries, totalCh, ordered.maxOf { it.to }.coerceAtMost(totalCh))
+        val draft = finalize(merged, merged.entries, totalCh, ordered.maxOf { it.to }.coerceAtMost(totalCh), template)
 
         // 补全：先吃补全缓存，未命中且内容变化的词条批量调 AI
         val cache = loadEnrichCache(book.bookUrl)
@@ -233,7 +242,7 @@ class GenerateBookCodexUseCase(
             cursor += batch.size
             calls++
             onProgress(Progress("正在补全设定…（${cursor.coerceAtMost(pending.size)}/${pending.size}）", cursor, pending.size))
-            val enriched = enrichBatch(preset, book, draft.system, allNames, batch.map { it.second }, lastError)
+            val enriched = enrichBatch(preset, book, draft.system, allNames, batch.map { it.second }, template, lastError)
             if (enriched == null) {
                 Log.w(TAG, "enrich batch failed (${batch.size})")
                 continue
@@ -248,7 +257,7 @@ class GenerateBookCodexUseCase(
         if (pending.isNotEmpty()) {
             Log.i(TAG, "enrich pending=${pending.size} batches=$calls hits=${draft.entries.size - pending.size}")
         }
-        val codex = finalize(merged, updated, totalCh, ordered.maxOf { it.to }.coerceAtMost(totalCh))
+        val codex = finalize(merged, updated, totalCh, ordered.maxOf { it.to }.coerceAtMost(totalCh), template)
         persistFinal(book.bookUrl, preset.model.id, codex)
         Log.i(TAG, "codex entries=${codex.entries.size} shelves=${codex.shelves.joinToString("/") { it.name }} type=${codex.system.type} analyzedTo=${codex.analyzedTo}/$totalCh")
         if (failedRanges.isNotEmpty()) {
@@ -469,7 +478,7 @@ class GenerateBookCodexUseCase(
 
     private data class KnownHints(
         val names: List<String>,
-        val shelves: List<String>,
+        var shelves: List<String>,
     )
 
     private fun knownHints(deltas: List<CodexDelta>): KnownHints {
@@ -488,6 +497,7 @@ class GenerateBookCodexUseCase(
         book: Book,
         block: CodexBlock,
         known: KnownHints,
+        template: CodexTemplate,
         lastError: AtomicReference<String?>,
     ): CodexDelta? {
         if (block.text.isBlank()) return CodexDelta(from = block.from, to = block.to)
@@ -514,7 +524,7 @@ class GenerateBookCodexUseCase(
                     append("\n\n（请完整提取，宁多勿漏；只输出 JSON。）")
                 }
             }
-            val out = callAi(preset, DELTA_SYSTEM_PROMPT, user, 3800, lastError) ?: continue
+            val out = callAi(preset, deltaSystemPrompt(template), user, 3800, lastError) ?: continue
             val delta = parseDelta(out.text, block.from, block.to)
             if (delta != null) {
                 if (delta.entries.isNotEmpty() || delta.sys != null || attempt >= 3) return delta
@@ -535,12 +545,15 @@ class GenerateBookCodexUseCase(
         system: CodexSystem,
         allNames: List<String>,
         batch: List<CodexEntry>,
+        template: CodexTemplate,
         lastError: AtomicReference<String?>,
     ): Map<String, CodexEntry>? {
         val arr = JsonArray()
         batch.forEach { arr.add(compactJson(it)) }
         val user = buildString {
             append("《").append(book.name).append("》\n")
+            append("模板：").append(template.name).append("（").append(template.category).append("·").append(template.family).append("）；侧重：").append(template.focus).append("\n")
+            append("模板书架：").append(template.shelves.joinToString("、") { "${it.id}=${it.name}（${it.unit}）" }).append("\n")
             append("体系：").append(system.name.ifBlank { CodexPresets.typeLabel(system.type) + "体系" })
                 .append("（").append(CodexPresets.typeLabel(system.type)).append("）")
                 .append("；主阁名：").append(system.shelfName.ifBlank { CodexPresets.defaultShelfTitle(system.type) })
@@ -808,7 +821,7 @@ class GenerateBookCodexUseCase(
         val entries: List<CodexEntry>,
     )
 
-    private fun buildMerged(deltas: List<CodexDelta>, archive: BookArchive?, book: Book? = null): Merged {
+    private fun buildMerged(deltas: List<CodexDelta>, archive: BookArchive?, book: Book? = null, template: CodexTemplate? = null): Merged {
         val real = deltas.filter { !it.skipped }.sortedBy { it.from }
         // 1) 体系信息 & 书架线索
         var type = "other"
@@ -899,14 +912,15 @@ class GenerateBookCodexUseCase(
             }
         }
 
-        // 题材判定：小模型极不稳定（常把 t 写成 other 或乱填），改为关键词计分优先，模型票选/书架线索仅兜底
-        val inferred = inferTypeByKeywords(
+        // 题材判定：模板优先（AI 定位 + 关键词初判）；无模板时退回关键词计分/模型票选/书架线索
+        val inferred = if (template == null) inferTypeByKeywords(
             title = book?.name.orEmpty(),
             intro = book?.intro.orEmpty(),
             body = list.joinToString(" ") { "${it.name} ${it.category} ${it.summary} ${it.group}" } +
                 " " + modelShelves.values.joinToString(" ") { it.name },
-        )
+        ) else null
         val hintedType = when {
+            template != null -> template.family
             inferred != null -> inferred
             type != "other" -> type
             else -> CodexPresets.typeFromShelves(hintedShelves)
@@ -915,41 +929,39 @@ class GenerateBookCodexUseCase(
         if (inferred != null && inferred != type) {
             Log.i(TAG, "codex type inferred=$inferred (model=$type shelves=$hintedShelves)")
         }
+        val defaultName = when {
+            template != null && finalType != "other" -> template.name + "体系"
+            finalType == "other" -> "综合体系"
+            else -> CodexPresets.typeLabel(finalType) + "体系"
+        }
         val sys = CodexSystem(
             type = finalType,
-            name = sysName.ifBlank { CodexPresets.typeLabel(finalType) + "体系" },
-            shelfName = shelfTitle.ifBlank { CodexPresets.defaultShelfTitle(finalType) },
-            ladder = ladder.ifBlank { CodexPresets.defaultLadder(finalType) },
+            name = sysName.ifBlank { defaultName },
+            shelfName = shelfTitle.ifBlank { template?.mainShelf?.name ?: CodexPresets.defaultShelfTitle(finalType) },
+            ladder = ladder.ifBlank { template?.ladder ?: CodexPresets.defaultLadder(finalType) },
             note = note,
+            template = template?.id ?: "",
         )
         return Merged(sys, modelShelves.values.toList(), list)
     }
 
-    private fun finalize(merged: Merged, entriesInIn: List<CodexEntry>, totalCh: Int, analyzedTo: Int): BookCodex {
+    private fun finalize(merged: Merged, entriesInIn: List<CodexEntry>, totalCh: Int, analyzedTo: Int, template: CodexTemplate? = null): BookCodex {
         val sys = merged.sys
         val type = sys.type
+        val tpl = template ?: CodexTemplates.byId(sys.template) ?: CodexTemplates.byFamily(type)
         // 清洗：分类占位词回显、地点/人物/势力等纯杂物词条不进设定集
         val entriesIn = entriesInIn.mapNotNull { raw ->
             val cat = cleanCategory(raw.category)
             if (cat in JUNK_CATEGORIES || isJunkCategory(cat) || isJunkEntryName(raw.name)) return@mapNotNull null
             raw.copy(category = cat)
         }
-        // 书架：预设打底 + 模型自定义（只补充不覆盖预设名） + 词条实际用到的
+        // 书架：以模板书架为准（模板决定本书有哪些阁），词条按模板规则归位
         val shelfMap = LinkedHashMap<String, CodexShelf>()
-        CodexPresets.defaultShelves(type).forEachIndexed { i, s -> shelfMap[s.id] = s.copy(order = i) }
-        var nextOrder = shelfMap.size
-        merged.shelves.forEach { s ->
-            if (!shelfMap.containsKey(s.id)) {
-                shelfMap[s.id] = s.copy(order = nextOrder++, name = s.name.ifBlank { CodexPresets.shelfName(s.id) }, unit = s.unit.ifBlank { CodexPresets.shelfUnit(s.id) })
-            }
-        }
-        val mainId = CodexPresets.defaultShelves(type).first().id
+        tpl.shelves.forEachIndexed { i, s -> shelfMap[s.id] = CodexShelf(s.id, s.name, s.unit, i) }
+        val mainId = tpl.mainShelf.id
         val fixed = entriesIn.map { e ->
-            var sh = normalizeShelfByType(type, e)
-            if (sh.isBlank()) sh = mainId
-            if (!shelfMap.containsKey(sh)) {
-                shelfMap[sh] = CodexPresets.makeShelf(sh, nextOrder++)
-            }
+            var sh = normalizeShelfForTemplate(tpl, e)
+            if (sh.isBlank() || !shelfMap.containsKey(sh)) sh = mainId
             e.copy(shelf = sh)
         }
         // 只保留有词条的书架（主架始终保留，若为空在界面上给提示）
@@ -998,68 +1010,129 @@ class GenerateBookCodexUseCase(
     }
 
     /**
-     * 按体系类型做书架归一（代码兜底，弥补小模型的分类漂移）：
-     *  - 无限流/规则怪谈：守则/规则/禁忌 → 规则录(guize)；天赋/技能/强化/血统类且落在 功法/异能/法术 → 强化谱(qianghua)
-     *  - 诡秘/途径：序列/魔药/非凡/途径类 → 灰雾之上(tujing)；怪物/封印物 → 怪物志(guaiwu)；其余越界书架归途径
-     *  - 修仙/武道/异能/魔法/御兽/系统：只保留本题材允许的书架，越界的统一回到主架（或题材内合理书架）
+     * 按模板（题材变种）做书架归一：模板书架是唯一权威，词条按名称/类别关键词归位。
+     *  - 御兽/宝可梦(pet)：灵兽谱(lingshou) / 技能库(jineng) / 道具库(daoju) 三分
+     *  - 修仙(xiuxian)：藏经阁(gongfa) / 丹药房(danyao) / 法宝库(fabao) / 妖兽志(guaiwu)
+     *  - 诡秘(pathway)：灰雾之上(tujing) / 怪物志(guaiwu) / 封印物库(daoju)
+     *  - 无限流/规则怪谈(infinite)：规则录(guize) / 世界志(shijie) / 强化谱(qianghua) / 怪物志(guaiwu)
      */
-    private fun normalizeShelfByType(type: String, e: CodexEntry): String {
+    private fun normalizeShelfForTemplate(tpl: CodexTemplate, e: CodexEntry): String {
         val sh = e.shelf
-        val name = e.name
-        val cat = e.category
-        val key = name + cat
-        when (type) {
-            "infinite" -> {
-                val rule = name.startsWith("守则") || name.startsWith("规则") || name.startsWith("禁忌") ||
-                    name.startsWith("条例") || name.startsWith("须知") || name.contains("守则：") || name.contains("守则:")
-                val catRule = cat.contains("规则") || cat.contains("禁忌") || cat.contains("守则")
-                if (rule || catRule) return CodexPresets.T_GUIZE
-                val powerCat = cat.contains("天赋") || cat.contains("技能") || cat.contains("强化") ||
-                    cat.contains("血统") || cat.contains("异能") || cat.contains("能力")
-                if (powerCat && (sh == CodexPresets.T_GONGFA || sh == CodexPresets.T_YINENG || sh == CodexPresets.T_FASHU || sh.isBlank())) {
-                    return CodexPresets.T_QIANGHUA
+        val n = e.name
+        val c = e.category
+        val key = n + c
+        fun pick(vararg ids: String): String = ids.firstOrNull { tpl.hasShelf(it) } ?: tpl.mainShelf.id
+        return when (tpl.family) {
+            "pet" -> {
+                val skill = sh == CodexPresets.T_JINENG || c.contains("技能") || c.contains("招式") || c.contains("绝招") ||
+                    c.contains("技能书") || n.endsWith("技能") || n.contains("绝招")
+                val item = sh == CodexPresets.T_DAOJU || c.contains("道具") || c.contains("物品") || c.contains("装备") ||
+                    c.contains("材料") || c.contains("矿石") || c.contains("药剂") || c.contains("树果") ||
+                    c.contains("进化石") || c.contains("道具") || itemName(n)
+                val monster = sh == CodexPresets.T_GUAIWU || c.contains("怪物") || c.contains("野生")
+                when {
+                    monster && tpl.hasShelf(CodexPresets.T_GUAIWU) -> CodexPresets.T_GUAIWU
+                    skill -> pick(CodexPresets.T_JINENG, CodexPresets.T_LINGSHOU)
+                    item -> pick(CodexPresets.T_DAOJU, CodexPresets.T_LINGSHOU)
+                    sh == CodexPresets.T_QIANGHUA -> if (itemName(n)) pick(CodexPresets.T_DAOJU, CodexPresets.T_LINGSHOU) else CodexPresets.T_LINGSHOU
+                    else -> CodexPresets.T_LINGSHOU
                 }
-                return when (sh) {
-                    CodexPresets.T_SHIJIE, CodexPresets.T_GUIZE, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER -> sh
-                    else -> CodexPresets.T_QIANGHUA
+            }
+            "xiuxian" -> {
+                val pill = c.contains("丹") || c.contains("药") || n.endsWith("丹") || n.endsWith("丸") ||
+                    n.endsWith("散") || n.endsWith("膏") || n.contains("丹方") || n.contains("丹经") || n.contains("药方") || n.contains("灵药")
+                val treasure = c.contains("法宝") || c.contains("法器") || c.contains("灵器") || c.contains("兵器") ||
+                    c.contains("神兵") || c.contains("符箓") || c.contains("阵") || c.contains("傀儡") ||
+                    TREASURE_SUFFIXES.any { n.endsWith(it) }
+                val beast = c.contains("妖兽") || c.contains("灵兽") || c.contains("灵宠") || c.contains("魔兽") ||
+                    n.endsWith("兽") || n.endsWith("妖")
+                when {
+                    pill && tpl.hasShelf(CodexPresets.T_DANYAO) -> CodexPresets.T_DANYAO
+                    treasure && tpl.hasShelf(CodexPresets.T_FABAO) -> CodexPresets.T_FABAO
+                    beast && tpl.hasShelf(CodexPresets.T_GUAIWU) -> CodexPresets.T_GUAIWU
+                    sh.isNotBlank() && tpl.hasShelf(sh) -> sh
+                    else -> tpl.mainShelf.id
+                }
+            }
+            "martial" -> {
+                val treasure = c.contains("兵器") || c.contains("神兵") || c.contains("武器") || c.contains("装备") ||
+                    TREASURE_SUFFIXES.any { n.endsWith(it) }
+                when {
+                    treasure && tpl.hasShelf(CodexPresets.T_FABAO) -> CodexPresets.T_FABAO
+                    sh.isNotBlank() && tpl.hasShelf(sh) -> sh
+                    else -> tpl.mainShelf.id
+                }
+            }
+            "power" -> {
+                val monster = sh == CodexPresets.T_GUAIWU || c.contains("怪物") || c.contains("丧尸") || c.contains("变异兽") ||
+                    c.contains("魔兽") || c.contains("诡异") || n.endsWith("兽") || n.endsWith("尸")
+                val gear = sh == CodexPresets.T_DAOJU || c.contains("装备") || c.contains("道具") || c.contains("物品") ||
+                    c.contains("武器") || c.contains("材料") || c.contains("矿石") || c.contains("药剂") || itemName(n)
+                val boost = sh == CodexPresets.T_QIANGHUA || c.contains("强化") || c.contains("血统") || c.contains("血脉") ||
+                    c.contains("基因") || c.contains("进化") || c.contains("天赋") || c.contains("技能")
+                when {
+                    monster && tpl.hasShelf(CodexPresets.T_GUAIWU) -> CodexPresets.T_GUAIWU
+                    gear && tpl.hasShelf(CodexPresets.T_DAOJU) -> CodexPresets.T_DAOJU
+                    boost && tpl.hasShelf(CodexPresets.T_QIANGHUA) -> CodexPresets.T_QIANGHUA
+                    sh.isNotBlank() && tpl.hasShelf(sh) -> sh
+                    else -> pick(CodexPresets.T_YINENG, CodexPresets.T_QIANGHUA)
+                }
+            }
+            "magic" -> {
+                val monster = sh == CodexPresets.T_GUAIWU || c.contains("怪物") || c.contains("魔物") || c.contains("魔兽") ||
+                    c.contains("亡灵") || c.contains("恶魔")
+                val gear = sh == CodexPresets.T_DAOJU || c.contains("道具") || c.contains("物品") || c.contains("装备") ||
+                    c.contains("材料") || c.contains("魔药") || c.contains("药剂") || c.contains("卷轴") ||
+                    c.contains("法杖") || c.contains("魔杖") || itemName(n)
+                when {
+                    monster && tpl.hasShelf(CodexPresets.T_GUAIWU) -> CodexPresets.T_GUAIWU
+                    gear && tpl.hasShelf(CodexPresets.T_DAOJU) -> CodexPresets.T_DAOJU
+                    sh.isNotBlank() && tpl.hasShelf(sh) -> sh
+                    else -> tpl.mainShelf.id
                 }
             }
             "pathway" -> {
-                // 诡秘型：序列/魔药/非凡/途径相关一律归途径阁；怪物/封印物类归怪物志；其余两不分也归途径
-                if (key.contains("序列") || key.contains("魔药") || key.contains("途径") || key.contains("非凡") ||
+                val sealed = sh == CodexPresets.T_DAOJU || c.contains("封印物") || c.contains("神奇物品") ||
+                    c.contains("道具") || c.contains("物品") || c.contains("装备")
+                val monster = sh == CodexPresets.T_GUAIWU || c.contains("怪物") || c.contains("诡异") || c.contains("邪神")
+                val core = key.contains("序列") || key.contains("魔药") || key.contains("途径") || key.contains("非凡") ||
                     key.contains("占卜") || key.contains("仪式")
-                ) return CodexPresets.T_TUJING
-                return when (sh) {
-                    CodexPresets.T_GUAIWU -> CodexPresets.T_GUAIWU
-                    CodexPresets.T_OTHER -> CodexPresets.T_OTHER
-                    CodexPresets.T_TUJING -> CodexPresets.T_TUJING
-                    CodexPresets.T_GONGFA, CodexPresets.T_YINENG, CodexPresets.T_FASHU,
-                    CodexPresets.T_LINGSHOU, CodexPresets.T_SHIJIE, CodexPresets.T_GUIZE, CodexPresets.T_QIANGHUA, "" -> CodexPresets.T_TUJING
-                    else -> sh
+                when {
+                    core -> CodexPresets.T_TUJING
+                    sealed -> pick(CodexPresets.T_DAOJU, CodexPresets.T_TUJING)
+                    monster -> pick(CodexPresets.T_GUAIWU, CodexPresets.T_TUJING)
+                    else -> pick(CodexPresets.T_TUJING, CodexPresets.T_OTHER)
                 }
             }
-            "xiuxian", "martial" -> return when (sh) {
-                CodexPresets.T_GONGFA, CodexPresets.T_LINGSHOU, CodexPresets.T_GUAIWU, CodexPresets.T_QIANGHUA, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_GONGFA }
-                else -> CodexPresets.T_GONGFA
+            "infinite" -> {
+                val rule = n.startsWith("守则") || n.startsWith("规则") || n.startsWith("禁忌") ||
+                    n.startsWith("条例") || n.startsWith("须知") || n.contains("守则：") || n.contains("守则:")
+                val catRule = c.contains("规则") || c.contains("禁忌") || c.contains("守则")
+                val powerCat = c.contains("天赋") || c.contains("技能") || c.contains("强化") || c.contains("血统") ||
+                    c.contains("异能") || c.contains("能力") || c.contains("基因") || c.contains("进化")
+                val monster = sh == CodexPresets.T_GUAIWU || c.contains("怪物") || c.contains("诡异") || c.contains("丧尸")
+                when {
+                    rule || catRule -> pick(CodexPresets.T_GUIZE, CodexPresets.T_SHIJIE)
+                    powerCat -> pick(CodexPresets.T_QIANGHUA, CodexPresets.T_SHIJIE)
+                    monster -> pick(CodexPresets.T_GUAIWU, CodexPresets.T_QIANGHUA)
+                    sh.isNotBlank() && tpl.hasShelf(sh) -> sh
+                    else -> pick(CodexPresets.T_SHIJIE, CodexPresets.T_QIANGHUA)
+                }
             }
-            "power" -> return when (sh) {
-                CodexPresets.T_YINENG, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_YINENG }
-                else -> CodexPresets.T_YINENG
+            "system" -> {
+                val gear = sh == CodexPresets.T_DAOJU || c.contains("道具") || c.contains("装备") || c.contains("物品")
+                if (gear && tpl.hasShelf(CodexPresets.T_DAOJU)) CodexPresets.T_DAOJU
+                else pick(CodexPresets.T_QIANGHUA, CodexPresets.T_OTHER)
             }
-            "magic" -> return when (sh) {
-                CodexPresets.T_FASHU, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_FASHU }
-                else -> CodexPresets.T_FASHU
-            }
-            "pet" -> return when (sh) {
-                CodexPresets.T_LINGSHOU, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_LINGSHOU }
-                else -> CodexPresets.T_LINGSHOU
-            }
-            "system" -> return when (sh) {
-                CodexPresets.T_QIANGHUA, CodexPresets.T_OTHER -> sh
-                else -> CodexPresets.T_QIANGHUA
-            }
-            else -> return sh
+            else -> pick(sh, CodexPresets.T_OTHER)
         }
+    }
+
+    private fun itemName(nameIn: String): Boolean {
+        val n = nameIn.trim()
+        if (n.isEmpty()) return false
+        if (n.endsWith("石") && n.length <= 6) return true
+        return ITEM_NAME_WORDS.any { n.contains(it) }
     }
 
     /** 类别里带这些字眼的都是非力量体系的杂物（商店/赛事/考核/画作等）。 */
@@ -1101,6 +1174,118 @@ class GenerateBookCodexUseCase(
             }
         }
         return if (bestScore >= 3 && bestScore > second) best else null
+    }
+
+    // ---------------------------------------------------------------------
+    // 题材模板：AI 先定位模板（变种级），再按模板书架抽取
+    // ---------------------------------------------------------------------
+
+    private fun keywordTemplate(book: Book): CodexTemplate? =
+        CodexTemplates.match(book.name.orEmpty(), book.intro.orEmpty())?.first
+
+    private suspend fun loadCachedTemplate(bookUrl: String): CodexTemplate? {
+        val list = runCatching { aiArtifactGateway.observeBookArtifacts(bookUrl, TASK_TPL).first() }
+            .getOrDefault(emptyList())
+        val hit = list.filter {
+            it.status == AiArtifact.STATUS_SUCCESS && !it.output.isNullOrBlank() && it.promptHash == VERSION
+        }.maxByOrNull { it.updatedAt } ?: return null
+        return CodexTemplates.byId(hit.output.orEmpty().trim())
+    }
+
+    private suspend fun persistTemplate(bookUrl: String, modelId: String, tpl: CodexTemplate) {
+        val now = System.currentTimeMillis()
+        runCatching {
+            aiArtifactGateway.upsertArtifact(
+                AiArtifact(
+                    id = "${bookUrl}_${TASK_TPL}",
+                    taskType = TASK_TPL,
+                    bookUrl = bookUrl,
+                    chapterIndex = null,
+                    contentHash = tpl.id,
+                    promptHash = VERSION,
+                    modelProfileId = modelId,
+                    status = AiArtifact.STATUS_SUCCESS,
+                    output = tpl.id,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+    }
+
+    /** AI 定位模板（一次调用，缓存到 codex_tpl）；失败退回关键词初判/通用模板。 */
+    private suspend fun chooseTemplate(
+        preset: AiTaskPresetConfig,
+        book: Book,
+        excerpt: String,
+        lastError: AtomicReference<String?>?,
+    ): CodexTemplate {
+        loadCachedTemplate(book.bookUrl)?.let { return it }
+        val kw = keywordTemplate(book)
+        val picked = classifyTemplateByAi(preset, book, excerpt, kw, lastError) ?: kw ?: CodexTemplates.FALLBACK
+        persistTemplate(book.bookUrl, preset.model.id, picked)
+        Log.i(TAG, "template=${picked.id} name=${picked.name} family=${picked.family} kw=${kw?.id ?: "-"}")
+        return picked
+    }
+
+    private suspend fun classifyTemplateByAi(
+        preset: AiTaskPresetConfig,
+        book: Book,
+        excerpt: String,
+        kw: CodexTemplate?,
+        lastError: AtomicReference<String?>?,
+    ): CodexTemplate? {
+        val sys = buildString {
+            append("你是小说题材分类编辑。根据书名、简介和正文开头，从下面【设定集模板】里选出最匹配的一个（变种级）。")
+            append("只输出 JSON：{\"tpl\":\"模板id\"}，不要解释。\n")
+            append("模板列表（id|名称|大类|关键词）：\n")
+            CodexTemplates.ALL.forEach { t ->
+                append(t.id).append("|").append(t.name).append("|").append(t.category).append("|")
+                append(t.keywords.take(6).joinToString("/")).append("\n")
+            }
+        }
+        val user = buildString {
+            append("书名：").append(book.name).append("\n")
+            if (book.author.isNotBlank()) append("作者：").append(book.author).append("\n")
+            append("简介：").append(book.intro.orEmpty().take(400).ifBlank { "（无）" }).append("\n")
+            if (kw != null) append("关键词初判：").append(kw.id).append("（").append(kw.name).append("）\n")
+            if (excerpt.isNotBlank()) append("正文开头：\n").append(excerpt.take(1200)).append("\n")
+            append("只输出 JSON。")
+        }
+        val out = callAi(preset, sys, user, 200, lastError) ?: return null
+        val text = out.text
+        val m = Regex("\"tpl\"\\s*:\\s*\"([a-z0-9_]+)\"").find(text)
+        val id = m?.groupValues?.get(1) ?: CodexTemplates.ALL.firstOrNull { text.contains(it.id) }?.id
+        return id?.let { CodexTemplates.byId(it) }
+    }
+
+    /** 按模板拼块抽取系统提示词：模板决定书架清单、体系类型、阶梯叫法与抽取侧重。 */
+    private fun deltaSystemPrompt(tpl: CodexTemplate): String = buildString {
+        append("你是小说设定集的资料员。下面会给你一部小说的一段正文，每章以【本段 k】《章节标题》开头，k 是这块里的章号（1、2、3…）。\n")
+        append("请只提取这段正文里明确写到的「力量体系设定词条」，输出一个 JSON 对象（不要 markdown 代码块、不要任何解释）。\n\n")
+        append("【本书模板】").append(tpl.name).append("（大类：").append(tpl.category).append("，体系类型：").append(tpl.family).append("）\n")
+        append("抽取侧重：").append(tpl.focus).append("\n")
+        append("本书只用以下书架（sh 只能从里面选，主书架是 ").append(tpl.mainShelf.id).append("）：\n")
+        tpl.shelves.forEach { s ->
+            append("- ").append(s.id).append("：").append(s.name).append("（").append(s.unit).append("）——").append(s.hint).append("\n")
+        }
+        append("普通人物、地名、门派势力、商铺、剧情事件不要抽（由别的流程负责）。每块最多 12 条；同一词条本块多次出现合并成一条。\n\n")
+        append(DELTA_FORMAT)
+        append("\n\n硬性规则：\n")
+        append("1. c 与 ppl.c 填该章开头【本段 k】里的 k（1 到本段章数），不要填章节标题里的数字。\n")
+        append("2. 只写正文里明确写到的内容，禁止编造；原文没写的能力/上限/条件就省略对应字段，不要写「未知/无/暂无」。\n")
+        append("3. sys 每块都必须输出：t 固定填 ").append(tpl.family)
+            .append("；shelf 填主阁名「").append(tpl.mainShelf.name)
+            .append("」；ladder 填「").append(tpl.ladder)
+            .append("」；shelves 数组按上面书架清单给（id 从清单里选）。\n")
+        append("4. tiers 写成长阶梯（功法层数、途径序列、宠物进化阶段、异能等阶、武学境界），按从低到高；原文没点到具体层次就不要凭空补数字。\n")
+        append("5. ab 每条词条本段最多列 4 条能力；e/k 原文没写就省略对应字段。\n")
+        append("5.1 书架必须严格贴合本书模板：sh 只能填上面清单中的 id，跨模板的书架一律不要用；拿不准就放主书架 ").append(tpl.mainShelf.id).append("。\n")
+        append("5.2 cat 只写真实类别词（2-6字，如 功法、剑法、异能、法术、魔药、序列、灵兽、技能、道具、丹药、法宝、规则、副本、怪物），不要写括号说明。\n")
+        append("6. rel 的 t 只能从词表里原样选一个；to 写目标词条名（前文已有的尽量沿用前文名字）。相邻途径互换写 t=相邻可互换，note 写可互换条件（原文写了才写）。进化链写 t=进化。\n")
+        append("7. ppl 只写本段明确提到的学习者/持有者/契约者/兑换者/创造者；lv 写当时层次。\n")
+        append("8. 题材字段用 ex：灵兽/宠物写 属性/系别/特性/进化形态/弱点；技能写 威力/命中/消耗/学习方式；道具写 用途/来源/效果；副本写 类型/难度/人数/通关条件；规则写 触发条件/违反后果；强化写 来源/副作用。宠物类书：灵兽、技能、道具必须是三个独立词条，分别放灵兽谱(lingshou)、技能库(jineng)、道具库(daoju)。\n")
+        append("9. 所有文字用简体中文；输出必须是完整合法的 JSON（以 { 开头、以 } 结尾）。本段确实没有体系设定时输出 {\"lib\":[]}。")
     }
 
     // ---- 词条合并 ----
@@ -1495,10 +1680,11 @@ class GenerateBookCodexUseCase(
         const val TASK_FINAL = "codex_final"
         private const val TASK_DELTA = "codex_delta"
         private const val TASK_ENRICH = "codex_enrich"
+        private const val TASK_TPL = "codex_tpl"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
-        const val VERSION = "codex_v2"
-        const val AGG_VERSION = "codex_agg_v4"
-        private const val ENRICH_VERSION = "codex_enrich_v2"
+        const val VERSION = "codex_v3"
+        const val AGG_VERSION = "codex_agg_v5"
+        private const val ENRICH_VERSION = "codex_enrich_v3"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
         private const val MIN_REAL_CHAPTER_CHARS = 100
@@ -1552,49 +1738,30 @@ class GenerateBookCodexUseCase(
                 "丹药", "功法", "飞剑", "老祖", "修仙者", "剑法", "剑道", "仙门", "道宗", "炼丹", "炼器", "符箓",
             ),
         )
+        /** 词条名含这些词 → 道具/装备类（御兽三分时归道具库）。 */
+        private val ITEM_NAME_WORDS = listOf(
+            "之石", "进化石", "mega石", "MEGA石", "能量方块", "学习机", "招式学习器", "精灵球", "树果", "糖果",
+            "药剂", "药水", "护具", "披风", "眼镜", "羽毛", "骨头", "种子", "电池", "饮料", "食物", "零食", "饼干",
+            "化石", "碎片", "结晶", "矿石", "宝珠", "卷轴", "法杖", "魔杖", "护符", "徽章", "药丸", "丹药",
+        )
+        /** 词条名以这些字结尾 → 法宝/神兵类。 */
+        private val TREASURE_SUFFIXES = listOf(
+            "剑", "刀", "枪", "戟", "斧", "锤", "钟", "塔", "鼎", "印", "幡", "镜", "珠", "盘", "旗", "令",
+            "符", "舟", "镯", "戒", "甲", "弓", "鞭", "扇", "索", "袋", "环", "钗",
+        )
 
-        private val DELTA_SYSTEM_PROMPT = """
-你是小说设定集的资料员。下面会给你一部小说的一段正文，每章以【本段 k】《章节标题》开头，k 是这块里的章号（1、2、3…）。
-请只提取这段正文里明确写到的「力量体系设定词条」，输出一个 JSON 对象（不要 markdown 代码块、不要任何解释）。
-
-按书的世界观把词条归到对应书架（sh 字段）：
-- gongfa：功法、武技、神通、秘籍、心法、斗技、战技（修仙/武侠/玄幻）
-- yineng：异能、超能力、觉醒天赋（都市异能/末世）
-- fashu：魔法、法术、咒语、奥术、神术（法师/巫师）
-- tujing：非凡途径（诡秘型：多条途径、序列9→0；同一组相邻途径可互换）
-- lingshou：灵兽、宠物、精灵、战兽（只限有契约/收服关系、能出战或进化的兽宠；修仙者的功法/剑法/神通不要放这里）
-- shijie：副本、世界、秘境、位面（无限流/主神空间）
-- guize：规则、禁忌、怪谈守则（规则怪谈/无限流）
-- qianghua：血统、强化、兑换技能、系统奖励（无限流/系统流）
-- guaiwu：怪物、诡异、BOSS、妖兽、封印物（图鉴类）
-- other：其它体系设定
-普通物品（丹药、秘籍、店铺）、人物、地名、门派势力、剧情事件不要抽（由别的流程负责）。
-每块最多 12 条；同一词条本块多次出现合并成一条。
-
+        private val DELTA_FORMAT = """
 输出格式（键名固定）：
-{"sys":{"t":"xiuxian|power|magic|pathway|pet|infinite|martial|system|other","n":"体系名","shelf":"题材阁名","ladder":"阶梯叫法","note":"一句话概括本书体系","shelves":[{"id":"shijie","n":"世界志","u":"副本"}]},
- "lib":[{"n":"词条名","sh":"gongfa","cat":"类别（2-6字，如 功法/剑法/异能/法术/序列/灵兽/规则/副本/怪物；禁止照抄这段括号说明）","sum":"一句话定位（不超过30字）","c":章号,
+{"sys":{"t":"体系类型","n":"体系名","shelf":"主阁名","ladder":"阶梯叫法","note":"一句话概括本书体系","shelves":[{"id":"书架id","n":"书架名","u":"单位"}]},
+ "lib":[{"n":"词条名","sh":"书架id","cat":"类别","sum":"一句话定位（不超过30字）","c":章号,
    "ab":[{"n":"能力名","e":"效果（不超过25字）","k":"代价/限制（可省略）"}],
    "tiers":[{"l":"层次/序列/阶段","n":"该层名称（可省略）","e":"该层效果（可省略）"}],
    "ceil":"能修炼到哪一步/最高上限（不超过20字，可省略）",
    "req":"修炼/学习/使用条件或代价（不超过25字，可省略）",
-   "ex":{"属性":"雷"},
+   "ex":{"字段":"内容"},
    "rel":[{"t":"前置|进阶|进化|相邻可互换|克制|同源|分支|所属|上下位","to":"目标词条名","note":"关系说明（可省略）"}],
    "ppl":[{"w":"人名","r":"习得|持有|契约|兑换|掌握|创造","lv":"层次/阶段","c":章号}],
    "grp":"所属分组（相邻途径组/宗门/学派/属性系，可省略）"}]}
-
-硬性规则：
-1. c 与 ppl.c 填该章开头【本段 k】里的 k（1 到本段章数），不要填章节标题里的数字。
-2. 只写正文里明确写到的内容，禁止编造；原文没写的能力/上限/条件就省略对应字段，不要写「未知/无/暂无」。
-3. sys 每块都必须输出，其中 t 必填（从九类里选最贴近本书的一种，整本书保持一致）：修仙/玄幻/仙侠/宗门/练气筑基→xiuxian；都市异能/觉醒/末世→power；魔法/巫师/法师/奥术→magic；诡秘/非凡途径/序列/魔药→pathway；御兽/宠物/宝可梦/精灵→pet；无限流/副本/规则怪谈/惊悚求生→infinite；武道/武侠/斗气→martial；系统流→system；实在拿不准才填 other。shelf 用题材叫法：修仙=藏经阁、异能=异能阁、魔法=法师塔、诡秘=灰雾之上、御兽=灵兽谱、无限流=轮回手册、武道=武库、系统=系统面板；多书架题材（如无限流）可同时给 shelves 数组（id 从 gongfa/yineng/fashu/tujing/lingshou/shijie/guize/qianghua/guaiwu/other 里选）。
-4. tiers 写成长阶梯（功法第几层、途径序列几、宠物进化阶段、异能等阶），按从低到高；原文没点到具体层次就不要凭空补数字。
-5. ab 每条词条本段最多列 4 条能力；e/k 原文没写就省略对应字段。
-5.1 书架必须稳定且贴合本书题材：修仙书只用 gongfa（妖兽灵宠可用 lingshou/guaiwu）；异能书只用 yineng（强化/血脉可用 qianghua）；魔法书只用 fashu；诡秘书只用 tujing（怪物/封印物用 guaiwu）；御兽书只用 lingshou（技能可用 qianghua）；无限流/规则怪谈书：守则/规则/禁忌/条例/须知一律放 guize、副本世界/秘境放 shijie、天赋/技能/血统/强化兑换放 qianghua、怪物放 guaiwu，不要塞进 gongfa 或 yineng。
-5.2 cat 只写真实类别词（如 功法、剑法、异能、法术、魔药、序列、灵兽、技能、规则、副本、怪物），不要写「品阶/属性/系别（不超过8字）」这类说明文字。
-6. rel 的 t 只能从词表里原样选一个；to 写目标词条名（前文已有的尽量沿用前文名字）。相邻途径互换写 t=相邻可互换，note 写可互换条件（原文写了才写）。进化链写 t=进化。
-7. ppl 只写本段明确提到的学习者/持有者/契约者/兑换者/创造者；lv 写当时层次。
-8. lingshou（灵兽/宠物）用 ex 写 属性/进化形态/习性/弱点；宠物技能写进 ab。shijie（副本）用 ex 写 类型/难度/人数/通关条件；guize（规则）用 ab 或 ex 写触发条件/违反后果；qianghua（强化/血统）用 ex 写 来源/副作用。
-9. 所有文字用简体中文；输出必须是完整合法的 JSON（以 { 开头、以 } 结尾）。本段确实没有体系设定时输出 {"lib":[]}。
 """.trimIndent()
 
         private val ENRICH_SYSTEM_PROMPT = """

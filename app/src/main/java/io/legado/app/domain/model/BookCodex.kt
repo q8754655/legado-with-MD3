@@ -74,6 +74,8 @@ data class CodexSystem(
     /** 阶梯叫法：境界 / 阶位 / 法术位 / 序列 / 等阶 / 难度 */
     val ladder: String = "",
     val note: String = "",
+    /** 命中的题材模板 id（CodexTemplates.byId），如 pet_pokemon / xianxia_xiuzhen。 */
+    val template: String = "",
 ) {
     fun toJson(): JsonObject = JsonObject().apply {
         addProperty("t", type)
@@ -81,6 +83,7 @@ data class CodexSystem(
         if (shelfName.isNotBlank()) addProperty("shelf", shelfName)
         if (ladder.isNotBlank()) addProperty("ladder", ladder)
         if (note.isNotBlank()) addProperty("note", note)
+        if (template.isNotBlank()) addProperty("tpl", template)
     }
 
     companion object {
@@ -90,6 +93,7 @@ data class CodexSystem(
             shelfName = o.strOf("shelf"),
             ladder = o.strOf("ladder"),
             note = o.strOf("note"),
+            template = o.strOf("tpl"),
         )
     }
 }
@@ -319,8 +323,15 @@ object CodexPresets {
     const val T_QIANGHUA = "qianghua"
     const val T_GUAIWU = "guaiwu"
     const val T_OTHER = "other"
+    const val T_JINENG = "jineng"
+    const val T_DAOJU = "daoju"
+    const val T_DANYAO = "danyao"
+    const val T_FABAO = "fabao"
 
-    val SHELF_IDS = listOf("gongfa", "yineng", "fashu", "tujing", "lingshou", "shijie", "guize", "qianghua", "guaiwu", "other")
+    val SHELF_IDS = listOf(
+        "gongfa", "yineng", "fashu", "tujing", "lingshou", "jineng", "daoju",
+        "danyao", "fabao", "shijie", "guize", "qianghua", "guaiwu", "other",
+    )
 
     private val SHELF_NAME = mapOf(
         T_GONGFA to "藏经阁",
@@ -333,6 +344,10 @@ object CodexPresets {
         T_QIANGHUA to "强化谱",
         T_GUAIWU to "怪物志",
         T_OTHER to "设定阁",
+        T_JINENG to "技能库",
+        T_DAOJU to "道具库",
+        T_DANYAO to "丹药房",
+        T_FABAO to "法宝库",
     )
 
     private val SHELF_UNIT = mapOf(
@@ -346,6 +361,10 @@ object CodexPresets {
         T_QIANGHUA to "强化",
         T_GUAIWU to "怪物",
         T_OTHER to "设定",
+        T_JINENG to "技能",
+        T_DAOJU to "道具",
+        T_DANYAO to "丹药",
+        T_FABAO to "法宝",
     )
 
     val TYPE_LABEL = mapOf(
@@ -373,12 +392,16 @@ object CodexPresets {
     )
 
     private val SHELF_SYNONYMS: List<Pair<String, List<String>>> = listOf(
+        T_JINENG to listOf("技能", "招式", "绝招", "技能书", "学习器", "技能机器", "技能库"),
+        T_DANYAO to listOf("丹药", "丹方", "药方", "灵药", "草药", "丹经"),
+        T_FABAO to listOf("法宝", "法器", "灵器", "飞剑", "符箓", "阵盘", "阵旗", "神兵", "兵器", "法宝库"),
+        T_DAOJU to listOf("道具", "物品", "装备", "材料", "矿石", "树果", "进化石", "药剂", "道具库", "封印物", "能量方块"),
         T_TUJING to listOf("途径", "序列", "非凡", "魔药", "灰雾"),
         T_LINGSHOU to listOf("灵兽", "宠物", "御兽", "精灵", "宝可梦", "妖兽", "驯兽", "召唤兽", "战兽", "兽"),
         T_SHIJIE to listOf("副本", "世界", "秘境", "位面", "轮回", "场景", "关卡", "地图"),
         T_GUIZE to listOf("规则", "禁忌", "怪谈", "守则", "诅咒", "条例"),
         T_GUAIWU to listOf("怪物", "诡异", "鬼怪", "BOSS", "boss", "魔物", "丧尸", "异物", "畸变"),
-        T_QIANGHUA to listOf("强化", "血统", "兑换", "技能", "天赋", "属性", "能力强化", "基因", "改造", "商店"),
+        T_QIANGHUA to listOf("强化", "血统", "兑换", "天赋", "属性", "能力强化", "基因", "改造", "商店"),
         T_YINENG to listOf("异能", "超能", "超能力", "觉醒", "神通"),
         T_FASHU to listOf("法术", "魔法", "巫术", "咒语", "法咒", "奥术", "奇迹", "神术"),
         T_GONGFA to listOf("功法", "武技", "武功", "秘籍", "心法", "剑诀", "神通", "仙法", "真诀", "斗技", "战技", "武魂技", "功法秘籍"),
