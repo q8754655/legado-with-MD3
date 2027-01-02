@@ -287,7 +287,8 @@ fun RankingScreen(
     var profileBoardKey by rememberSaveable { mutableStateOf<String?>(null) }
     var section by rememberSaveable { mutableStateOf("book") }
     var authorBoardKey by rememberSaveable { mutableStateOf("qidian_platinum") }
-    val authorBoards = remember(state.platform, dynamicAuthorBoards) {
+    val liveVer by RankingAuthors.liveVersion.collectAsStateWithLifecycle()
+    val authorBoards = remember(state.platform, dynamicAuthorBoards, liveVer) {
         val statics = boardsForPlatform(state.platform)
         statics + dynamicAuthorBoards.filter { dyn -> statics.none { it.key == dyn.key } }
     }
@@ -1244,12 +1245,23 @@ private fun AuthorSection(
             }
         }
         item(key = "author_footer") {
+            val liveAt = if (platform == RankingPlatform.QIDIAN && !isAnnual) {
+                runCatching { RankingAuthors.liveUpdatedAt() }.getOrDefault(0L)
+            } else 0L
+            val baseFooter = when {
+                isAnnual -> "资料据阅文官方公开信息整理 · 按届收录，不排名次"
+                board.footer.isNotBlank() -> board.footer
+                else -> "资料据公开信息整理 · 作者榜不排名次，按公布名单收录"
+            }
+            val liveFooter = when {
+                platform != RankingPlatform.QIDIAN || isAnnual -> ""
+                liveAt > 0L -> " · 每日 07:30 自动更新（上次 ${
+                    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(liveAt))
+                }）"
+                else -> " · 每日 07:30 App 内自动更新"
+            }
             Text(
-                text = when {
-                    isAnnual -> "资料据阅文官方公开信息整理 · 按届收录，不排名次"
-                    board.footer.isNotBlank() -> board.footer
-                    else -> "资料据公开信息整理 · 作者榜不排名次，按公布名单收录"
-                },
+                text = baseFooter + liveFooter,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

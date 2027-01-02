@@ -476,6 +476,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- 作者榜数据 App 内每日 07:30 自动抓取（AlarmManager 触发），仅显式应用内广播 -->
+        <receiver
+            android:name=".ui.main.rankings.RankingAutoRefreshReceiver"
+            android:exported="false" />
+
         <provider
             android:name=".api.ReaderProvider"
             android:authorities="${applicationId}.readerProvider"

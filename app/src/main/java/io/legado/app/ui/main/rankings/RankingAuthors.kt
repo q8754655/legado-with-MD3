@@ -1,8 +1,12 @@
 package io.legado.app.ui.main.rankings
 
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import splitties.init.appCtx
+import java.io.File
 
 /**
  * 作者榜与十二天王的内置资料。
@@ -12,11 +16,14 @@ import splitties.init.appCtx
  *   含晋升年份、官方头像、官方简介与全部作品；
  * - 十二天王：2016–2026 共 11 届完整名单（称号 + 作者 + 代表作），并自动关联作家的官方头像与全部作品；
  * - 番茄作家榜：殿堂作家 / 金番作家（公开名单）。
- * 榜单原始数据存放在 assets/rankings/authors.json，由脚本按官方页面整理生成，首次访问时懒加载解析。
+ * 榜单原始数据存放在 assets/rankings/authors.json，由脚本按官方页面整理生成，首次访问时懒加载解析；
+ * App 内每日 07:30 自动抓取官方页面后把最新白金/大神名单落盘到 filesDir/rankings/authors_live.json，
+ * 读取时优先用这份实时数据，未更新过则回退内置 assets。
  */
 object RankingAuthors {
 
     private const val ASSET_PATH = "rankings/authors.json"
+    private const val LIVE_FILE = "rankings/authors_live.json"
 
     private data class QidianEntry(
         val name: String,
@@ -34,13 +41,46 @@ object RankingAuthors {
         val byName: Map<String, RankingAuthor>,
     )
 
-    private val loaded: Loaded by lazy { loadData() }
+    @Volatile
+    private var loadedCache: Loaded? = null
+
+    @Volatile
+    private var liveUpdatedAtMs: Long = 0L
+
+    private val _liveVersion = MutableStateFlow(0L)
+
+    /** 实时数据版本号：每日自动刷新写入新数据后 +1，界面可收集它触发重组。 */
+    val liveVersion: StateFlow<Long> = _liveVersion
+
+    private fun loaded(): Loaded {
+        loadedCache?.let { return it }
+        return synchronized(this) {
+            loadedCache ?: loadData().also { loadedCache = it }
+        }
+    }
+
+    /** App 内每日定时刷新落盘的作者榜数据文件（不存在时只用内置 assets）。 */
+    fun liveFile(ctx: Context = appCtx.applicationContext): File = File(ctx.filesDir, LIVE_FILE)
+
+    /** 实时榜单最近一次 App 内自动更新的时间（0 = 尚未在 App 内更新过，仍用内置数据）。 */
+    fun liveUpdatedAt(): Long {
+        loaded()
+        return liveUpdatedAtMs
+    }
+
+    /** 每日自动刷新写入新数据后调用，下次读取重新解析并通知界面刷新。 */
+    fun reload() {
+        synchronized(this) {
+            loadedCache = null
+        }
+        _liveVersion.value = _liveVersion.value + 1
+    }
 
     /** 作家主页共用数据：把作家榜条目与历年十二天王合并检索；非起点作家（番茄/飞卢/刺猬猫聚合榜）也在这里查。 */
     fun findAuthor(name: String): RankingAuthor? {
         val key = name.trim()
         if (key.isEmpty()) return null
-        loaded.byName[key]?.let { return it }
+        loaded().byName[key]?.let { return it }
         fanqieBoards().forEach { b -> b.authors.firstOrNull { it.name == key }?.let { return it } }
         feiluBoards().forEach { b -> b.authors.firstOrNull { it.name == key }?.let { return it } }
         aggregatedBoards().firstNotNullOfOrNull { b -> b.authors.firstOrNull { it.name == key } }?.let { return it }
@@ -51,7 +91,7 @@ object RankingAuthors {
     fun platformOfAuthor(name: String): RankingPlatform? {
         val key = name.trim()
         if (key.isEmpty()) return null
-        if (loaded.byName.containsKey(key)) return RankingPlatform.QIDIAN
+        if (loaded().byName.containsKey(key)) return RankingPlatform.QIDIAN
         if (fanqieBoards().any { b -> b.authors.any { it.name == key } }) return RankingPlatform.FANQIE
         if (feiluBoards().any { b -> b.authors.any { it.name == key } }) return RankingPlatform.FEILU
         aggregatedBoards().forEach { b ->
@@ -86,8 +126,8 @@ object RankingAuthors {
                 best = a to p
             }
         }
-        loaded.platinumAuthors.forEach { consider(it, RankingPlatform.QIDIAN) }
-        loaded.masterAuthors.forEach { consider(it, RankingPlatform.QIDIAN) }
+        loaded().platinumAuthors.forEach { consider(it, RankingPlatform.QIDIAN) }
+        loaded().masterAuthors.forEach { consider(it, RankingPlatform.QIDIAN) }
         fanqieBoards().forEach { b -> b.authors.forEach { consider(it, RankingPlatform.FANQIE) } }
         feiluBoards().forEach { b -> b.authors.forEach { consider(it, RankingPlatform.FEILU) } }
         aggregatedBoards().forEach { b ->
@@ -257,11 +297,12 @@ object RankingAuthors {
     }
 
     /** 十二天王历届（2026 → 2016，共 11 届）。 */
-    fun annualEditions(): List<AnnualEdition> = loaded.annual
+    fun annualEditions(): List<AnnualEdition> = loaded().annual
 
-    private val platinumBoard: RankingAuthorBoard by lazy {
-        val authors = loaded.platinumAuthors
-        RankingAuthorBoard(
+    private val platinumBoard: RankingAuthorBoard
+        get() {
+        val authors = loaded().platinumAuthors
+        return RankingAuthorBoard(
             key = "qidian_platinum",
             title = "白金作者榜",
             subtitle = "阅文签约作家最高荣誉 · 官方全名单",
@@ -273,9 +314,10 @@ object RankingAuthors {
         )
     }
 
-    private val masterBoard: RankingAuthorBoard by lazy {
-        val authors = loaded.masterAuthors
-        RankingAuthorBoard(
+    private val masterBoard: RankingAuthorBoard
+        get() {
+        val authors = loaded().masterAuthors
+        return RankingAuthorBoard(
             key = "qidian_master",
             title = "大神作者榜",
             subtitle = "阅文签约大神作家 · 官方全名单",
@@ -297,16 +339,31 @@ object RankingAuthors {
         val root = runCatching {
             val text = appCtx.assets.open(ASSET_PATH).bufferedReader().use { it.readText() }
             JSONObject(text)
-        }.getOrNull() ?: return empty
+        }.getOrNull()
+        // App 内每日定时抓取落盘的实时名单（没有或损坏时只用内置 assets）
+        val live = runCatching {
+            val f = liveFile()
+            if (!f.exists()) return@runCatching null
+            JSONObject(f.readText(Charsets.UTF_8))
+        }.getOrNull()
+        liveUpdatedAtMs = live?.optLong("updatedAt", 0L) ?: 0L
+        if (root == null && live == null) return empty
+
+        val platinumArr = live?.optJSONArray("platinum")?.takeIf { it.length() > 0 }
+            ?: root?.optJSONArray("platinum")
+        val mastersArr = live?.optJSONArray("masters")?.takeIf { it.length() > 0 }
+            ?: root?.optJSONArray("masters")
+        val extraArr = live?.optJSONArray("extra")?.takeIf { it.length() > 0 }
+            ?: root?.optJSONArray("extra")
 
         // extra：十二天王中暂未进入白金 / 大神名单的作家（官方头像、简介与全部作品来自其起点作家页）
         val qidianByName = buildMap {
-            parseQidian(root.optJSONArray("extra")).forEach { put(it.name, it) }
-            parseQidian(root.optJSONArray("platinum")).forEach { put(it.name, it) }
-            parseQidian(root.optJSONArray("masters")).forEach { put(it.name, it) }
+            parseQidian(extraArr).forEach { put(it.name, it) }
+            parseQidian(platinumArr).forEach { put(it.name, it) }
+            parseQidian(mastersArr).forEach { put(it.name, it) }
         }
 
-        val platinumAuthors = parseQidian(root.optJSONArray("platinum")).map { e ->
+        val platinumAuthors = parseQidian(platinumArr).map { e ->
             RankingAuthor(
                 name = e.name,
                 badge = "白金作家",
@@ -321,7 +378,7 @@ object RankingAuthors {
                 year = e.year.takeIf { it > 0 },
             )
         }
-        val masterAuthors = parseQidian(root.optJSONArray("masters")).map { e ->
+        val masterAuthors = parseQidian(mastersArr).map { e ->
             RankingAuthor(
                 name = e.name,
                 badge = "大神作家",
@@ -334,7 +391,7 @@ object RankingAuthors {
         }
 
         val annual = buildList {
-            val arr = root.optJSONArray("annual") ?: return@buildList
+            val arr = root?.optJSONArray("annual") ?: return@buildList
             for (i in 0 until arr.length()) {
                 val y = arr.optJSONObject(i) ?: continue
                 val year = y.optInt("year", 0)

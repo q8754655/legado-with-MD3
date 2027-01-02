@@ -259,6 +259,8 @@ class App : Application(), SingletonImageLoader.Factory {
             RuleBigDataHelp.clearInvalid()
             BookHelp.clearInvalidCache()
             Backup.clearCache()
+            // 作者榜数据 App 内每日 07:30 自动抓取（今天节点未更新则启动即补抓）
+            runCatching { io.legado.app.ui.main.rankings.RankingAutoRefresh.schedule(this@App) }
             get<ReadStyleGateway>().clearUnusedBackgrounds()
             ThemeConfigStore.clearBg()
             //初始化简繁转换引擎
