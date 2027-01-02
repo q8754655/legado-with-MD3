@@ -90,7 +90,17 @@ internal fun imageWireRequest(request: AiImageRequest): Request {
                 .addFormDataPart("size", "1024x1024")
                 .addFormDataPart("image", "input.png", Base64.getDecoder().decode(request.image.base64Data)
                     .toRequestBody(request.image.mimeType.toMediaType())).build()
-        } else "/images/generations" to jsonBody(mapOf("model" to model.modelId, "prompt" to request.prompt, "size" to "1024x1024", "n" to 1))
+        } else "/images/generations" to jsonBody(buildMap {
+            put("model", model.modelId)
+            put("prompt", request.prompt)
+            // 智谱 CogView 不认 n（size 支持固定档位）；其它 OpenAI 兼容网关带 size+n
+            if (model.modelId.contains("cogview", true)) {
+                put("size", "1024x1024")
+            } else {
+                put("size", "1024x1024")
+                put("n", 1)
+            }
+        })
         AiProtocol.GEMINI_IMAGES -> "/interactions" to jsonBody(mapOf(
             "model" to model.modelId, "store" to false,
             "input" to buildList {

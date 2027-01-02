@@ -13,7 +13,8 @@ object AiImageModels {
             "gpt-image" in id || "seedream" in id || "grok-imagine-image" in id ||
                 ("gemini" in id && ("image" in id || "nano-banana" in id)) ||
                 "qwen-image-2" in id -> outputCapabilities + AiCapability.VISION
-            "dall-e" in id || id.startsWith("imagen-") || "/imagen-" in id || "qwen-image" in id -> setOf(AiCapability.IMAGE_GENERATION)
+            "dall-e" in id || id.startsWith("imagen-") || "/imagen-" in id || "qwen-image" in id ||
+                "cogview" in id -> setOf(AiCapability.IMAGE_GENERATION)
             else -> null
         }
     }

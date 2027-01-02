@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
  * 目前接入：起点（m.qidian.com 的 reviewsummary4m / reviewlist4m，匿名可读，VIP 章同样可读）、
  * 番茄（App 端 commentapi idea/list + comment/list，匿名设备注册 + 签名，见 FanqieReadingApi）、
  * 七猫（wtzw.com 段落气泡 p = md5(段落正文).take(8)，匿名可读）、
- * 书旗（shuqi ocean h5 网关，段评按段落 orderId 0 起对齐，含付费章段评，见 QimaoShuqiApi）。
+ * 书旗（shuqi ocean h5 网关，段评按段落 orderId 0 起对齐，含付费章段评，见 QimaoShuqiApi）、
+ * 飞卢（p.faloo.com 书评区，只有整本书评没有章/段评，书源书直接拉全书书评进整章弹层）。
  * 本地同名书：按书名 + 作者在站点搜书页找 bookId，再按章节名匹配目录，段落评论按段落序号 / 段落文本对齐。
  * 七猫 / 书旗是免费站，收录了大量起点收费小说，可替代起点 VIP 章节的本章说。
  */
@@ -124,6 +125,13 @@ object ChapterCommentRepository {
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> =
             store[url.host].orEmpty().filter { it.expiresAt > System.currentTimeMillis() }
+
+        /** 站点用 JS 下发校验 cookie（如飞卢 C3VK）时手动写入。 */
+        fun put(url: HttpUrl, cookie: Cookie) {
+            val list = store.getOrPut(url.host) { mutableListOf() }
+            list.removeAll { it.name == cookie.name }
+            list.add(cookie)
+        }
     }
 
     private val client = OkHttpClient.Builder()
@@ -341,7 +349,7 @@ object ChapterCommentRepository {
                     ok = false,
                     site = "",
                     message = if (localBook) "本地书未在起点/番茄/七猫/书旗找到同名同作者的作品"
-                    else "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗）",
+                    else "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗、飞卢书评）",
                     localBook = localBook,
                     paragraphs = paragraphs,
                 )
@@ -367,7 +375,7 @@ object ChapterCommentRepository {
                 o.int("textCount").let { c -> if (c > 0) c else o.int("reviewNum") }
             } ?: 0
             val comments = mutableListOf<CommentItem>()
-            for (page in 1..3) {
+            for (page in 1..10) {
                 val url = "https://m.qidian.com/webcommon/chapterreview/reviewlist4m" +
                     "?bookId=${target.bookId}&chapterId=${target.chapterId}" +
                     "&paragraphId=$paragraphIndex&page=$page&_csrfToken=$csrf"
@@ -463,6 +471,11 @@ object ChapterCommentRepository {
     }
 
     private fun fetch(book: Book, chapter: BookChapter, chapterContent: String?): Result {
+        // 飞卢书：网页只有整本书评（无章/段评），优先把全书书评接进整章弹层；书评为空时继续走通用链
+        feiluBookIdFromUrl(book.bookUrl)?.let { bid ->
+            val feilu = runCatching { fetchFeiluReviews(bid, book, chapter, chapterContent) }.getOrNull()
+            if (feilu != null && feilu.ok) return feilu
+        }
         val onlineBookId = qidianBookIdFromUrl(book.bookUrl)
         if (onlineBookId != null) {
             val chapterId = qidianChapterIdFromUrl(chapter.url)
@@ -534,7 +547,7 @@ object ChapterCommentRepository {
         if (alt != null) return alt
         return Result(
             ok = false,
-            message = "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗）",
+            message = "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗、飞卢书评）",
         )
     }
 
@@ -573,7 +586,130 @@ object ChapterCommentRepository {
         return firstAny
     }
 
-    // ---------------- 起点 ----------------
+    // ---------------- 飞卢（p.faloo.com 书评区：只有整本书评，无章/段评） ----------------
+
+    /** 飞卢全书书评弹层用的段落号（-1 是起点章评，-2 是飞卢全书书评）。 */
+    private const val FEILU_BOOK_REVIEW_PID = -2
+
+    private fun feiluBookIdFromUrl(url: String): String? {
+        if (!url.contains("faloo.com", ignoreCase = true)) return null
+        return Regex("""faloo\.com/(\d{4,})\.html""").find(url)?.groupValues?.get(1)
+            ?: Regex("""faloo\.com/(\d{4,})(?:[?_/#]|$)""").find(url)?.groupValues?.get(1)
+    }
+
+    /** 飞卢页面可能是 JS 下发 C3VK cookie 的挑战页（<2KB、含 document.cookie/window.open），写入 cookie 重试一次。 */
+    private fun getFeiluHtml(url: String): String? {
+        for (attempt in 0..1) {
+            val text = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", UA_MOBILE)
+                    .header("Referer", "https://wap.faloo.com/")
+                    .header("Accept-Language", "zh-CN,zh;q=0.9")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val bytes = resp.body?.bytes() ?: return null
+                    String(bytes, Charsets.GBK)
+                }
+            }.getOrNull() ?: return null
+            if (attempt == 0 && text.length < 2048 && text.contains("C3VK=") &&
+                (text.contains("document.cookie") || text.contains("window.open"))
+            ) {
+                val token = Regex("C3VK=([0-9A-Za-z]{4,})").find(text)?.groupValues?.get(1)
+                val httpUrl = url.toHttpUrlOrNull()
+                if (!token.isNullOrBlank() && httpUrl != null) {
+                    cookieJar.put(
+                        httpUrl,
+                        Cookie.Builder()
+                            .name("C3VK").value(token)
+                            .domain(httpUrl.host).path("/")
+                            .expiresAt(System.currentTimeMillis() + 300_000L)
+                            .build()
+                    )
+                    continue
+                }
+            }
+            return text
+        }
+        return null
+    }
+
+    /** show_comment_content('...', id) 里的 JS 字符串还原成纯文本。 */
+    private fun decodeFeiluComment(raw: String): String {
+        var s = Regex("""\\u([0-9a-fA-F]{4})""").replace(raw) { m ->
+            m.groupValues[1].toInt(16).toChar().toString()
+        }
+        s = s.replace("\\/", "/")
+            .replace("\\'", "'")
+            .replace("\\\"", "\"")
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\\r", "\n")
+            .replace("\\\\", "\\")
+        s = s.replace(Regex("(?i)<br\\s*/?>"), "\n")
+        s = s.replace(Regex("</?[a-zA-Z][^>]*>"), "")
+        return org.jsoup.parser.Parser.unescapeEntities(s, false)
+            .split('\n').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
+    /** 飞卢全书书评（p.faloo.com/3_<bookId>_0_<page>.html，gbk，每页约 50 条）。 */
+    private fun fetchFeiluReviews(
+        bookId: String,
+        book: Book,
+        chapter: BookChapter,
+        chapterContent: String?,
+    ): Result {
+        val comments = mutableListOf<CommentItem>()
+        var total = 0
+        for (page in 1..3) {
+            val html = getFeiluHtml("https://p.faloo.com/3_${bookId}_0_$page.html") ?: break
+            if (page == 1) {
+                total = Regex("""共(\d+)页[^）)]*?(\d+)条""").find(html)
+                    ?.let { it.groupValues[2].toIntOrNull() } ?: 0
+            }
+            var added = 0
+            html.split("<div class='litem'").drop(1).forEach { block ->
+                val id = Regex("""c_CommentID='(\d+)'""").find(block)?.groupValues?.get(1) ?: return@forEach
+                val nick = Regex("""c_NickName='([^']*)'""").find(block)?.groupValues?.get(1)
+                    .orEmpty().ifBlank { "书友" }
+                val content = Regex("""show_comment_content\('((?:\\.|[^'\\])*?)'\s*,\s*\d+\s*\)""")
+                    .find(block)?.groupValues?.get(1)
+                    ?.let { decodeFeiluComment(it) }.orEmpty()
+                if (content.isBlank()) return@forEach
+                val date = Regex("""item_footer2'>(\d{4}-\d{2}-\d{2})""").find(block)?.groupValues?.get(1).orEmpty()
+                val replies = Regex("""rely_c1'>(\d+)条""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val likes = Regex("""rfabulous[\s\S]*?<o>(\d+)</o>""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                comments += CommentItem(
+                    id = id,
+                    paragraphIndex = FEILU_BOOK_REVIEW_PID,
+                    nickName = nick,
+                    avatar = "",
+                    content = if (replies > 0) "$content\n（回复 $replies 条）" else content,
+                    likeCount = likes,
+                    time = date,
+                    quoteContent = "",
+                )
+                added++
+            }
+            if (added == 0) break
+        }
+        val shown = if (total > 0) total else comments.size
+        return Result(
+            ok = comments.isNotEmpty(),
+            site = "飞卢",
+            message = if (comments.isEmpty()) "本书暂无书友书评" else "",
+            total = shown,
+            loaded = comments.size,
+            groups = if (comments.isEmpty()) emptyList() else listOf(
+                ParagraphGroup(FEILU_BOOK_REVIEW_PID, shown, comments)
+            ),
+            chapterTitle = chapter.title,
+            localBook = isLocalBook(book),
+            paragraphs = splitParagraphs(chapterContent),
+        )
+    }
+
+    // ---------------- 起点（m.qidian.com，匿名可读，VIP 章同样可读） ----------------
 
     private fun qidianBookIdFromUrl(url: String): String? {
         if (!url.contains("qidian.com", ignoreCase = true)) return null
@@ -1042,7 +1178,7 @@ object ChapterCommentRepository {
             quoteContent = "",
         )
 
-    /** 单段番茄段评（最多翻 3 页，每页 20 条）。 */
+    /** 单段番茄段评（游标翻页，最多 12 页 × 20 条，hasMore 提前断）。 */
     private fun loadFanqieParagraph(
         target: FanqieTarget,
         chapter: BookChapter,
@@ -1058,7 +1194,7 @@ object ChapterCommentRepository {
             var cursor = ""
             var total = 0
             var pages = 0
-            while (pages < 3) {
+            while (pages < 12) {
                 val page = FanqieReadingApi.commentList(target.bookId, target.chapterId, paraIndex, cursor)
                 if (pages == 0) total = page.total
                 all.addAll(page.comments)
@@ -1326,7 +1462,7 @@ object ChapterCommentRepository {
             quoteContent = if (c.replyTo.isNotBlank()) "回复 @${c.replyTo}" else "",
         )
 
-    /** 单段七猫段评（最多翻 3 页；段落 hash 由该段正文算出）。 */
+    /** 单段七猫段评（最多翻 12 页；段落 hash 由该段正文算出）。 */
     private fun loadQimaoParagraph(
         target: QimaoTarget,
         chapter: BookChapter,
@@ -1346,7 +1482,7 @@ object ChapterCommentRepository {
             var next = ""
             var total = 0
             var pages = 0
-            while (pages < 3 && hash.isNotEmpty()) {
+            while (pages < 12 && hash.isNotEmpty()) {
                 val page = QimaoShuqiApi.qmComments(target.bookId, target.chapterId, hash, next)
                 if (pages == 0) total = page.total
                 all.addAll(page.comments)
@@ -1384,7 +1520,7 @@ object ChapterCommentRepository {
         }
     }
 
-    /** 单段书旗段评（段落表 orderId 1 起对应正文段号，同 paragraphIndex；itemIndex 翻页最多 2 页）。 */
+    /** 单段书旗段评（段落表 orderId 1 起对应正文段号，同 paragraphIndex；itemIndex 翻页最多 8 页）。 */
     private fun loadShuqiParagraph(
         target: ShuqiTarget,
         chapter: BookChapter,
@@ -1407,7 +1543,7 @@ object ChapterCommentRepository {
             val all = ArrayList<QimaoShuqiApi.Comment>()
             var idx = 0
             var pages = 0
-            while (pages < 2) {
+            while (pages < 8) {
                 val page = QimaoShuqiApi.sqComments(target.bookId, target.chapterId, para.paragraphId, idx)
                 all.addAll(page.comments)
                 pages++

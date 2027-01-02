@@ -209,7 +209,11 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CommentTag(
-                            if (row.paragraphIndex == -1) "章评" else "段落 ${row.paragraphIndex}",
+                            when (row.paragraphIndex) {
+                                -2 -> "全书书评"
+                                -1 -> "章评"
+                                else -> "段落 ${row.paragraphIndex}"
+                            },
                         )
                         Spacer(Modifier.width(8.dp))
                         AppText(

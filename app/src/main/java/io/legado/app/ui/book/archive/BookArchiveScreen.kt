@@ -107,6 +107,8 @@ internal class ArchiveActions(
     val openItems: () -> Unit,
     /** 打开 T2 玻璃小窗（owner = 颜色来源角色卡，null 用主题色）。 */
     val openCard: (GlassCard, ArchiveCharacter?) -> Unit,
+    /** 按物品名取全书合并后的变动沿革（人物卡/装备栏点物品弹窗也带沿革）。 */
+    val itemHistory: (String) -> List<ItemVersion>,
     val art: ArchiveArtState,
 )
 
@@ -137,6 +139,10 @@ fun BookArchiveScreen(
     var popupCard by remember { mutableStateOf<GlassCard?>(null) }
     var popupOwner by remember { mutableStateOf<ArchiveCharacter?>(null) }
     var showItems by remember { mutableStateOf(false) }
+    // 全书物品合并索引：人物卡/装备栏点物品时按名取沿革，弹窗与「全书物品」总览同源
+    val itemHistoryMap = remember(state.archive) {
+        state.archive?.let { collectArchiveItems(it).associateBy { e -> e.item.name } }.orEmpty()
+    }
     val actions = ArchiveActions(
         selectTab = onSelectTab,
         selectStage = onSelectStage,
@@ -157,6 +163,7 @@ fun BookArchiveScreen(
             popupCard = card
             popupOwner = owner
         },
+        itemHistory = { name -> itemHistoryMap[name.trim()]?.history.orEmpty() },
         art = art,
     )
 
@@ -171,6 +178,26 @@ fun BookArchiveScreen(
                     navigationIcon = { TopBarNavigationButton(onClick = onBack) },
                     actions = {
                         if (state.archive != null && !state.generating) {
+                            TopBarTextActionButton(
+                                onClick = {
+                                    state.archive?.let { arc ->
+                                        runCatching {
+                                            val name = "《${safeExportFileName(state.bookName)}》伴读档案.jpg"
+                                            val bmp = ArchiveExportImage.render(arc, state.bookName, state.author)
+                                            val saved = runCatching {
+                                                saveArchiveImageToDownloads(ctx, name, bmp)
+                                            }.getOrDefault(false)
+                                            bmp.recycle()
+                                            if (saved) ctx.toastOnUi("长图已保存到 Download/阅读MD3导出")
+                                            else ctx.toastOnUi("长图导出失败（需 Android 10+）")
+                                        }.onFailure { e ->
+                                            ctx.toastOnUi("导图失败：${e.localizedMessage ?: "未知错误"}")
+                                        }
+                                    }
+                                },
+                                text = "导图",
+                                contentDescription = "导出长图",
+                            )
                             TopBarTextActionButton(
                                 onClick = {
                                     state.archive?.let { arc ->
@@ -753,7 +780,9 @@ private fun HeroCard(
                             art = actions.art,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                if (item != null) actions.openCard(itemCard(item, hero), hero)
+                                if (item != null) {
+                                    actions.openCard(itemCard(item, hero, actions.itemHistory(item.name)), hero)
+                                }
                             },
                         )
                     }
@@ -983,7 +1012,7 @@ private fun BagChip(item: ItemState, hero: ArchiveCharacter, actions: ArchiveAct
         modifier = Modifier
             .clip(RoundedCornerShape(9.dp))
             .background(Color.White.copy(alpha = 0.10f))
-            .clickable { actions.openCard(itemCard(item, hero), hero) }
+            .clickable { actions.openCard(itemCard(item, hero, actions.itemHistory(item.name)), hero) }
             .padding(horizontal = 7.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1339,7 +1368,7 @@ private fun StageStateCard(
                 LabelChip(labels.item, tone)
                 FlowRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     st.items.forEach { item ->
-                        ItemChipLight(item, tone) { actions.openCard(itemCard(item, owner), owner) }
+                        ItemChipLight(item, tone) { actions.openCard(itemCard(item, owner, actions.itemHistory(item.name)), owner) }
                     }
                 }
             }
@@ -1377,7 +1406,7 @@ private fun StageStateCard(
                 LabelChip("持有", tone)
                 FlowRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     st.bag.take(12).forEach { item ->
-                        ItemChipLight(item.copy(act = "得"), tone) { actions.openCard(itemCard(item, owner), owner) }
+                        ItemChipLight(item.copy(act = "得"), tone) { actions.openCard(itemCard(item, owner, actions.itemHistory(item.name)), owner) }
                     }
                     if (st.bag.size > 12) {
                         Text(
@@ -1992,6 +2021,21 @@ private fun saveArchiveExportToDownloads(ctx: Context, name: String, md: String)
     val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
     ctx.contentResolver.openOutputStream(uri)?.use { os ->
         os.write(md.toByteArray(Charsets.UTF_8))
+    } ?: return false
+    return true
+}
+
+/** 把导出的伴读档案长图写入 Download/阅读MD3导出（Android 10+ MediaStore）。 */
+private fun saveArchiveImageToDownloads(ctx: Context, name: String, bitmap: android.graphics.Bitmap): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, "image/jpeg")
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/阅读MD3导出")
+    }
+    val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+    ctx.contentResolver.openOutputStream(uri)?.use { os ->
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os)
     } ?: return false
     return true
 }
