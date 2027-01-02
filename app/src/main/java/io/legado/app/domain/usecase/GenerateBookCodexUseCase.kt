@@ -100,7 +100,7 @@ class GenerateBookCodexUseCase(
         if (cached.isEmpty()) return@withContext null
         val deltas = cached.values.map { it.second }.sortedBy { it.from }
         val archive = loadArchive(bookUrl)
-        val merged = buildMerged(deltas, archive)
+        val merged = buildMerged(deltas, archive, book)
         val withCache = applyEnrichCache(bookUrl, merged.entries)
         val codex = finalize(merged, withCache, chapters.size, deltas.maxOf { it.to }.coerceAtMost(chapters.size))
         persistFinal(bookUrl, "reaggregate", codex)
@@ -206,7 +206,7 @@ class GenerateBookCodexUseCase(
             error("AI 分析失败：${lastError.get()?.takeIf { it.isNotBlank() } ?: "没有返回可用内容"}，请稍后重试")
         }
         val archive = loadArchive(book.bookUrl)
-        val merged = buildMerged(ordered, archive)
+        val merged = buildMerged(ordered, archive, book)
         // 先预排一次，拿到书架归属用于补全提示与缓存键
         val draft = finalize(merged, merged.entries, totalCh, ordered.maxOf { it.to }.coerceAtMost(totalCh))
 
@@ -808,7 +808,7 @@ class GenerateBookCodexUseCase(
         val entries: List<CodexEntry>,
     )
 
-    private fun buildMerged(deltas: List<CodexDelta>, archive: BookArchive?): Merged {
+    private fun buildMerged(deltas: List<CodexDelta>, archive: BookArchive?, book: Book? = null): Merged {
         val real = deltas.filter { !it.skipped }.sortedBy { it.from }
         // 1) 体系信息 & 书架线索
         var type = "other"
@@ -831,7 +831,6 @@ class GenerateBookCodexUseCase(
                 ladder = pickLong(ladder, cleanSysText(s.ladder), 12)
                 note = pickLong(note, cleanSysText(s.note), 80)
             }
-            d.entries.forEach { e -> if (e.shelf.isNotBlank()) hintedShelves.add(e.shelf) }
         }
         typeVotes.maxByOrNull { it.value }?.let { type = it.key }
 
@@ -900,8 +899,22 @@ class GenerateBookCodexUseCase(
             }
         }
 
-        val hintedType = if (type == "other") CodexPresets.typeFromShelves(hintedShelves) else type
+        // 题材判定：小模型极不稳定（常把 t 写成 other 或乱填），改为关键词计分优先，模型票选/书架线索仅兜底
+        val inferred = inferTypeByKeywords(
+            title = book?.name.orEmpty(),
+            intro = book?.intro.orEmpty(),
+            body = list.joinToString(" ") { "${it.name} ${it.category} ${it.summary} ${it.group}" } +
+                " " + modelShelves.values.joinToString(" ") { it.name },
+        )
+        val hintedType = when {
+            inferred != null -> inferred
+            type != "other" -> type
+            else -> CodexPresets.typeFromShelves(hintedShelves)
+        }
         val finalType = if (hintedType.isBlank()) "other" else hintedType
+        if (inferred != null && inferred != type) {
+            Log.i(TAG, "codex type inferred=$inferred (model=$type shelves=$hintedShelves)")
+        }
         val sys = CodexSystem(
             type = finalType,
             name = sysName.ifBlank { CodexPresets.typeLabel(finalType) + "体系" },
@@ -917,8 +930,9 @@ class GenerateBookCodexUseCase(
         val type = sys.type
         // 清洗：分类占位词回显、地点/人物/势力等纯杂物词条不进设定集
         val entriesIn = entriesInIn.mapNotNull { raw ->
-            val e = raw.copy(category = cleanCategory(raw.category))
-            if (e.category in JUNK_CATEGORIES) null else e
+            val cat = cleanCategory(raw.category)
+            if (cat in JUNK_CATEGORIES || isJunkCategory(cat) || isJunkEntryName(raw.name)) return@mapNotNull null
+            raw.copy(category = cat)
         }
         // 书架：预设打底 + 模型自定义（只补充不覆盖预设名） + 词条实际用到的
         val shelfMap = LinkedHashMap<String, CodexShelf>()
@@ -1046,6 +1060,47 @@ class GenerateBookCodexUseCase(
             }
             else -> return sh
         }
+    }
+
+    /** 类别里带这些字眼的都是非力量体系的杂物（商店/赛事/考核/画作等）。 */
+    private fun isJunkCategory(cat: String): Boolean {
+        if (cat.isBlank()) return false
+        return JUNK_CAT_WORDS.any { cat.contains(it) }
+    }
+
+    /** 词条名明显是地点/店铺/赛事/考核/画作等杂物 → 不进设定集。 */
+    private fun isJunkEntryName(nameIn: String): Boolean {
+        val n = nameIn.trim()
+        if (n.isEmpty()) return false
+        if (n.length >= 3 && JUNK_NAME_WORDS.any { n.contains(it) }) return true
+        return n.length >= 3 && JUNK_NAME_SUFFIXES.any { n.endsWith(it) }
+    }
+
+    /** 按书名/简介/已抽词条文本做题材关键词计分；拿不准返回 null。 */
+    private fun inferTypeByKeywords(title: String, intro: String, body: String): String? {
+        val t = title.lowercase()
+        val i = intro.lowercase()
+        val b = body.lowercase()
+        if (t.isBlank() && i.isBlank() && b.isBlank()) return null
+        var best: String? = null
+        var bestScore = 0
+        var second = 0
+        for ((type, kws) in TYPE_KEYWORDS) {
+            var score = 0
+            for (kw in kws) {
+                if (t.contains(kw)) score += 3
+                if (i.contains(kw)) score += 2
+                if (b.contains(kw)) score += 1
+            }
+            if (score > bestScore) {
+                second = bestScore
+                bestScore = score
+                best = type
+            } else if (score > second) {
+                second = score
+            }
+        }
+        return if (bestScore >= 3 && bestScore > second) best else null
     }
 
     // ---- 词条合并 ----
@@ -1442,7 +1497,7 @@ class GenerateBookCodexUseCase(
         private const val TASK_ENRICH = "codex_enrich"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
         const val VERSION = "codex_v2"
-        const val AGG_VERSION = "codex_agg_v3"
+        const val AGG_VERSION = "codex_agg_v4"
         private const val ENRICH_VERSION = "codex_enrich_v2"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
@@ -1469,6 +1524,33 @@ class GenerateBookCodexUseCase(
         /** 模型越界抽到的纯杂物词条（地点/人物/势力等），不属于力量体系设定。 */
         private val JUNK_CATEGORIES = setOf(
             "地点", "人物", "角色", "组织", "势力", "门派", "事件", "剧情", "国家",
+            "商店", "商铺", "店铺", "典当行", "秘籍商店", "物品", "普通物品", "画作", "赛事", "大会", "考核",
+        )
+        /** 类别含这些词 → 杂物词条。 */
+        private val JUNK_CAT_WORDS = listOf(
+            "商店", "商铺", "店铺", "典当", "地标", "地点", "城市", "城镇", "景点", "势力", "门派", "宗门",
+            "组织", "角色", "人物", "剧情", "事件", "物品", "杂物", "赛事", "大会", "考核", "画作",
+        )
+        /** 词条名含这些词 → 店铺/赛事/考核/画作等杂物。 */
+        private val JUNK_NAME_WORDS = listOf(
+            "典当行", "当铺", "拍卖行", "商铺", "商店", "市集", "坊市", "交易所", "交易市场", "考核", "大赛", "大会", "赛事", "画作",
+        )
+        /** 词条名以这些地点/组织后缀结尾 → 杂物（功法/法术/异能名不会以这些结尾）。 */
+        private val JUNK_NAME_SUFFIXES = listOf(
+            "阁", "楼", "堂", "殿", "院", "宗", "门", "派", "城", "镇", "村", "山", "谷", "峰", "洞", "岛", "洲", "行", "会",
+        )
+        /** 题材关键词表（书名命中权重 3、简介 2、词条文本 1）。 */
+        private val TYPE_KEYWORDS: List<Pair<String, List<String>>> = listOf(
+            "pathway" to listOf("诡秘", "序列", "魔药", "非凡", "神之途径", "途径", "占卜", "封印物", "扮演法", "愚者"),
+            "infinite" to listOf("副本", "规则怪谈", "怪谈", "无限流", "主神空间", "轮回者", "通关", "玩家"),
+            "pet" to listOf("宝可梦", "训练家", "精灵球", "精灵", "灵兽", "御兽", "契约兽", "宠物", "进化"),
+            "magic" to listOf("魔法", "法师", "巫师", "奥术", "冥想", "魔力", "咒语", "施法", "魔导"),
+            "power" to listOf("异能", "觉醒", "超能力", "超能", "雷系", "电系", "念力", "精神系", "异能者"),
+            "martial" to listOf("武道", "武学", "内力", "武者", "武技", "宗师", "拳法", "刀法", "真气"),
+            "xiuxian" to listOf(
+                "修仙", "修真", "仙侠", "宗门", "练气", "炼气", "筑基", "金丹", "元婴", "灵根", "灵石",
+                "丹药", "功法", "飞剑", "老祖", "修仙者", "剑法", "剑道", "仙门", "道宗", "炼丹", "炼器", "符箓",
+            ),
         )
 
         private val DELTA_SYSTEM_PROMPT = """
