@@ -609,7 +609,7 @@ object ChapterCommentRepository {
                     .build()
                 client.newCall(req).execute().use { resp ->
                     val bytes = resp.body?.bytes() ?: return null
-                    String(bytes, Charsets.GBK)
+                    String(bytes, java.nio.charset.Charset.forName("GBK"))
                 }
             }.getOrNull() ?: return null
             if (attempt == 0 && text.length < 2048 && text.contains("C3VK=") &&

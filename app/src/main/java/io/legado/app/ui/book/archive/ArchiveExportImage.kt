@@ -85,7 +85,7 @@ internal object ArchiveExportImage {
             paint.textSize = l.size
             l.gap + wrapped(paint, l.text).size * lineHeight(l)
         }
-        val total = (PAD * 2 + 24 + heights.sum()).coerceAtMost(24000).toInt()
+        val total = (PAD * 2 + 24f + heights.sum()).coerceAtMost(24000f).toInt()
 
         val bmp = Bitmap.createBitmap(W, total, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
