@@ -82,6 +82,12 @@ object FanqieReadingApi {
         val likeCount: Int,
         val timeSec: Long,
         val replyCount: Int,
+        /** 段评 / 回复里的配图（content.image_data_list → image_data[].web_url） */
+        val images: List<String> = emptyList(),
+        /** 回复对象昵称（reply_to_user_info.base_info.user_name）；主楼为空 */
+        val replyToName: String = "",
+        /** 楼中楼预览（番茄 comment/list 不内嵌回复，恒空；展开时走 commentReplies） */
+        val replies: List<FanqieComment> = emptyList(),
     )
 
     data class FanqiePage(
@@ -89,6 +95,16 @@ object FanqieReadingApi {
         val cursor: String,
         val hasMore: Boolean,
         val total: Int,
+    )
+
+    /** 段评回复一页（reply/list，cursor 翻页）。 */
+    data class FanqieReplyPage(
+        val ok: Boolean,
+        val replies: List<FanqieComment>,
+        val cursor: String,
+        val hasMore: Boolean,
+        val total: Int,
+        val message: String = "",
     )
 
     private val gson = Gson()
@@ -298,22 +314,7 @@ object FanqieReadingApi {
             if (!el.isJsonObject) return@forEach
             val item = el.asJsonObject
             val cm = item.obj("comment") ?: item
-            val common = cm.obj("common") ?: return@forEach
-            val content = common.obj("content")?.str("text").orEmpty().trim()
-            if (content.isEmpty()) return@forEach
-            val base = common.obj("user_info")?.obj("base_info")
-            val stat = cm.obj("stat")
-            comments.add(
-                FanqieComment(
-                    id = cm.str("comment_id"),
-                    nickName = base?.str("user_name").orEmpty().ifBlank { "书友" },
-                    avatar = base?.str("user_avatar").orEmpty(),
-                    content = content,
-                    likeCount = stat?.int("digg_count") ?: 0,
-                    timeSec = common.get("create_timestamp")?.let { runCatching { it.asLong }.getOrNull() } ?: 0L,
-                    replyCount = stat?.int("reply_count") ?: 0,
-                )
-            )
+            parseComment(cm, isReply = false)?.let { comments.add(it) }
         }
         return FanqiePage(
             comments = comments,
@@ -321,6 +322,118 @@ object FanqieReadingApi {
             hasMore = info?.get("has_more")?.let { runCatching { it.asBoolean }.getOrDefault(false) } ?: false,
             total = info?.int("total") ?: comments.size,
         )
+    }
+
+    /**
+     * 段评回复（楼中楼）：POST /novel/commentapi/reply/list/{comment_id}/v1/。
+     * 回复哪条只由 URL 里的 comment_id 决定；body 唯一必填 comment_source=5（段评回复专用），
+     * count 不给会默认 0 → 空数组；cursor 由上一页 comment_list_info.cursor 带入。
+     */
+    @Synchronized
+    fun commentReplies(
+        commentId: String,
+        cursor: String = "",
+        count: Int = 20,
+    ): FanqieReplyPage {
+        if (commentId.isBlank()) return FanqieReplyPage(false, emptyList(), "", false, 0, "评论 ID 为空")
+        val dev = device()
+        val body = JsonObject().apply {
+            addProperty("comment_id", commentId)
+            addProperty("comment_source", 5)
+            addProperty("comment_type", 1)
+            addProperty("group_type", 15)
+            addProperty("count", count)
+            addProperty("cursor", cursor)
+        }
+        val (code, text) = signedCall(
+            "POST", "/novel/commentapi/reply/list/$commentId/v1/", dev,
+            body = gson.toJson(body), extraQuery = mapOf("compliance_status" to "0"),
+        )
+        if (code != 200) return FanqieReplyPage(false, emptyList(), "", false, 0, "番茄回复接口 HTTP $code")
+        val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
+            ?: return FanqieReplyPage(false, emptyList(), "", false, 0, "番茄回复响应解析失败")
+        val data = root.obj("data")
+            ?: return FanqieReplyPage(false, emptyList(), "", false, 0, "番茄回复接口无数据")
+        val rawList = data.get("reply_list")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: return FanqieReplyPage(false, emptyList(), "", false, 0, "番茄回复响应缺少 reply_list")
+        val info = data.obj("comment_list_info") ?: data.obj("common_list_info")
+        val total = info?.int("total") ?: rawList.size()
+        val replies = ArrayList<FanqieComment>()
+        rawList.forEach { el ->
+            if (!el.isJsonObject) return@forEach
+            parseComment(el.asJsonObject, isReply = true)?.let { replies.add(it) }
+        }
+        // 被风控时也回 200 + code=0，只是 reply_list 为空：第一页 0 条而 total>0 明确报错
+        if (replies.isEmpty() && rawList.size() == 0 && total > 0) {
+            return FanqieReplyPage(false, emptyList(), "", false, total, "回复列表返回为空（可能被风控）")
+        }
+        return FanqieReplyPage(
+            ok = true,
+            replies = replies,
+            cursor = info?.str("cursor").orEmpty(),
+            hasMore = info?.get("has_more")?.let { runCatching { it.asBoolean }.getOrDefault(false) } ?: false,
+            total = total,
+        )
+    }
+
+    /**
+     * 番茄段评 / 回复条目 → FanqieComment：
+     * - 段评条目公共块是 common，回复条目是大写 Common（小写兜底）；
+     * - 正文 [表情码] 解成 emoji；配图从 content.image_data_list 递归收集（web_url / dynamic_url / expand_web_url）；
+     * - 回复的 reply_to_user_info.base_info.user_name 作为「回复 @xx」。
+     */
+    private fun parseComment(cm: JsonObject, isReply: Boolean): FanqieComment? {
+        val common = cm.obj("Common") ?: cm.obj("common") ?: return null
+        val contentObj = common.obj("content")
+        val content = FanqieEmoticon.decode(contentObj?.str("text").orEmpty().trim())
+        val images = collectImages(contentObj?.get("image_data_list"))
+        if (content.isEmpty() && images.isEmpty()) return null
+        val base = common.obj("user_info")?.obj("base_info")
+        val stat = cm.obj("stat")
+        val toBase = if (isReply) {
+            cm.obj("reply_to_user_info")?.let { it.obj("base_info") ?: it }
+        } else null
+        return FanqieComment(
+            id = if (isReply) cm.str("reply_id") else cm.str("comment_id"),
+            nickName = base?.str("user_name").orEmpty().ifBlank { "书友" },
+            avatar = base?.str("user_avatar").orEmpty(),
+            content = content,
+            likeCount = stat?.int("digg_count") ?: 0,
+            timeSec = common.get("create_timestamp")?.let { runCatching { it.asLong }.getOrNull() }
+                ?: common.get("create_time")?.let { runCatching { it.asLong }.getOrNull() }
+                ?: 0L,
+            replyCount = stat?.int("reply_count") ?: 0,
+            images = images,
+            replyToName = if (isReply) toBase?.str("user_name").orEmpty() else "",
+        )
+    }
+
+    /**
+     * content.image_data_list 三种外层形态都吃：
+     * A `{ image_data: [...] }`（当前实测）；B `[{...}, ...]`；C 单图对象本身。
+     * 每项取 web_url，退回 dynamic_url / expand_web_url。
+     */
+    private fun collectImages(el: com.google.gson.JsonElement?, depth: Int = 0): List<String> {
+        val out = ArrayList<String>()
+        fun takeEl(e: com.google.gson.JsonElement?, d: Int) {
+            if (e == null || d > 4) return
+            if (e.isJsonObject) {
+                val o = e.asJsonObject
+                val inner = o.get("image_data")
+                if (inner != null && (inner.isJsonArray || inner.isJsonObject)) {
+                    takeEl(inner, d + 1)
+                    return
+                }
+                val url = o.str("web_url").ifBlank { o.str("dynamic_url") }.ifBlank { o.str("expand_web_url") }
+                if (url.startsWith("http", ignoreCase = true)) out.add(url)
+                return
+            }
+            if (e.isJsonArray) {
+                e.asJsonArray.forEach { takeEl(it, d + 1) }
+            }
+        }
+        takeEl(el, depth)
+        return out
     }
 
     // ---------------------------------------------------------------- 章节正文（App 协议）

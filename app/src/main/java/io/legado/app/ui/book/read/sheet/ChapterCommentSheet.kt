@@ -209,7 +209,9 @@ private fun CommentContentBody(
                     CommentEntry(
                         item = row.item,
                         replyLoader = { reviewId, page ->
-                            ChapterCommentRepository.loadReplies(book, chapterIndex, reviewId, page)
+                            ChapterCommentRepository.loadReplies(
+                                book, chapterIndex, reviewId, page, data.site
+                            )
                         },
                     )
                     if (rows.getOrNull(idx + 1) is CommentRow) CommentDivider()

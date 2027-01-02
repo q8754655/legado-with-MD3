@@ -461,9 +461,13 @@ object ChapterCommentRepository {
         chapterIndex: Int,
         reviewId: String,
         page: Int = 1,
+        site: String = "",
     ): ReplyPage = withContext(Dispatchers.IO) {
         if (reviewId.isBlank()) {
             return@withContext ReplyPage(ok = false, page = page, isEnd = true, message = "评论 ID 为空")
+        }
+        if (site == "番茄") {
+            return@withContext loadFanqieReplies(book, chapterIndex, reviewId, page)
         }
         val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
             ?: return@withContext ReplyPage(ok = false, page = page, isEnd = true, message = "未找到当前章节")
@@ -487,6 +491,51 @@ object ChapterCommentRepository {
             ReplyPage(ok = true, page = page, total = total, isEnd = isEnd || items.isEmpty(), items = items)
         }.getOrElse { e ->
             wbcc("loadReplies err: ${e.localizedMessage}")
+            ReplyPage(ok = false, page = page, isEnd = true, message = e.localizedMessage ?: "回复获取失败")
+        }
+    }
+
+    /** 番茄楼中楼游标：commentId → 下一页 cursor（UI 按 page=1,2,3… 顺序拉）。 */
+    private val fanqieReplyCursor = ConcurrentHashMap<String, String>()
+
+    /**
+     * 番茄楼中楼：点「查看全部 N 条回复」时按需拉 reply/list（comment_source=5，cursor 翻页）。
+     * comment/list 不内嵌回复，第一页从空 cursor 起；每页把下一页 cursor 记在 fanqieReplyCursor。
+     */
+    private fun loadFanqieReplies(book: Book, chapterIndex: Int, commentId: String, page: Int): ReplyPage {
+        val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
+            ?: return ReplyPage(ok = false, page = page, isEnd = true, message = "未找到当前章节")
+        runCatching { resolveFanqieTarget(book, chapter) }.getOrNull()
+            ?: return ReplyPage(ok = false, page = page, isEnd = true, message = "未匹配到番茄同名书")
+        return runCatching {
+            val cursor = if (page <= 1) {
+                fanqieReplyCursor.remove(commentId).orEmpty()
+            } else {
+                fanqieReplyCursor[commentId]
+                    ?: return@runCatching ReplyPage(ok = true, page = page, isEnd = true)
+            }
+            val rp = FanqieReadingApi.commentReplies(commentId, cursor)
+            if (!rp.ok) {
+                return@runCatching ReplyPage(
+                    ok = false, page = page, isEnd = true,
+                    message = rp.message.ifBlank { "回复获取失败" },
+                )
+            }
+            if (rp.hasMore && rp.cursor.isNotBlank() && rp.cursor != cursor) {
+                fanqieReplyCursor[commentId] = rp.cursor
+            } else {
+                fanqieReplyCursor.remove(commentId)
+            }
+            val items = rp.replies.map { fanqieCommentItem(it, 0) }
+            ReplyPage(
+                ok = true,
+                page = page,
+                total = if (rp.total > 0) rp.total else items.size,
+                isEnd = !rp.hasMore || items.isEmpty(),
+                items = items,
+            )
+        }.getOrElse { e ->
+            wbcc("loadFanqieReplies err: ${e.localizedMessage}")
             ReplyPage(ok = false, page = page, isEnd = true, message = e.localizedMessage ?: "回复获取失败")
         }
     }
@@ -1283,6 +1332,10 @@ object ChapterCommentRepository {
             likeCount = c.likeCount,
             time = formatTime((c.timeSec * 1000).toString()),
             quoteContent = "",
+            imageUrl = c.images.firstOrNull().orEmpty(),
+            replyCount = c.replyCount,
+            replies = c.replies.map { fanqieCommentItem(it, paragraphIndex) },
+            replyToName = c.replyToName,
         )
 
     /** 单段番茄段评（游标翻页，最多 12 页 × 20 条，hasMore 提前断）。 */

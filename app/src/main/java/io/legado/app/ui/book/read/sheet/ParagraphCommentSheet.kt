@@ -170,7 +170,9 @@ fun ParagraphCommentSheet(
                                 CommentEntry(
                                     item = comments[idx],
                                     replyLoader = { reviewId, page ->
-                                        ChapterCommentRepository.loadReplies(book, chapterIndex, reviewId, page)
+                                        ChapterCommentRepository.loadReplies(
+                                            book, chapterIndex, reviewId, page, data.site
+                                        )
                                     },
                                 )
                                 if (idx < comments.size - 1) CommentDivider()
