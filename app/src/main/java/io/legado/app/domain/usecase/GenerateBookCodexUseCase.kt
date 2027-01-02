@@ -1031,6 +1031,7 @@ class GenerateBookCodexUseCase(
         if (t in SYS_PLACEHOLDERS) return ""
         if (t.contains("概括本书体系") || t.contains("不超过")) return ""
         if (t.contains("体系名") || t.contains("名称缺失") || t.contains("缺失") || t.contains("未命名") || t.contains("待定")) return ""
+        if (t in CodexPresets.SHELF_IDS) return ""
         return t
     }
 
@@ -1747,7 +1748,7 @@ class GenerateBookCodexUseCase(
         private const val TASK_TPL = "codex_tpl"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
         const val VERSION = "codex_v3"
-        const val AGG_VERSION = "codex_agg_v7"
+        const val AGG_VERSION = "codex_agg_v8"
         private const val ENRICH_VERSION = "codex_enrich_v3"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
