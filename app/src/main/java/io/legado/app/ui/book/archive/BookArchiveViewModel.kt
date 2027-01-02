@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.data.entities.Book
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.domain.model.BookArchive
+import io.legado.app.domain.model.BookCodex
 import io.legado.app.domain.usecase.GenerateBookArchiveUseCase
+import io.legado.app.domain.usecase.GenerateBookCodexUseCase
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.config.AppConfigStore
 import kotlinx.coroutines.Job
@@ -43,6 +45,11 @@ data class BookArchiveUiState(
     /** 0 关系图（R1） / 1 清单（R2） */
     val relMode: Int = 0,
     val relCenter: String? = null,
+    /** 书级设定集（藏经阁 / 异能阁 / 灵兽谱 …） */
+    val codex: BookCodex? = null,
+    val codexGenerating: Boolean = false,
+    val codexProgress: String = "",
+    val codexError: String? = null,
 )
 
 /**
@@ -54,14 +61,21 @@ data class BookArchiveUiState(
 class BookArchiveViewModel(
     private val bookUrl: String,
     private val useCase: GenerateBookArchiveUseCase,
+    private val codexUseCase: GenerateBookCodexUseCase,
     private val bookRepository: BookRepository,
 ) : ViewModel() {
+
+    companion object {
+        /** 设定集页签（阶段 / 人物 / 关系 / 时间线 / 藏经阁） */
+        const val CODEX_TAB = 4
+    }
 
     private val _state = MutableStateFlow(BookArchiveUiState(bookUrl = bookUrl))
     val state = _state.asStateFlow()
 
     private var book: Book? = null
     private var job: Job? = null
+    private var codexJob: Job? = null
 
     /** 主角框款式按书持久化（每本书独立），默认 -1 = 按主题语义自动挑。 */
     private fun framePrefKey(): String = "archive_frame_" + bookUrl.hashCode().toString(16)
@@ -98,6 +112,7 @@ class BookArchiveViewModel(
             val total = chapters.count { !it.isVolume }
             val readCh = ((b?.durChapterIndex ?: 0) + 1).coerceAtLeast(1)
             val cached = if (local) runCatching { useCase.loadCached(bookUrl) }.getOrNull() else null
+            val cachedCodex = if (local) runCatching { codexUseCase.loadCached(bookUrl) }.getOrNull() else null
             val frame = savedFrame()
             val mode = savedMode()
             _state.update {
@@ -109,6 +124,7 @@ class BookArchiveViewModel(
                     readChapter = readCh,
                     loading = false,
                     archive = cached,
+                    codex = cachedCodex,
                     frameStyle = frame,
                     modeStyle = mode,
                 )
@@ -203,7 +219,73 @@ class BookArchiveViewModel(
         }
     }
 
-    fun selectTab(tab: Int) = _state.update { it.copy(tab = tab) }
+    fun selectTab(tab: Int) {
+        _state.update { it.copy(tab = tab) }
+        if (tab == CODEX_TAB) ensureCodex()
+    }
+
+    /** 切到设定集页签时：还没整理过 → 补到已读章节；已整理则增量补到已读章节。 */
+    private fun ensureCodex() {
+        val s = _state.value
+        if (s.codexGenerating || codexJob?.isActive == true) return
+        val target = s.readChapter.coerceAtLeast(10)
+        val cur = s.codex
+        if (cur == null || cur.analyzedTo < target) startCodex(upTo = target, force = false)
+    }
+
+    /** 设定集「补全到最新」：整本增量整理（吃块缓存与补全缓存）。 */
+    fun codexRefreshAll() {
+        if (_state.value.codexGenerating || codexJob?.isActive == true) return
+        startCodex(upTo = Int.MAX_VALUE, force = false)
+    }
+
+    /** 设定集失败后重试（吃缓存，只补缺的块）。 */
+    fun codexRetry() = codexRefreshAll()
+
+    private fun startCodex(upTo: Int, force: Boolean) {
+        if (codexJob?.isActive == true) return
+        val b = book ?: return
+        if (!b.isLocal) return
+        codexJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    codexGenerating = true,
+                    codexError = null,
+                    codexProgress = "准备中…",
+                )
+            }
+            val result = runCatching {
+                codexUseCase.generate(b, upTo = upTo, force = force) { p ->
+                    _state.update { cur ->
+                        cur.copy(
+                            codexProgress = if (p.total > 0) "${p.stage}（${p.done}/${p.total}）" else p.stage,
+                        )
+                    }
+                }
+            }
+            result.onSuccess { cx ->
+                _state.update {
+                    it.copy(
+                        codexGenerating = false,
+                        codex = cx,
+                        codexProgress = "",
+                        codexError = null,
+                    )
+                }
+            }.onFailure { e ->
+                val msg = e.message?.takeIf { m -> m.isNotBlank() } ?: "设定集整理失败，请重试"
+                val partial = runCatching { codexUseCase.loadCached(bookUrl) }.getOrNull()
+                _state.update { s ->
+                    s.copy(
+                        codexGenerating = false,
+                        codex = partial ?: s.codex,
+                        codexProgress = "",
+                        codexError = msg,
+                    )
+                }
+            }
+        }
+    }
 
     fun selectStage(index: Int) = _state.update {
         it.copy(stageIndex = index, relCenter = null)

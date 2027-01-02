@@ -213,6 +213,7 @@ import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
 import io.legado.app.domain.usecase.GenerateBookRecapUseCase
 import io.legado.app.domain.usecase.GenerateBookTimelineUseCase
 import io.legado.app.domain.usecase.GenerateBookArchiveUseCase
+import io.legado.app.domain.usecase.GenerateBookCodexUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
 import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.HomeDashboardUseCase
@@ -602,6 +603,7 @@ val appModule = module {
     singleOf(::GenerateBookRecapUseCase)
     singleOf(::GenerateBookTimelineUseCase)
     singleOf(::GenerateBookArchiveUseCase)
+    singleOf(::GenerateBookCodexUseCase)
     singleOf(::AiTextFactoryUseCase)
     singleOf(::GenerateBookshelfAutoGroupPlanUseCase)
     singleOf(::ApplyBookshelfAutoGroupPlanUseCase)
@@ -678,6 +680,7 @@ val appModule = module {
         BookArchiveViewModel(
             bookUrl = bookUrl,
             useCase = get(),
+            codexUseCase = get(),
             bookRepository = get(),
         )
     }

@@ -62,6 +62,7 @@ import io.legado.app.domain.model.ArchiveEvent
 import io.legado.app.domain.model.ArchiveRelation
 import io.legado.app.domain.model.ArchiveStage
 import io.legado.app.domain.model.BookArchive
+import io.legado.app.domain.model.CodexEntry
 import io.legado.app.domain.model.ItemState
 import io.legado.app.domain.model.StageState
 import io.legado.app.domain.model.TechState
@@ -109,6 +110,10 @@ internal class ArchiveActions(
     val openCard: (GlassCard, ArchiveCharacter?) -> Unit,
     /** 按物品名取全书合并后的变动沿革（人物卡/装备栏点物品弹窗也带沿革）。 */
     val itemHistory: (String) -> List<ItemVersion>,
+    /** 设定集「补全到最新 / 重试」 */
+    val refreshCodex: () -> Unit,
+    /** 打开设定集词条详情 */
+    val openCodexEntry: (CodexEntry) -> Unit,
     val art: ArchiveArtState,
 )
 
@@ -121,6 +126,7 @@ fun BookArchiveScreen(
     onRegenerate: () -> Unit,
     onRegenerateStage: () -> Unit,
     onRetry: () -> Unit,
+    onRefreshCodex: () -> Unit,
     onSelectTab: (Int) -> Unit,
     onSelectStage: (Int) -> Unit,
     onCycleFrame: () -> Unit,
@@ -139,6 +145,7 @@ fun BookArchiveScreen(
     var popupCard by remember { mutableStateOf<GlassCard?>(null) }
     var popupOwner by remember { mutableStateOf<ArchiveCharacter?>(null) }
     var showItems by remember { mutableStateOf(false) }
+    var codexEntry by remember { mutableStateOf<CodexEntry?>(null) }
     // 全书物品合并索引：人物卡/装备栏点物品时按名取沿革，弹窗与「全书物品」总览同源
     val itemHistoryMap = remember(state.archive) {
         state.archive?.let { collectArchiveItems(it).associateBy { e -> e.item.name } }.orEmpty()
@@ -164,6 +171,8 @@ fun BookArchiveScreen(
             popupOwner = owner
         },
         itemHistory = { name -> itemHistoryMap[name.trim()]?.history.orEmpty() },
+        refreshCodex = onRefreshCodex,
+        openCodexEntry = { codexEntry = it },
         art = art,
     )
 
@@ -278,6 +287,20 @@ fun BookArchiveScreen(
                 onClose = { showItems = false },
             )
         }
+        // 设定集词条详情（藏经阁 / 异能阁 / 灵兽谱 …）
+        val selCodex = codexEntry
+        if (selCodex != null && archive != null) {
+            CodexEntryOverlay(
+                entry = selCodex,
+                codex = state.codex,
+                tone = ArchiveTone.of(archive.theme.hue),
+                onClose = { codexEntry = null },
+                onJumpChapter = { idx ->
+                    codexEntry = null
+                    onJumpToChapter(idx)
+                },
+            )
+        }
         // T2 玻璃小窗（物品 / 功法本事 / 境界地位 / 事件 / 关系），颜色跟角色卡走
         val card = popupCard
         val themeHue = archive?.theme?.hue ?: 0
@@ -344,7 +367,14 @@ private fun ArchiveContent(
                 )
             }
         }
-        item(key = "tabs") { TabBar(state.tab, tone, actions.selectTab) }
+        item(key = "tabs") {
+            TabBar(
+                tab = state.tab,
+                tone = tone,
+                onSelect = actions.selectTab,
+                codexLabel = state.codex?.mainShelfName?.ifBlank { "藏经阁" } ?: "藏经阁",
+            )
+        }
         if (state.generating) {
             item(key = "progress") { ProgressBanner(state, tone) }
         }
@@ -404,6 +434,7 @@ private fun ArchiveContent(
             1 -> item(key = "chars") { CharacterList(archive, stageIdx, tone, actions, effectiveMode(state, archive)) }
             2 -> item(key = "rels") { RelationSection(archive, stageIdx, tone, state, actions) }
             3 -> timelineContent(archive, tone, actions)
+            4 -> item(key = "codex") { CodexSection(state, archive, tone, actions) }
             else -> item(key = "stage") { StageOverview(archive, stageIdx, tone, state, actions) }
         }
     }
@@ -598,8 +629,8 @@ private fun StageRail(
 }
 
 @Composable
-private fun TabBar(tab: Int, tone: ArchiveTone, onSelect: (Int) -> Unit) {
-    val tabs = listOf("阶段", "人物", "关系", "时间线")
+private fun TabBar(tab: Int, tone: ArchiveTone, onSelect: (Int) -> Unit, codexLabel: String = "藏经阁") {
+    val tabs = listOf("阶段", "人物", "关系", "时间线", codexLabel)
     Row(
         modifier = Modifier
             .fillMaxWidth()

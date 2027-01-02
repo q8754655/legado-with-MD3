@@ -1735,6 +1735,7 @@ fun MainActivity.mainEntryProvider(
             onRegenerate = viewModel::regenerate,
             onRegenerateStage = viewModel::regenerateStage,
             onRetry = viewModel::retry,
+            onRefreshCodex = viewModel::codexRefreshAll,
             onSelectTab = viewModel::selectTab,
             onSelectStage = viewModel::selectStage,
             onCycleFrame = viewModel::cycleFrame,
