@@ -1,5 +1,6 @@
 package io.legado.app.ui.book.archive
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -146,6 +147,8 @@ fun BookArchiveScreen(
     var popupOwner by remember { mutableStateOf<ArchiveCharacter?>(null) }
     var showItems by remember { mutableStateOf(false) }
     var codexEntry by remember { mutableStateOf<CodexEntry?>(null) }
+    // 词条详情弹层开着时，返回键先收起弹层，不直接退出档案页
+    BackHandler(enabled = codexEntry != null) { codexEntry = null }
     // 全书物品合并索引：人物卡/装备栏点物品时按名取沿革，弹窗与「全书物品」总览同源
     val itemHistoryMap = remember(state.archive) {
         state.archive?.let { collectArchiveItems(it).associateBy { e -> e.item.name } }.orEmpty()

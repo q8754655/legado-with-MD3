@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.legado.app.domain.model.BookCodex
 import io.legado.app.domain.model.CodexEntry
 import io.legado.app.domain.model.CodexPresets
@@ -81,6 +83,15 @@ internal fun ReaderCodexLookup(
     val scrim = remember { MutableInteractionSource() }
     val panel = remember { MutableInteractionSource() }
 
+    Dialog(
+        onDismissRequest = { if (picked != null) picked = null else onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        // 独立窗口承载：阅读页主窗口里还有正文手势层，同层 Compose 的弹层会收不到点击
+        Box(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -253,5 +264,7 @@ internal fun ReaderCodexLookup(
             onOpenEntry = { picked = it },
             onOpenPerson = null,
         )
+    }
+        }
     }
 }

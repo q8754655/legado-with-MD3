@@ -1053,6 +1053,10 @@ class ReadBookViewModel(
                 )
             }
             is ReadBookIntent.SeekToChapter -> {
+                // 跨章跳转（设定集跳章 / 进度条）把残留弹层一并收掉，避免跳完又盖回「更多操作」面板
+                if (_uiState.value.sheetStack.isNotEmpty()) {
+                    _uiState.update { it.clearSheets() }
+                }
                 ReadBook.saveReadingAnchorBeforeChapterJump(intent.index)
                 openChapter(intent.index)
             }

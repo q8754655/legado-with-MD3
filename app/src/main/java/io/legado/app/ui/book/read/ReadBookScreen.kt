@@ -703,14 +703,15 @@ private fun ReadBookSheetContent(
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.AiRecap>()),
         )
     }
-    if (state.activeSheet is ReadBookSheet.CodexLookup) {
+    val codexLookupSheet = visibleState.findSheet<ReadBookSheet.CodexLookup>()
+    if (state.activeSheet is ReadBookSheet.CodexLookup && codexLookupSheet != null) {
         val codexBookUrl = state.book?.bookUrl.orEmpty()
         if (codexBookUrl.isNotEmpty()) {
             ReaderCodexLookup(
                 bookUrl = codexBookUrl,
-                onDismiss = dismissSheet(visibleState.findSheet<ReadBookSheet.CodexLookup>()),
+                onDismiss = dismissSheet(codexLookupSheet),
                 onJumpChapter = { ch ->
-                    onIntent(ReadBookIntent.DismissSheet)
+                    // SeekToChapter 会顺带清空整叠设定集/更多操作弹层，跳完直接回到正文
                     onIntent(ReadBookIntent.SeekToChapter((ch - 1).coerceAtLeast(0)))
                 },
             )
