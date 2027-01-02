@@ -327,7 +327,7 @@ private fun CiweimaoCommentAccountItem() {
         else "未配置（刺猬猫本章说需要 App 登录令牌）"
     }
     ClickableSettingItem(
-        title = "刺猬猫本章说账号",
+        title = stringResource(R.string.ciweimao_comment_account),
         description = description,
         onClick = {
             account = CiweimaoReadingApi.account
@@ -338,7 +338,7 @@ private fun CiweimaoCommentAccountItem() {
     AppAlertDialog(
         show = show,
         onDismissRequest = { show = false },
-        title = "刺猬猫本章说账号",
+        title = stringResource(R.string.ciweimao_comment_account),
         confirmText = "保存",
         dismissText = "取消",
         confirmEnabled = (account.isBlank() && token.isBlank()) ||

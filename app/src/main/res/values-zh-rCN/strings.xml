@@ -4112,4 +4112,5 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="ciweimao_comment_account">刺猬猫本章说账号</string>
 </resources>
