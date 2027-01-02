@@ -697,6 +697,36 @@ class GenerateBookCodexUseCase(
         )
     }
 
+    /** 解析 ex 题材字段：兼容 {"属性":"龙"} / {"k":"属性","v":"龙"} / {"字段":"进化形态","内容":"..."} / 数组。 */
+    private fun parseExtras(o: JsonObject): List<CodexExtra> {
+        val el = o.get("ex") ?: return emptyList()
+        val out = ArrayList<CodexExtra>()
+        fun addObj(x: JsonObject) {
+            val f = x.jStr("字段").ifBlank { x.jStr("field") }
+            val c = x.jStr("内容").ifBlank { x.jStr("content") }
+            if (f.isNotBlank() && c.isNotBlank() && f !in EX_JUNK_LABELS) {
+                out.add(CodexExtra(f, c))
+                return
+            }
+            val k = x.jStr("k").ifBlank { x.jStr("key") }
+            val v = x.jStr("v").ifBlank { x.jStr("value") }
+            if (k.isNotBlank() && v.isNotBlank()) {
+                if (k !in EX_JUNK_LABELS) out.add(CodexExtra(k, v))
+                return
+            }
+            x.entrySet().forEach { (key, value) ->
+                val vv = value.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asString }.getOrNull() }?.trim().orEmpty()
+                if (key !in EX_JUNK_LABELS && vv.isNotEmpty()) out.add(CodexExtra(key, vv))
+            }
+        }
+        if (el.isJsonArray) {
+            el.asJsonArray.forEach { item -> item.takeIf { it.isJsonObject }?.asJsonObject?.let { addObj(it) } }
+        } else if (el.isJsonObject) {
+            addObj(el.asJsonObject)
+        }
+        return out
+    }
+
     private fun parseEntry(o: JsonObject, defaultChapter: Int, clampC: (Int) -> Int): CodexEntry? {
         val rawName = cleanVal(o.jStr("n").ifBlank { o.jStr("name") })
         val name = clip(rawName, 30)
@@ -724,11 +754,11 @@ class GenerateBookCodexUseCase(
             val l = clip(cleanVal(t.level), 16)
             if (l.isEmpty()) null else CodexTier(l, clip(cleanVal(t.name), 16), clip(cleanVal(t.effect), 40))
         }.take(16)
-        val extras = base.extras.mapNotNull { x ->
+        val extras = parseExtras(o).ifEmpty { base.extras }.mapNotNull { x ->
             val k = clip(cleanVal(x.label), 12)
             val v = clip(cleanVal(x.value), 44)
-            if (k.isEmpty() || v.isEmpty()) null else CodexExtra(k, v)
-        }.take(10)
+            if (k.isEmpty() || v.isEmpty() || k in EX_JUNK_LABELS) null else CodexExtra(k, v)
+        }.distinctBy { it.label }.take(10)
         val relations = base.relations.mapNotNull { r ->
             val type = normalizeRelType(r.type)
             val target = clip(cleanVal(r.target), 30)
@@ -951,12 +981,17 @@ class GenerateBookCodexUseCase(
         val tpl = template ?: CodexTemplates.byId(sys.template) ?: CodexTemplates.byFamily(type)
         // 清洗：分类占位词回显、地点/人物/势力等纯杂物词条不进设定集
         val hasGearShelf = tpl.hasShelf(CodexPresets.T_DAOJU) || tpl.hasShelf(CodexPresets.T_FABAO) || tpl.hasShelf(CodexPresets.T_DANYAO)
+        val shelfNames = tpl.shelves.map { it.name }.toSet()
         val entriesIn = entriesInIn.mapNotNull { raw ->
             val cat = cleanCategory(raw.category)
             val gearCat = hasGearShelf && (cat.contains("道具") || cat.contains("物品") || cat.contains("装备") ||
                 cat.contains("材料") || cat.contains("丹药") || cat.contains("法宝") || cat.contains("法宝"))
             val junkCat = (cat in JUNK_CATEGORIES || isJunkCategory(cat)) && !gearCat
             if (junkCat || isJunkEntryName(raw.name)) return@mapNotNull null
+            // 词条名就是书架名/阁名（模型把书架释义当词条）→ 丢
+            if (raw.name.trim() in shelfNames || raw.name.trim().endsWith("库") && raw.name.trim().length <= 4 && cat.contains("技能") || raw.name.trim()=="道具库" || raw.name.trim()=="技能库") return@mapNotNull null
+            // 纯属性条目（如「妖精系」「龙系」 cat=属性）→ 丢（属性写进灵兽 ex 即可）
+            if (cat.contains("属性") && (raw.name.trim().endsWith("系") || raw.name.trim() == "属性")) return@mapNotNull null
             raw.copy(category = cat)
         }
         // 书架：以模板书架为准（模板决定本书有哪些阁），词条按模板规则归位
@@ -995,6 +1030,7 @@ class GenerateBookCodexUseCase(
         if (t.isEmpty()) return ""
         if (t in SYS_PLACEHOLDERS) return ""
         if (t.contains("概括本书体系") || t.contains("不超过")) return ""
+        if (t.contains("体系名") || t.contains("名称缺失") || t.contains("缺失") || t.contains("未命名") || t.contains("待定")) return ""
         return t
     }
 
@@ -1288,7 +1324,7 @@ class GenerateBookCodexUseCase(
         append("5.2 cat 只写真实类别词（2-6字，如 功法、剑法、异能、法术、魔药、序列、灵兽、技能、道具、丹药、法宝、规则、副本、怪物），不要写括号说明。\n")
         append("6. rel 的 t 只能从词表里原样选一个；to 写目标词条名（前文已有的尽量沿用前文名字）。相邻途径互换写 t=相邻可互换，note 写可互换条件（原文写了才写）。进化链写 t=进化。\n")
         append("7. ppl 只写本段明确提到的学习者/持有者/契约者/兑换者/创造者；lv 写当时层次。\n")
-        append("8. 题材字段用 ex：灵兽/宠物写 属性/系别/特性/进化形态/弱点；技能写 威力/命中/消耗/学习方式；道具写 用途/来源/效果；副本写 类型/难度/人数/通关条件；规则写 触发条件/违反后果；强化写 来源/副作用。宠物类书：灵兽、技能、道具必须是三个独立词条，分别放灵兽谱(lingshou)、技能库(jineng)、道具库(daoju)。\n")
+        append("8. 题材字段用 ex：灵兽/宠物写 属性/系别/特性/进化形态/弱点；技能写 威力/命中/消耗/学习方式；道具写 用途/来源/效果；副本写 类型/难度/人数/通关条件；规则写 触发条件/违反后果；强化写 来源/副作用。ex 的键必须是具体字段名（如 属性、特性、进化形态），禁止用「字段」「内容」「k」「v」当键名。宠物类书：灵兽、技能、道具必须是三个独立词条，分别放灵兽谱(lingshou)、技能库(jineng)、道具库(daoju)；招式/技能单独成条并以招式名为词条名（不要建「技能库」「道具库」这种词条）。\n")
         append("9. 所有文字用简体中文；输出必须是完整合法的 JSON（以 { 开头、以 } 结尾）。本段确实没有体系设定时输出 {\"lib\":[]}。")
     }
 
@@ -1687,7 +1723,7 @@ class GenerateBookCodexUseCase(
         private const val TASK_TPL = "codex_tpl"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
         const val VERSION = "codex_v3"
-        const val AGG_VERSION = "codex_agg_v5"
+        const val AGG_VERSION = "codex_agg_v6"
         private const val ENRICH_VERSION = "codex_enrich_v3"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
@@ -1704,8 +1740,10 @@ class GenerateBookCodexUseCase(
         private val EMPTY_VALS = setOf("无", "暂无", "未知", "未提及", "没有", "none", "null", "n/a", "-", "—", "／", "/", "？", "?")
         private val SYS_PLACEHOLDERS = setOf(
             "体系名", "体系名称", "题材阁名", "阁名", "阶梯叫法", "一句话概括本书体系", "概括本书体系",
-            "体系", "xx", "xxx", "示例", "名称", "描述", "简介", "可空",
+            "体系", "xx", "xxx", "示例", "名称", "描述", "简介", "可空", "体系名缺失", "名称缺失",
         )
+        /** ex 的占位键名（模型把提示词示例的「字段/内容/k/v」原样回显）。 */
+        private val EX_JUNK_LABELS = setOf("字段", "内容", "k", "v", "key", "value", "field", "content", "键", "值", "字段名", "名称", "名字")
         private val CAT_PLACEHOLDERS = setOf(
             "品阶/属性/系别", "分类/品阶/属性/系别", "分类/品阶/属性/系别/阶位", "分类/品阶",
             "灵兽/宠物/精灵/战兽", "规则/禁忌/怪谈守则", "其他体系设定", "其它体系设定",
@@ -1762,7 +1800,7 @@ class GenerateBookCodexUseCase(
    "tiers":[{"l":"层次/序列/阶段","n":"该层名称（可省略）","e":"该层效果（可省略）"}],
    "ceil":"能修炼到哪一步/最高上限（不超过20字，可省略）",
    "req":"修炼/学习/使用条件或代价（不超过25字，可省略）",
-   "ex":{"字段":"内容"},
+   "ex":{"属性":"龙"},
    "rel":[{"t":"前置|进阶|进化|相邻可互换|克制|同源|分支|所属|上下位","to":"目标词条名","note":"关系说明（可省略）"}],
    "ppl":[{"w":"人名","r":"习得|持有|契约|兑换|掌握|创造","lv":"层次/阶段","c":章号}],
    "grp":"所属分组（相邻途径组/宗门/学派/属性系，可省略）"}]}
@@ -1778,7 +1816,7 @@ class GenerateBookCodexUseCase(
  "tiers":[{"l":"层次/阶段（如 第一层 / 序列9 / 一阶 / 幼年期）","n":"该层称号（可省略）","e":"该层效果（可省略，10-25字）"}],
  "ceil":"能修炼到哪一步/最高上限（10-20字）",
  "req":"修炼/学习/使用条件或代价（10-25字）",
- "ex":{"字段名":"内容"},
+ "ex":{"属性":"火"},
  "rel":[{"t":"前置|进阶|进化|相邻可互换|克制|同源|分支|所属|上下位","to":"本书其它词条名","note":"关系说明（可省略，不超过16字）"}],
  "grp":"所属分组（相邻途径组/宗门/学派/属性系，可省略）"}]}
 
