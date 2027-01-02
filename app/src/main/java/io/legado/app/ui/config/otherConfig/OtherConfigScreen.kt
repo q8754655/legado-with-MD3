@@ -2,22 +2,35 @@ package io.legado.app.ui.config.otherConfig
 
 import io.legado.app.feature.settings.search.SearchableSetting
 import io.legado.app.feature.settings.search.SearchableSettingsList
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
+import io.legado.app.model.chaptercomment.CiweimaoReadingApi
+import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
+import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.SplicedColumnGroup
+import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.settingItem.ClickableSettingItem
 import io.legado.app.ui.widget.components.settingItem.DropdownListSettingItem
 import io.legado.app.ui.widget.components.settingItem.InputSettingItem
 import io.legado.app.ui.widget.components.settingItem.SwitchSettingItem
+import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
@@ -196,6 +209,10 @@ fun OtherConfigScreen(
                     )
                 }
 
+                SearchableSetting("other.ciweimao_comment_account") {
+                    CiweimaoCommentAccountItem()
+                }
+
             }
 
                 SplicedColumnGroup(title = stringResource(R.string.other_setting)) {
@@ -290,6 +307,82 @@ fun OtherConfigScreen(
                 }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 刺猬猫本章说账号：手动填写 App 登录后的书客号与 login_token（只存本机 SharedPreferences），
+ * 只用于读取只读的间贴接口（不发帖、不购买）；两项都清空保存即清除配置。
+ */
+@Composable
+private fun CiweimaoCommentAccountItem() {
+    var show by remember { mutableStateOf(false) }
+    var account by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    var savedTick by remember { mutableIntStateOf(0) }
+    val configured = remember(savedTick) { CiweimaoReadingApi.isConfigured() }
+    val description = remember(savedTick) {
+        if (configured) "已配置：${CiweimaoReadingApi.account}（只读读取段评 / 间贴）"
+        else "未配置（刺猬猫本章说需要 App 登录令牌）"
+    }
+    ClickableSettingItem(
+        title = "刺猬猫本章说账号",
+        description = description,
+        onClick = {
+            account = CiweimaoReadingApi.account
+            token = CiweimaoReadingApi.loginToken
+            show = true
+        }
+    )
+    AppAlertDialog(
+        show = show,
+        onDismissRequest = { show = false },
+        title = "刺猬猫本章说账号",
+        confirmText = "保存",
+        dismissText = "取消",
+        confirmEnabled = (account.isBlank() && token.isBlank()) ||
+            (account.isNotBlank() && token.isNotBlank()),
+        onConfirm = {
+            if (account.isBlank() && token.isBlank()) {
+                CiweimaoReadingApi.clearConfig()
+            } else {
+                CiweimaoReadingApi.saveConfig(account, token)
+            }
+            savedTick++
+            show = false
+        },
+        onDismiss = { show = false },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppText(
+                text = "账号（书客号）",
+                style = LegadoTheme.typography.labelMedium,
+            )
+            AppTextField(
+                value = account,
+                onValueChange = { account = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            AppText(
+                text = "登录令牌 login_token",
+                style = LegadoTheme.typography.labelMedium,
+            )
+            AppTextField(
+                value = token,
+                onValueChange = { token = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            AppText(
+                text = "在刺猬猫 App 登录后获取，只存本机，仅用于只读间贴接口；两项都清空保存可清除。",
+                style = LegadoTheme.typography.bodySmall,
+                color = LegadoTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

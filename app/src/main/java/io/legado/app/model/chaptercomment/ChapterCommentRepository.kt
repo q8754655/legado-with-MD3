@@ -138,6 +138,9 @@ object ChapterCommentRepository {
     private val sqChapterCache = ConcurrentHashMap<String, List<QimaoShuqiApi.Chapter>>()
     private val sqAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
     private val sqParaCache = ConcurrentHashMap<String, List<QimaoShuqiApi.Paragraph>>()
+    private val cwBookIdCache = ConcurrentHashMap<String, String>()
+    private val cwBookMissCache = ConcurrentHashMap<String, Long>()
+    private val cwAlignCache = ConcurrentHashMap<String, Map<Int, Pair<String, String>>>()
 
     private val cookieJar = object : CookieJar {
         private val store = HashMap<String, MutableList<Cookie>>()
@@ -290,11 +293,20 @@ object ChapterCommentRepository {
         return map
     }
 
-    /** 替代来源的气泡表：番茄 → 七猫 → 书旗 逐个尝试，前者未匹配/无数据/异常继续试后者。 */
+    /** 替代来源的气泡表：刺猬猫书优先刺猬猫；否则 番茄 → 七猫 → 书旗 → 刺猬猫（仅配置了令牌时）。 */
     private fun alternativeStatMap(book: Book, chapter: BookChapter): Map<String, ParagraphCommentStat> {
         val content = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
         val body = fanqieBodyParagraphs(chapter, splitParagraphs(content))
         wbcc("altMap body=${body.size}")
+        if (isCiweimaoBook(book)) {
+            val cwFirst = runCatching { resolveCiweimaoTarget(book, chapter) }.getOrNull()
+            if (cwFirst != null) {
+                val mRes = runCatching { ciweimaoStatMap(cwFirst, body) }
+                wbcc("altMap cwFirst=${cwFirst.bookId}/${cwFirst.chapterId} map=${mRes.getOrNull()?.size} err=${mRes.exceptionOrNull()?.localizedMessage}")
+                val m = mRes.getOrDefault(emptyMap())
+                if (m.isNotEmpty()) return m
+            }
+        }
         val fq = runCatching { resolveFanqieTarget(book, chapter) }.onFailure { wbcc("altMap fq resolve err=${it.localizedMessage}") }.getOrNull()
         wbcc("altMap fq=${fq?.bookId}/${fq?.chapterId}")
         if (fq != null) {
@@ -316,12 +328,20 @@ object ChapterCommentRepository {
         if (sq != null) {
             val mRes = runCatching { shuqiStatMap(sq, body) }
             wbcc("altMap sq map=${mRes.getOrNull()?.size} err=${mRes.exceptionOrNull()?.localizedMessage}")
+            val m = mRes.getOrDefault(emptyMap())
+            if (m.isNotEmpty()) return m
+        }
+        val cw = runCatching { resolveCiweimaoTarget(book, chapter) }.onFailure { wbcc("altMap cw resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("altMap cw=${cw?.bookId}/${cw?.chapterId}")
+        if (cw != null) {
+            val mRes = runCatching { ciweimaoStatMap(cw, body) }
+            wbcc("altMap cw map=${mRes.getOrNull()?.size} err=${mRes.exceptionOrNull()?.localizedMessage}")
             return mRes.getOrDefault(emptyMap())
         }
         return emptyMap()
     }
 
-    /** 替代来源的单段本章说：番茄 → 七猫 → 书旗；取第一个有评论的源，全空返回首个可用结果，全未匹配返回 null。 */
+    /** 替代来源的单段本章说：刺猬猫书优先刺猬猫，否则 番茄 → 七猫 → 书旗 → 刺猬猫；取第一个有评论的源，全空返回首个可用结果，全未匹配返回 null。 */
     private fun alternativeParagraph(
         book: Book,
         chapter: BookChapter,
@@ -338,6 +358,12 @@ object ChapterCommentRepository {
             if (firstAny == null) firstAny = r
             return null
         }
+        if (isCiweimaoBook(book)) {
+            val cw0 = runCatching { resolveCiweimaoTarget(book, chapter) }.getOrNull()
+            if (cw0 != null) {
+                consider(runCatching { loadCiweimaoParagraph(cw0, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
+            }
+        }
         val fq = resolveFanqieTarget(book, chapter)
         if (fq != null) {
             consider(runCatching { loadFanqieParagraph(fq, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
@@ -349,6 +375,10 @@ object ChapterCommentRepository {
         val sq = resolveShuqiTarget(book, chapter)
         if (sq != null) {
             consider(runCatching { loadShuqiParagraph(sq, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
+        }
+        val cw = resolveCiweimaoTarget(book, chapter)
+        if (cw != null) {
+            consider(runCatching { loadCiweimaoParagraph(cw, chapter, paragraphIndex, body) }.getOrNull())?.let { return it }
         }
         return firstOk ?: firstAny
     }
@@ -374,8 +404,8 @@ object ChapterCommentRepository {
                 return@withContext Result(
                     ok = false,
                     site = "",
-                    message = if (localBook) "本地书未在起点/番茄/七猫/书旗找到同名同作者的作品"
-                    else "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗、飞卢书评）",
+                    message = if (localBook) "本地书未在起点/番茄/七猫/书旗/刺猬猫找到同名同作者的作品"
+                    else "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗、刺猬猫、飞卢书评）",
                     localBook = localBook,
                     paragraphs = paragraphs,
                 )
@@ -468,6 +498,9 @@ object ChapterCommentRepository {
         }
         if (site == "番茄") {
             return@withContext loadFanqieReplies(book, chapterIndex, reviewId, page)
+        }
+        if (site == "刺猬猫") {
+            return@withContext loadCiweimaoReplies(book, chapterIndex, reviewId, page)
         }
         val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
             ?: return@withContext ReplyPage(ok = false, page = page, isEnd = true, message = "未找到当前章节")
@@ -682,7 +715,7 @@ object ChapterCommentRepository {
             return Result(
                 ok = false,
                 site = "",
-                message = "本地书未在起点/番茄/七猫/书旗找到同名同作者的作品，无法获取本章说",
+                message = "本地书未在起点/番茄/七猫/书旗/刺猬猫找到同名同作者的作品，无法获取本章说",
                 localBook = true,
             )
         }
@@ -692,11 +725,11 @@ object ChapterCommentRepository {
         if (alt != null) return alt
         return Result(
             ok = false,
-            message = "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗、飞卢书评）",
+            message = "当前书源暂不支持本章说（已支持：起点、番茄、七猫、书旗、刺猬猫、飞卢书评）",
         )
     }
 
-    /** 起点未匹配/无数据时的替代来源：番茄 → 七猫 → 书旗，取第一个真正拿到评论的源；全部未匹配返回 null。 */
+    /** 起点未匹配/无数据时的替代来源：刺猬猫书优先刺猬猫；否则 番茄 → 七猫 → 书旗 → 刺猬猫；取第一个真正拿到评论的源；全部未匹配返回 null。 */
     private fun fetchAlternatives(
         book: Book,
         chapter: BookChapter,
@@ -704,6 +737,16 @@ object ChapterCommentRepository {
         local: Boolean,
     ): Result? {
         var firstAny: Result? = null
+        if (isCiweimaoBook(book)) {
+            val cw0 = runCatching { resolveCiweimaoTarget(book, chapter) }.onFailure { wbcc("fetchAlt cw resolve err=${it.localizedMessage}") }.getOrNull()
+            wbcc("fetchAlt cw=${cw0?.bookId}/${cw0?.chapterId}")
+            if (cw0 != null) {
+                val r = runCatching { fetchCiweimao(cw0, chapter, chapterContent, local) }.onFailure { wbcc("fetchAlt cw err=${it.localizedMessage}") }.getOrNull()
+                wbcc("fetchAlt cw res ok=${r?.ok} total=${r?.total} msg=${r?.message}")
+                if (r != null && r.ok) return r
+                if (r != null) firstAny = r
+            }
+        }
         val fq = runCatching { resolveFanqieTarget(book, chapter) }.onFailure { wbcc("fetchAlt fq resolve err=${it.localizedMessage}") }.getOrNull()
         wbcc("fetchAlt fq=${fq?.bookId}/${fq?.chapterId}")
         if (fq != null) {
@@ -725,6 +768,14 @@ object ChapterCommentRepository {
         if (sq != null) {
             val r = runCatching { fetchShuqi(sq, chapter, chapterContent) }.onFailure { wbcc("fetchAlt sq err=${it.localizedMessage}") }.getOrNull()
             wbcc("fetchAlt sq res ok=${r?.ok} total=${r?.total} msg=${r?.message}")
+            if (r != null && r.ok) return r
+            if (r != null && firstAny == null) firstAny = r
+        }
+        val cw = runCatching { resolveCiweimaoTarget(book, chapter) }.onFailure { wbcc("fetchAlt cw resolve err=${it.localizedMessage}") }.getOrNull()
+        wbcc("fetchAlt cw=${cw?.bookId}/${cw?.chapterId}")
+        if (cw != null) {
+            val r = runCatching { fetchCiweimao(cw, chapter, chapterContent, local) }.onFailure { wbcc("fetchAlt cw err=${it.localizedMessage}") }.getOrNull()
+            wbcc("fetchAlt cw res ok=${r?.ok} total=${r?.total} msg=${r?.message}")
             if (r != null && r.ok) return r
             if (r != null && firstAny == null) firstAny = r
         }
@@ -1432,6 +1483,240 @@ object ChapterCommentRepository {
                 message = "番茄本章说获取失败：${e.localizedMessage ?: "网络异常"}",
                 paragraphs = paragraphs, localBook = local,
             )
+        }
+    }
+
+    // ---------------- 刺猬猫（App 端 app1.hbooker.com：登录后只读间贴） ----------------
+
+    private data class CiweimaoTarget(val bookId: String, val chapterId: String, val local: Boolean)
+
+    private fun isCiweimaoBook(book: Book): Boolean =
+        book.bookUrl.contains("ciweimao", ignoreCase = true) ||
+            book.bookUrl.contains("hbooker", ignoreCase = true) ||
+            book.origin.contains("ciweimao", ignoreCase = true) ||
+            book.origin.contains("hbooker", ignoreCase = true)
+
+    private fun ciweimaoChapters(bookId: String): List<Pair<String, String>> =
+        runCatching { CiweimaoReadingApi.chapterList(bookId) }
+            .getOrDefault(emptyList())
+            .map { it.id to it.title }
+
+    /** 解析刺猬猫目标：在线刺猬猫书按 bookUrl / chapter.url；其它书按书名 + 作者搜索刺猬猫同名书再对齐章节。未配置令牌返回 null。 */
+    private fun resolveCiweimaoTarget(book: Book, chapter: BookChapter): CiweimaoTarget? {
+        if (!CiweimaoReadingApi.isConfigured()) return null
+        val onlineBookId = CiweimaoReadingApi.bookIdFromUrl(book.bookUrl)
+        if (onlineBookId != null) {
+            val chapterId = CiweimaoReadingApi.chapterIdFromUrl(chapter.url)
+                ?: matchRemoteChapter(ciweimaoChapters(onlineBookId), chapter)?.first
+                ?: return null
+            return CiweimaoTarget(onlineBookId, chapterId, false)
+        }
+        val cachedId = cwBookIdCache[book.bookUrl]
+        val missAt = cwBookMissCache[book.bookUrl]
+        val matched = when {
+            cachedId != null -> cachedId
+            missAt != null && System.currentTimeMillis() - missAt < CACHE_TTL_MS -> null
+            else -> {
+                val id = CiweimaoReadingApi.searchBookId(book.name, book.author)
+                if (id != null) {
+                    cwBookIdCache[book.bookUrl] = id
+                } else {
+                    if (cwBookMissCache.size >= 60) cwBookMissCache.clear()
+                    cwBookMissCache[book.bookUrl] = System.currentTimeMillis()
+                }
+                id
+            }
+        } ?: return null
+        val chapters = ciweimaoChapters(matched)
+        if (chapters.isEmpty()) return null
+        val alignKey = "${book.bookUrl}|$matched"
+        val aligned = cwAlignCache[alignKey]
+            ?: alignLocalToRemote(book, chapters)?.also { cwAlignCache[alignKey] = it }
+        val chapterId = (aligned?.get(chapter.index)?.first ?: matchRemoteChapter(chapters, chapter)?.first)
+            ?: return null
+        return CiweimaoTarget(matched, chapterId, isLocalBook(book))
+    }
+
+    /**
+     * 刺猬猫气泡表：get_tsukkomi_num 的 paragraph_index 0 是标题、1 起是正文段
+     * （与阅读器 1 起的正文段号一致，直接作 paragraphId）。同章重复段落不显示。
+     */
+    private fun ciweimaoStatMap(
+        target: CiweimaoTarget,
+        bodyParagraphs: List<String>,
+    ): Map<String, ParagraphCommentStat> {
+        val stats = CiweimaoReadingApi.paragraphStats(target.chapterId)
+        if (stats.isEmpty()) return emptyMap()
+        val keys = bodyParagraphs.map { paragraphKey(it) }
+        val dup = HashMap<String, Int>()
+        keys.forEach { k -> if (k.isNotEmpty()) dup[k] = (dup[k] ?: 0) + 1 }
+        val map = HashMap<String, ParagraphCommentStat>()
+        stats.forEach { st ->
+            val p = st.paragraphIndex
+            if (p >= 1 && st.count > 0) {
+                val pk = keys.getOrNull(p - 1).orEmpty()
+                if (pk.isNotEmpty() && dup[pk] == 1) map[pk] = ParagraphCommentStat(p, st.count)
+            }
+        }
+        return map
+    }
+
+    private fun formatCiweimaoTime(raw: String): String {
+        if (raw.isBlank()) return ""
+        val num = raw.trim().toLongOrNull() ?: return raw
+        return formatTime(if (num < 10_000_000_000L) (num * 1000).toString() else num.toString())
+    }
+
+    private fun ciweimaoCommentItem(t: CiweimaoReadingApi.Tsukkomi, paragraphIndex: Int): CommentItem =
+        CommentItem(
+            id = t.id,
+            paragraphIndex = paragraphIndex,
+            nickName = t.readerName.ifBlank { "书友" },
+            avatar = t.avatar,
+            content = t.content,
+            likeCount = t.likeCount,
+            time = formatCiweimaoTime(t.ctime),
+            quoteContent = "",
+            replyCount = t.replyNum,
+        )
+
+    /** 单段刺猬猫间贴（page 从 0 起，每页 100 条，最多 12 页）。 */
+    private fun loadCiweimaoParagraph(
+        target: CiweimaoTarget,
+        chapter: BookChapter,
+        paragraphIndex: Int,
+        paragraphs: List<String>,
+    ): Result {
+        if (!CiweimaoReadingApi.isConfigured()) {
+            return Result(ok = false, site = "刺猬猫", message = "刺猬猫本章说需先在设置里填写登录令牌", paragraphs = paragraphs, localBook = target.local)
+        }
+        if (paragraphIndex < 1) {
+            return Result(ok = false, site = "刺猬猫", message = "段落序号无效", paragraphs = paragraphs, localBook = target.local)
+        }
+        return try {
+            val all = ArrayList<CiweimaoReadingApi.Tsukkomi>()
+            var total = 0
+            var page = 0
+            while (page < 12) {
+                val r = CiweimaoReadingApi.paragraphComments(target.chapterId, paragraphIndex, page)
+                if (page == 0) total = r.total
+                all.addAll(r.items)
+                page++
+                if (r.items.isEmpty() || r.items.size < 100) break
+            }
+            val summaryCount = runCatching {
+                CiweimaoReadingApi.paragraphStats(target.chapterId)
+                    .firstOrNull { it.paragraphIndex == paragraphIndex }?.count ?: 0
+            }.getOrDefault(0)
+            val comments = all.map { ciweimaoCommentItem(it, paragraphIndex) }
+            val groups = if (comments.isEmpty()) emptyList() else listOf(
+                ParagraphGroup(paragraphIndex, comments.size, comments)
+            )
+            Result(
+                ok = comments.isNotEmpty(),
+                site = "刺猬猫",
+                message = if (comments.isEmpty()) "该段暂无书友间贴" else "",
+                total = when {
+                    summaryCount > 0 -> summaryCount
+                    total > 0 -> total
+                    else -> comments.size
+                },
+                loaded = comments.size,
+                groups = groups,
+                chapterTitle = chapter.title,
+                localBook = target.local,
+                paragraphs = paragraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "刺猬猫",
+                message = "刺猬猫本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = paragraphs, localBook = target.local,
+            )
+        }
+    }
+
+    /** 整章刺猬猫间贴（更多操作 → 本章说）：间贴最多的前 12 段。 */
+    private fun fetchCiweimao(
+        target: CiweimaoTarget,
+        chapter: BookChapter,
+        chapterContent: String?,
+        local: Boolean,
+    ): Result {
+        val paragraphs = fanqieBodyParagraphs(chapter, splitParagraphs(chapterContent))
+        return try {
+            val stats = CiweimaoReadingApi.paragraphStats(target.chapterId)
+            if (stats.isEmpty()) {
+                return Result(ok = false, site = "刺猬猫", message = "本章暂无间贴", paragraphs = paragraphs, localBook = local)
+            }
+            val groups = mutableListOf<ParagraphGroup>()
+            stats.filter { it.paragraphIndex >= 1 && it.count > 0 }
+                .sortedByDescending { it.count }
+                .take(12)
+                .forEach { st ->
+                    val r = runCatching {
+                        CiweimaoReadingApi.paragraphComments(target.chapterId, st.paragraphIndex, 0)
+                    }.getOrNull() ?: return@forEach
+                    val comments = r.items.map { ciweimaoCommentItem(it, st.paragraphIndex) }
+                    if (comments.isNotEmpty()) groups.add(ParagraphGroup(st.paragraphIndex, st.count, comments))
+                }
+            Result(
+                ok = groups.isNotEmpty(),
+                site = "刺猬猫",
+                message = if (groups.isEmpty()) "本章暂无间贴" else "",
+                total = stats.sumOf { it.count },
+                groups = groups,
+                chapterTitle = chapter.title,
+                localBook = local,
+                paragraphs = paragraphs,
+            )
+        } catch (e: Exception) {
+            Result(
+                ok = false, site = "刺猬猫",
+                message = "刺猬猫本章说获取失败：${e.localizedMessage ?: "网络异常"}",
+                paragraphs = paragraphs, localBook = local,
+            )
+        }
+    }
+
+    /** 刺猬猫楼中楼：点「查看全部 N 条回复」按需拉 get_paragraph_tsukkomi_reply_list（每页 12 条，page 0 起）。 */
+    private suspend fun loadCiweimaoReplies(
+        book: Book,
+        chapterIndex: Int,
+        tsukkomiId: String,
+        page: Int,
+    ): ReplyPage {
+        return runCatching {
+            val rp = CiweimaoReadingApi.paragraphReplies(tsukkomiId, (page - 1).coerceAtLeast(0), 12)
+            if (!rp.ok) {
+                return@runCatching ReplyPage(
+                    ok = false, page = page, isEnd = true,
+                    message = rp.message.ifBlank { "回复获取失败" },
+                )
+            }
+            val items = rp.items.map { r ->
+                CommentItem(
+                    id = r.id,
+                    paragraphIndex = 0,
+                    nickName = r.readerName.ifBlank { "书友" },
+                    avatar = r.avatar,
+                    content = r.content,
+                    likeCount = r.likeCount,
+                    time = formatCiweimaoTime(r.ctime),
+                    quoteContent = "",
+                    replyToName = r.replyToName,
+                )
+            }
+            ReplyPage(
+                ok = true,
+                page = page,
+                total = if (rp.total > 0) rp.total else items.size,
+                isEnd = rp.isEnd || items.isEmpty(),
+                items = items,
+            )
+        }.getOrElse { e ->
+            wbcc("loadCiweimaoReplies err: ${e.localizedMessage}")
+            ReplyPage(ok = false, page = page, isEnd = true, message = e.localizedMessage ?: "回复获取失败")
         }
     }
 
