@@ -353,36 +353,37 @@ private fun CiweimaoCommentAccountItem() {
             show = false
         },
         onDismiss = { show = false },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AppText(
-                text = "账号（书客号）",
-                style = LegadoTheme.typography.labelMedium,
-            )
-            AppTextField(
-                value = account,
-                onValueChange = { account = it },
+        content = {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            AppText(
-                text = "登录令牌 login_token",
-                style = LegadoTheme.typography.labelMedium,
-            )
-            AppTextField(
-                value = token,
-                onValueChange = { token = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            AppText(
-                text = "在刺猬猫 App 登录后获取，只存本机，仅用于只读间贴接口；两项都清空保存可清除。",
-                style = LegadoTheme.typography.bodySmall,
-                color = LegadoTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppText(
+                    text = "账号（书客号）",
+                    style = LegadoTheme.typography.labelMedium,
+                )
+                AppTextField(
+                    value = account,
+                    onValueChange = { account = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                AppText(
+                    text = "登录令牌 login_token",
+                    style = LegadoTheme.typography.labelMedium,
+                )
+                AppTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                AppText(
+                    text = "在刺猬猫 App 登录后获取，只存本机，仅用于只读间贴接口；两项都清空保存可清除。",
+                    style = LegadoTheme.typography.bodySmall,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
 }

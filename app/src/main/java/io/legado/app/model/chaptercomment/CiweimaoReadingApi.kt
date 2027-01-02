@@ -410,7 +410,7 @@ object CiweimaoReadingApi {
             val data = root.obj("data")
             val arr = listOf("tsukkomi_reply_list", "reply_list", "tsukkomi_list", "list")
                 .firstNotNullOfOrNull { key ->
-                    val a = data?.arr(key)
+                    val a = data?.arr(key) ?: return@firstNotNullOfOrNull null
                     if (a.size() > 0) a else null
                 } ?: com.google.gson.JsonArray()
             val items = arr.mapNotNull { el ->
