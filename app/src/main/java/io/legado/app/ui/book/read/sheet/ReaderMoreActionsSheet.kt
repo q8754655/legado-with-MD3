@@ -14,6 +14,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Toc
@@ -431,6 +432,9 @@ private fun moreActionSpecs(
     MoreActionSpec(
         "ai_recap", "前情回顾", Icons.Default.History,
         onClick = { dispatch(ReadBookIntent.OpenAiRecap) }),
+    MoreActionSpec(
+        "codex_lookup", "设定集", Icons.AutoMirrored.Filled.MenuBook,
+        onClick = { onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CodexLookup)) }),
     MoreActionSpec(
         "edit_content", stringResource(R.string.edit_content), Icons.Default.Edit,
         onClick = { dispatch(ReadBookIntent.OpenContentEdit) }),

@@ -2,6 +2,7 @@ package io.legado.app.ui.book.read
 
 import android.content.Context
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -279,6 +280,11 @@ internal fun readMenuButtonInfos(context: Context): List<ReadMenuButtonInfo> = l
         "前情回顾",
     ),
     ReadMenuButtonInfo(
+        "codex_lookup",
+        Icons.AutoMirrored.Filled.MenuBook,
+        "设定集",
+    ),
+    ReadMenuButtonInfo(
         "characters",
         Icons.Default.Groups,
         "角色卡",
@@ -515,6 +521,9 @@ internal fun buildReadMenuActionDefs(
         },
         def("ai_recap") {
             onIntent(ReadBookIntent.OpenAiRecap)
+        },
+        def("codex_lookup") {
+            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CodexLookup))
         },
         def("characters") {
             onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.CharacterCards))

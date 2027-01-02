@@ -3,6 +3,8 @@ package io.legado.app.ui.book.archive
 import io.legado.app.domain.model.ArchiveCharacter
 import io.legado.app.domain.model.ArchivePalette
 import io.legado.app.domain.model.BookArchive
+import io.legado.app.domain.model.BookCodex
+import io.legado.app.domain.model.CodexPresets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -13,7 +15,7 @@ import java.util.Locale
  */
 internal object ArchiveExport {
 
-    fun toMarkdown(archive: BookArchive, bookName: String, author: String = ""): String {
+    fun toMarkdown(archive: BookArchive, bookName: String, author: String = "", codex: BookCodex? = null): String {
         val sb = StringBuilder(8192)
         val title = bookName.ifBlank { "未命名书籍" }
         sb.appendLine("# 《$title》伴读档案")
@@ -25,6 +27,7 @@ internal object ArchiveExport {
             add("题材：${modeLabel(archive.theme.mode)}")
             archive.theme.protagonist.takeIf { it.isNotBlank() }?.let { add("主角：$it") }
             if (archive.shortBlocks.isNotEmpty()) add("跳过残章：${archive.shortBlocks.joinToString("；")}")
+            if (codex != null && codex.entries.isNotEmpty()) add("${codex.mainShelfName}词条：${codex.entries.size} 条")
         }
         sb.appendLine("> " + meta.joinToString(" ｜ "))
         sb.appendLine(">")
@@ -175,6 +178,91 @@ internal object ArchiveExport {
                             }
                         }
                     ).appendLine()
+                }
+            }
+            sb.appendLine()
+        }
+
+        // ---------- 设定集（藏经阁 / 异能阁 / 法师塔 / 灰雾之上 / 灵兽谱 / 轮回手册 …） ----------
+        if (codex != null && codex.entries.isNotEmpty()) {
+            val shelfTitle = codex.mainShelfName.ifBlank { "藏经阁" }
+            sb.appendLine("## 六、$shelfTitle")
+            val sys = codex.system
+            val sysLine = buildList {
+                add("题材：${CodexPresets.typeLabel(sys.type)}")
+                if (sys.name.isNotBlank()) add("体系：${sys.name}")
+                val ladder = sys.ladder.ifBlank { CodexPresets.defaultLadder(sys.type) }
+                add("阶梯：$ladder")
+                add("整理至第 ${codex.analyzedTo} 章")
+            }.joinToString(" ｜ ")
+            sb.appendLine()
+            sb.appendLine("> $sysLine")
+            if (sys.note.isNotBlank()) sb.appendLine("> ${sys.note}")
+            sb.appendLine()
+            val byShelf = codex.entries.groupBy { it.shelf }
+            codex.shelves.forEach { shelf ->
+                val list = byShelf[shelf.id].orEmpty()
+                if (list.isEmpty()) return@forEach
+                sb.appendLine()
+                sb.appendLine("### ${shelf.name}（${list.size}）")
+                list.forEach { e ->
+                    val head = buildString {
+                        append("- **").append(e.name).append("**")
+                        val tags = buildList {
+                            if (e.category.isNotBlank()) add(e.category)
+                            e.aliases.takeIf { it.isNotEmpty() }?.let { add("又名 " + it.joinToString("、")) }
+                            if (e.group.isNotBlank()) add("所属 ${e.group}")
+                            if (e.firstChapter > 0) add("首见第${e.firstChapter}章")
+                        }
+                        if (tags.isNotEmpty()) append("（").append(tags.joinToString(" · ")).append("）")
+                    }
+                    sb.appendLine(head)
+                    if (e.summary.isNotBlank()) sb.append("  - 简介：${e.summary}\n")
+                    if (e.abilities.isNotEmpty()) {
+                        sb.append("  - 能力：").append(
+                            e.abilities.joinToString("；") { ab ->
+                                buildString {
+                                    append(ab.name)
+                                    if (ab.effect.isNotBlank()) append("：").append(ab.effect)
+                                    if (ab.cost.isNotBlank()) append("（代价/限制：").append(ab.cost).append("）")
+                                }
+                            }
+                        ).appendLine()
+                    }
+                    if (e.tiers.isNotEmpty()) {
+                        sb.append("  - 阶梯：").append(
+                            e.tiers.joinToString(" → ") { t ->
+                                t.level + if (t.name.isNotBlank()) "·${t.name}" else ""
+                            }
+                        ).appendLine()
+                    }
+                    if (e.ceiling.isNotBlank()) sb.append("  - 修炼上限：${e.ceiling}\n")
+                    if (e.requirement.isNotBlank()) sb.append("  - 条件/代价：${e.requirement}\n")
+                    if (e.extras.isNotEmpty()) {
+                        sb.append("  - 补充：").append(e.extras.joinToString("；") { "${it.label}：${it.value}" }).appendLine()
+                    }
+                    if (e.relations.isNotEmpty()) {
+                        sb.append("  - 关系：").append(
+                            e.relations.joinToString("；") { r ->
+                                r.type + " → " + r.target + if (r.note.isNotBlank()) "（${r.note}）" else ""
+                            }
+                        ).appendLine()
+                    }
+                    if (e.people.isNotEmpty()) {
+                        sb.append("  - 修习/持有：").append(
+                            e.people.joinToString("、") { p ->
+                                buildString {
+                                    append(p.who)
+                                    val extra = buildList {
+                                        if (p.role.isNotBlank()) add(p.role)
+                                        if (p.level.isNotBlank()) add(p.level)
+                                        if (p.chapter > 0) add("第${p.chapter}章")
+                                    }
+                                    if (extra.isNotEmpty()) append("（").append(extra.joinToString("·")).append("）")
+                                }
+                            }
+                        ).appendLine()
+                    }
                 }
             }
             sb.appendLine()

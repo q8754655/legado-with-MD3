@@ -198,6 +198,7 @@ private fun CodexBrowser(
     var query by rememberSaveable { mutableStateOf("") }
     var shelfFilter by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var viewMode by rememberSaveable { mutableStateOf("list") }
     val shelves = remember(codex) { codex.shelvesWithEntries().ifEmpty { codex.shelves } }
     val filtered = remember(codex, query, shelfFilter) {
         val q = query.trim()
@@ -216,7 +217,20 @@ private fun CodexBrowser(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        CodexChip(
+            label = "列表",
+            selected = viewMode == "list",
+            tone = tone,
+            onClick = { viewMode = "list" },
+        )
+        CodexChip(
+            label = "图谱",
+            selected = viewMode == "graph",
+            tone = tone,
+            onClick = { viewMode = "graph" },
+        )
         CodexChip(
             label = "全部 ${codex.entries.size}",
             selected = shelfFilter.isBlank(),
@@ -268,6 +282,8 @@ private fun CodexBrowser(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp),
         )
+    } else if (viewMode == "graph") {
+        CodexGraph(codex, filtered, tone, hero) { actions.openCodexEntry(it) }
     } else {
         shown.forEach { e ->
             CodexRow(e, codex, hero, tone) { actions.openCodexEntry(e) }
@@ -291,7 +307,7 @@ private fun CodexBrowser(
 }
 
 @Composable
-private fun CodexChip(label: String, selected: Boolean, tone: ArchiveTone, onClick: () -> Unit) {
+internal fun CodexChip(label: String, selected: Boolean, tone: ArchiveTone, onClick: () -> Unit) {
     Text(
         text = label,
         fontSize = 11.sp,
@@ -306,7 +322,7 @@ private fun CodexChip(label: String, selected: Boolean, tone: ArchiveTone, onCli
 }
 
 @Composable
-private fun CodexRow(
+internal fun CodexRow(
     e: CodexEntry,
     codex: BookCodex,
     hero: String,
@@ -407,6 +423,225 @@ private fun CodexRow(
     }
 }
 
+private fun normName(raw: String): String =
+    raw.trim().lowercase().replace(" ", "").replace("\u3000", "")
+
+/** 体系图谱：阶梯总览 + 按相邻途径组（或书架）分组的词条节点，关系画成可点跳词条的连线标签。 */
+@Composable
+private fun CodexGraph(
+    codex: BookCodex,
+    entries: List<CodexEntry>,
+    tone: ArchiveTone,
+    hero: String,
+    onOpen: (CodexEntry) -> Unit,
+) {
+    val index = remember(codex) {
+        HashMap<String, CodexEntry>().apply {
+            codex.entries.forEach { e ->
+                put(normName(e.name), e)
+                e.aliases.forEach { a -> putIfAbsent(normName(a), e) }
+            }
+        }
+    }
+    val ladder = codex.system.ladder.ifBlank { CodexPresets.defaultLadder(codex.system.type) }
+    val richest = remember(entries) { entries.filter { it.tiers.size >= 2 }.maxByOrNull { it.tiers.size } }
+    val grouped = remember(entries) {
+        entries.groupBy { e ->
+            e.group.trim().ifBlank {
+                codex.shelfOf(e.shelf)?.name?.ifBlank { null }
+                    ?: CodexPresets.shelfName(e.shelf).ifBlank { "未归类" }
+            }
+        }
+    }
+    val groupOrder = remember(grouped) {
+        grouped.keys.sortedWith(compareByDescending<String> { grouped[it]?.size ?: 0 }.thenBy { it })
+    }
+    if (richest != null) {
+        val top = richest
+        GraphBlock(
+            title = "$ladder · 体系阶梯",
+            sub = "${top.name} · 共 ${top.tiers.size} 级",
+            tone = tone,
+            onClickSub = { onOpen(top) },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                top.tiers.forEachIndexed { i, t ->
+                    if (i > 0) {
+                        Text("→", color = tone.strong, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(tone.soft.copy(alpha = 0.55f))
+                            .clickable { onOpen(top) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        Text(t.level, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = tone.strong, maxLines = 1)
+                        if (t.name.isNotBlank()) {
+                            Text(t.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    groupOrder.forEach { g ->
+        val list = grouped[g].orEmpty()
+        GraphBlock(title = g, sub = "${list.size} 条", tone = tone, onClickSub = null) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                list.forEach { e -> GraphNode(e, codex, index, tone, hero, onOpen) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GraphBlock(
+    title: String,
+    sub: String,
+    tone: ArchiveTone,
+    onClickSub: (() -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
+            .padding(11.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(tone.strong),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+                color = tone.strong,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (onClickSub != null) "$sub ›" else sub,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .then(if (onClickSub != null) Modifier.clickable { onClickSub() } else Modifier)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        content()
+    }
+}
+
+@Composable
+private fun GraphNode(
+    e: CodexEntry,
+    codex: BookCodex,
+    index: Map<String, CodexEntry>,
+    tone: ArchiveTone,
+    hero: String,
+    onOpen: (CodexEntry) -> Unit,
+) {
+    val ladder = codex.system.ladder.ifBlank { CodexPresets.defaultLadder(codex.system.type) }
+    val topTier = e.tiers.lastOrNull()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+            .clickable { onOpen(e) }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = e.name,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (e.category.isNotBlank()) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = e.category,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tone.strong,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(tone.soft)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+        }
+        val meta = buildList {
+            if (topTier != null) {
+                add("$ladder ${topTier.level}" + if (topTier.name.isNotBlank()) "·${topTier.name}" else "")
+            }
+            if (e.ceiling.isNotBlank()) add("上限 ${e.ceiling.take(14)}")
+            if (e.abilities.isNotEmpty()) add("能力 ${e.abilities.size}")
+            if (e.people.isNotEmpty()) {
+                add(e.people.sortedBy { if (it.who == hero) 0 else 1 }.take(2).joinToString("、") { it.who })
+            }
+        }.joinToString(" · ")
+        if (meta.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = meta,
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (e.relations.isNotEmpty()) {
+            Spacer(Modifier.height(5.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                e.relations.take(6).forEach { r ->
+                    val target = index[normName(r.target)]
+                    Text(
+                        text = r.type + " → " + r.target,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (target != null) tone.strong else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(tone.soft.copy(alpha = if (target != null) 0.75f else 0.35f))
+                            .then(if (target != null) Modifier.clickable { onOpen(target) } else Modifier)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 词条详情：底部玻璃大窗（能力 / 阶梯 / 上限 / 条件 / 题材字段 / 关系 / 人物 / 出现章节）。 */
 @Composable
 internal fun CodexEntryOverlay(
@@ -415,6 +650,8 @@ internal fun CodexEntryOverlay(
     tone: ArchiveTone,
     onClose: () -> Unit,
     onJumpChapter: (Int) -> Unit,
+    onOpenEntry: ((CodexEntry) -> Unit)? = null,
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     val unit = codex?.shelfOf(entry.shelf)?.unit.orEmpty().ifBlank { CodexPresets.shelfUnit(entry.shelf) }
     val ladder = codex?.system?.ladder.orEmpty().ifBlank { "阶梯" }
@@ -575,10 +812,23 @@ internal fun CodexEntryOverlay(
                 if (entry.relations.isNotEmpty()) {
                     OverlayBlock("关系 · ${entry.relations.size}") {
                         entry.relations.forEach { r ->
+                            val target = if (onOpenEntry != null) {
+                                codex?.entries?.firstOrNull { e2 ->
+                                    normName(e2.name) == normName(r.target) ||
+                                        e2.aliases.any { normName(it) == normName(r.target) }
+                                }
+                            } else null
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 5.dp),
+                                    .padding(bottom = 5.dp)
+                                    .then(
+                                        if (target != null && onOpenEntry != null) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onOpenEntry(target) }
+                                        } else Modifier
+                                    ),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Text(
@@ -593,7 +843,12 @@ internal fun CodexEntryOverlay(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(r.target, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (target != null) "${r.target}  ›" else r.target,
+                                        color = if (target != null) tone.accent else Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                     if (r.note.isNotBlank()) {
                                         Text(r.note, color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, lineHeight = 15.sp)
                                     }
@@ -608,7 +863,14 @@ internal fun CodexEntryOverlay(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 4.dp),
+                                    .padding(bottom = 4.dp)
+                                    .then(
+                                        if (onOpenPerson != null) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onOpenPerson(p.who) }
+                                        } else Modifier
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(p.who, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
@@ -621,7 +883,11 @@ internal fun CodexEntryOverlay(
                                     },
                                     color = Color.White.copy(alpha = 0.72f),
                                     fontSize = 11.sp,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (onOpenPerson != null) {
+                                    Text("›", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                                }
                             }
                         }
                     }

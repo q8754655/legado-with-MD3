@@ -192,7 +192,7 @@ fun BookArchiveScreen(
                                     state.archive?.let { arc ->
                                         runCatching {
                                             val base = "《${safeExportFileName(state.bookName)}》伴读档案"
-                                            val pages = ArchiveExportImage.renderPages(arc, state.bookName, state.author)
+                                            val pages = ArchiveExportImage.renderPages(arc, state.bookName, state.author, state.codex)
                                             var savedCount = 0
                                             pages.forEachIndexed { i, bmp ->
                                                 val name = if (pages.size == 1) "$base.jpg" else "${base}_${i + 1}.jpg"
@@ -220,7 +220,7 @@ fun BookArchiveScreen(
                                 onClick = {
                                     state.archive?.let { arc ->
                                         runCatching {
-                                            val md = ArchiveExport.toMarkdown(arc, state.bookName, state.author)
+                                            val md = ArchiveExport.toMarkdown(arc, state.bookName, state.author, state.codex)
                                             val name = "《${safeExportFileName(state.bookName)}》伴读档案.md"
                                             val dir = File(ctx.cacheDir, "archive_export").apply { mkdirs() }
                                             val file = File(dir, name).apply { writeText(md, Charsets.UTF_8) }
@@ -298,6 +298,12 @@ fun BookArchiveScreen(
                 onJumpChapter = { idx ->
                     codexEntry = null
                     onJumpToChapter(idx)
+                },
+                onOpenEntry = { e -> codexEntry = e },
+                onOpenPerson = { who ->
+                    codexEntry = null
+                    onOpenChar(who)
+                    onSelectTab(1)
                 },
             )
         }

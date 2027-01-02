@@ -1749,7 +1749,7 @@ fun MainActivity.mainEntryProvider(
                 onNavigateToRoute(
                     MainRouteReadBook(
                         bookUrl = route.bookUrl,
-                        chapterIndex = chapterIndex,
+                        chapterIndex = (chapterIndex - 1).coerceAtLeast(0),
                         chapterPos = 0,
                         chapterChanged = true,
                     )

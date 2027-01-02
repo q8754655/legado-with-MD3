@@ -7,6 +7,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import io.legado.app.domain.model.BookArchive
+import io.legado.app.domain.model.BookCodex
 
 /**
  * 伴读档案导出长图：把 Markdown 版档案内容排成手机长图（纯 Canvas，无 Compose 依赖）。
@@ -35,8 +36,8 @@ internal object ArchiveExportImage {
     private fun stripMd(s: String): String =
         s.replace("**", "").replace("__", "").replace("`", "")
 
-    private fun buildLines(archive: BookArchive, bookName: String, author: String): List<Line> {
-        val md = ArchiveExport.toMarkdown(archive, bookName, author)
+    private fun buildLines(archive: BookArchive, bookName: String, author: String, codex: BookCodex? = null): List<Line> {
+        val md = ArchiveExport.toMarkdown(archive, bookName, author, codex)
         val accent = accentOf(archive)
         val white = Color.rgb(240, 237, 246)
         val body = Color.rgb(226, 221, 236)
@@ -86,8 +87,8 @@ internal object ArchiveExportImage {
     private fun lineHeight(l: Line) = (l.size * 1.42f).toInt().coerceAtLeast(1)
 
     /** 渲染为 1..N 张长图（单张高度不超过 [PAGE_MAX_HEIGHT]）。 */
-    fun renderPages(archive: BookArchive, bookName: String, author: String): List<Bitmap> {
-        val lines = buildLines(archive, bookName, author)
+    fun renderPages(archive: BookArchive, bookName: String, author: String, codex: BookCodex? = null): List<Bitmap> {
+        val lines = buildLines(archive, bookName, author, codex)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true }
         val heights = lines.map { l ->
             paint.textSize = l.size
@@ -176,6 +177,6 @@ internal object ArchiveExportImage {
     }
 
     /** 兼容旧调用：返回第一页（新代码请用 [renderPages]）。 */
-    fun render(archive: BookArchive, bookName: String, author: String): Bitmap =
-        renderPages(archive, bookName, author).first()
+    fun render(archive: BookArchive, bookName: String, author: String, codex: BookCodex? = null): Bitmap =
+        renderPages(archive, bookName, author, codex).first()
 }

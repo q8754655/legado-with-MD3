@@ -703,6 +703,19 @@ private fun ReadBookSheetContent(
             onDismissRequest = dismissSheet(visibleState.findSheet<ReadBookSheet.AiRecap>()),
         )
     }
+    if (state.activeSheet is ReadBookSheet.CodexLookup) {
+        val codexBookUrl = state.book?.bookUrl.orEmpty()
+        if (codexBookUrl.isNotEmpty()) {
+            ReaderCodexLookup(
+                bookUrl = codexBookUrl,
+                onDismiss = dismissSheet(visibleState.findSheet<ReadBookSheet.CodexLookup>()),
+                onJumpChapter = { ch ->
+                    onIntent(ReadBookIntent.DismissSheet)
+                    onIntent(ReadBookIntent.SeekToChapter((ch - 1).coerceAtLeast(0)))
+                },
+            )
+        }
+    }
     if (state.activeSheet is ReadBookSheet.AiCondense) {
         AiCondenseSheet(
             show = visibleState.findSheet<ReadBookSheet.AiCondense>() != null,
