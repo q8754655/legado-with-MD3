@@ -167,7 +167,12 @@ fun ParagraphCommentSheet(
                             verticalArrangement = Arrangement.Top,
                         ) {
                             items(comments.size, key = { idx -> comments[idx].id.ifBlank { "c$idx" } }) { idx ->
-                                CommentEntry(comments[idx])
+                                CommentEntry(
+                                    item = comments[idx],
+                                    replyLoader = { reviewId, page ->
+                                        ChapterCommentRepository.loadReplies(book, chapterIndex, reviewId, page)
+                                    },
+                                )
                                 if (idx < comments.size - 1) CommentDivider()
                             }
                             item { Spacer(Modifier.height(10.dp)) }

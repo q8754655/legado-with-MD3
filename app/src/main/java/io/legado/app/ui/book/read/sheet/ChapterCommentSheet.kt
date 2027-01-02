@@ -90,8 +90,8 @@ fun ChapterCommentSheet(
             result == null || !result!!.ok -> {
                 val msg = result?.message?.ifBlank { null } ?: "本章暂无本章说"
                 val data = result
-                if (data != null && (data.images.isNotEmpty() || data.groups.isNotEmpty())) {
-                    CommentContentBody(data = data)
+                if (data != null && data.groups.isNotEmpty()) {
+                    CommentContentBody(data = data, book = book, chapterIndex = chapterIndex)
                 } else {
                     Column(
                         modifier = Modifier
@@ -115,18 +115,21 @@ fun ChapterCommentSheet(
             }
 
             else -> {
-                CommentContentBody(data = result!!)
+                CommentContentBody(data = result!!, book = book, chapterIndex = chapterIndex)
             }
         }
     }
 }
 
 @Composable
-private fun CommentContentBody(data: ChapterCommentRepository.Result) {
+private fun CommentContentBody(
+    data: ChapterCommentRepository.Result,
+    book: Book,
+    chapterIndex: Int,
+) {
     val rows = remember(data) {
         buildList<Any> {
             add(HeaderRow(data))
-            if (data.images.isNotEmpty()) add(ImageRow(data.images))
             data.groups.forEach { group ->
                 add(GroupHeader(group.paragraphIndex, group.count))
                 val quote = quoteFor(group.paragraphIndex, data.paragraphs)
@@ -170,37 +173,6 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                     }
                 }
 
-                is ImageRow -> {
-                    Column(
-                        modifier = Modifier.padding(bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        AppText(
-                            text = "书友配图 · 来自本章说",
-                            style = LegadoTheme.typography.labelSmall,
-                            color = LegadoTheme.colorScheme.primary,
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            row.urls.forEach { url ->
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 96.dp, height = 132.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(LegadoTheme.colorScheme.surfaceContainerHigh),
-                                )
-                            }
-                        }
-                    }
-                }
-
                 is GroupHeader -> {
                     Row(
                         modifier = Modifier
@@ -234,7 +206,12 @@ private fun CommentContentBody(data: ChapterCommentRepository.Result) {
                 }
 
                 is CommentRow -> {
-                    CommentEntry(row.item)
+                    CommentEntry(
+                        item = row.item,
+                        replyLoader = { reviewId, page ->
+                            ChapterCommentRepository.loadReplies(book, chapterIndex, reviewId, page)
+                        },
+                    )
                     if (rows.getOrNull(idx + 1) is CommentRow) CommentDivider()
                 }
             }
@@ -249,7 +226,6 @@ private fun quoteFor(paragraphIndex: Int, paragraphs: List<String>): String {
 }
 
 private data class HeaderRow(val data: ChapterCommentRepository.Result)
-private data class ImageRow(val urls: List<String>)
 private data class GroupHeader(val paragraphIndex: Int, val count: Int)
 private data class QuoteRow(val paragraphIndex: Int, val quote: String)
 private data class CommentRow(val item: ChapterCommentRepository.CommentItem)

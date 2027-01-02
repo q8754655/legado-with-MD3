@@ -46,7 +46,29 @@ object ChapterCommentRepository {
         val likeCount: Int,
         val time: String,
         val quoteContent: String,
+        /** 书友配图 / 表情包图片（起点 imageDetail，退回 imagePre） */
+        val imageUrl: String = "",
+        /** 楼中楼回复总数（起点 rootReviewReplyCount，含 replies 预览） */
+        val replyCount: Int = 0,
+        /** 楼中楼回复预览（起点 reviewlist4m.replyList 默认只给前 2 条；展开全部后由 loadReplies 换成全量） */
+        val replies: List<CommentItem> = emptyList(),
+        /** 楼中楼回复对象昵称（"回复 @xx"）；主楼为空 */
+        val replyToName: String = "",
     )
+
+    /** 楼中楼一页（起点 quotereviewlist）。 */
+    data class ReplyPage(
+        val ok: Boolean,
+        val page: Int = 1,
+        val total: Int = 0,
+        val isEnd: Boolean = true,
+        val items: List<CommentItem> = emptyList(),
+        val message: String = "",
+    )
+
+    /** 起点表情 [fn=N]（1..64）对应的图片地址；UI 渲染内联表情用。 */
+    fun qidianEmojiUrl(faceId: Int): String? =
+        if (faceId in 1..64) "https://qdfepccdn.qidian.com/gtimg/app_emoji_new/newface_$faceId.png" else null
 
     data class ParagraphGroup(
         val paragraphIndex: Int,
@@ -388,20 +410,7 @@ object ChapterCommentRepository {
                 val list = d.arr("list")
                 list.forEach { el ->
                     if (!el.isJsonObject) return@forEach
-                    val o = el.asJsonObject
-                    val text = o.str("content").replace(Regex("\\[(?:fn|em)=\\d+]"), "").trim()
-                    if (text.isNotEmpty()) {
-                        comments += CommentItem(
-                            id = o.str("reviewId"),
-                            paragraphIndex = paragraphIndex,
-                            nickName = o.str("nickName").ifBlank { "书友" },
-                            avatar = o.str("avatar"),
-                            content = text,
-                            likeCount = o.int("likeCount"),
-                            time = formatTime(o.str("createTime")),
-                            quoteContent = o.str("quoteContent"),
-                        )
-                    }
+                    parseQidianComment(el.asJsonObject, paragraphIndex)?.let { comments += it }
                 }
                 val isEnd = d.get("isEnd")?.let { el ->
                     runCatching { el.asInt == 1 || el.asBoolean }.getOrDefault(false)
@@ -441,6 +450,89 @@ object ChapterCommentRepository {
                 paragraphs = paragraphs, localBook = localBook,
             )
         }
+    }
+
+    /**
+     * 起点楼中楼：点「查看全部 N 条回复」时按需拉某条主评论的全部回复。
+     * 接口 webcommon/chapterreview/quotereviewlist（每页 10 条，isEnd=1 结束）。
+     */
+    suspend fun loadReplies(
+        book: Book,
+        chapterIndex: Int,
+        reviewId: String,
+        page: Int = 1,
+    ): ReplyPage = withContext(Dispatchers.IO) {
+        if (reviewId.isBlank()) {
+            return@withContext ReplyPage(ok = false, page = page, isEnd = true, message = "评论 ID 为空")
+        }
+        val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, chapterIndex)
+            ?: return@withContext ReplyPage(ok = false, page = page, isEnd = true, message = "未找到当前章节")
+        val target = runCatching { resolveTarget(book, chapter) }.getOrNull()
+            ?: return@withContext ReplyPage(ok = false, page = page, isEnd = true, message = "未匹配到起点同名书")
+        runCatching {
+            val csrf = ensureQidianCsrf(target.bookId)
+            val referer = "https://m.qidian.com/chapter/${target.bookId}/${target.chapterId}/"
+            val url = "https://m.qidian.com/webcommon/chapterreview/quotereviewlist" +
+                "?bookId=${target.bookId}&chapterId=${target.chapterId}" +
+                "&reviewId=${URLEncoder.encode(reviewId, "UTF-8")}&page=$page&_csrfToken=$csrf"
+            val json = getQidianJson(url, referer)
+            val d = json.obj("data") ?: error("起点回复接口无数据")
+            val items = d.arr("list").mapNotNull { el ->
+                if (el.isJsonObject) parseQidianComment(el.asJsonObject, 0, isReply = true) else null
+            }
+            val isEnd = d.get("isEnd")?.let { el ->
+                runCatching { el.asInt == 1 || el.asBoolean }.getOrDefault(false)
+            } ?: items.isEmpty()
+            val total = d.int("total").let { if (it > 0) it else items.size }
+            ReplyPage(ok = true, page = page, total = total, isEnd = isEnd || items.isEmpty(), items = items)
+        }.getOrElse { e ->
+            wbcc("loadReplies err: ${e.localizedMessage}")
+            ReplyPage(ok = false, page = page, isEnd = true, message = e.localizedMessage ?: "回复获取失败")
+        }
+    }
+
+    /**
+     * 起点单条评论对象 → CommentItem：
+     * - 保留 [fn=N] 表情标记（UI 渲染成内联小图，不认识的编号原样显示）；
+     * - 配图 / 表情包图片取 imageDetail，退回 imagePre；
+     * - 主楼解析 replyList（预览≤2条）+ rootReviewReplyCount（回复总数），回复自身无楼中楼。
+     */
+    private fun parseQidianComment(
+        o: JsonObject,
+        paragraphIndex: Int,
+        isReply: Boolean = false,
+    ): CommentItem? {
+        val content = o.str("content").trim()
+        val img = o.str("imageDetail").ifBlank { o.str("imagePre") }
+            .let { if (it.startsWith("http", ignoreCase = true)) it else "" }
+        if (content.isEmpty() && img.isEmpty()) return null
+        val replies = if (isReply) emptyList() else o.arr("replyList").mapNotNull { el ->
+            if (el.isJsonObject) parseQidianComment(el.asJsonObject, paragraphIndex, isReply = true) else null
+        }
+        val replyTotal = if (isReply) 0 else maxOf(o.int("rootReviewReplyCount"), replies.size)
+        val quoteNick = o.str("quoteNickName").trim()
+        return CommentItem(
+            id = o.str("reviewId"),
+            paragraphIndex = paragraphIndex,
+            nickName = o.str("nickName").ifBlank { "书友" },
+            avatar = o.str("avatar"),
+            content = content,
+            likeCount = o.int("likeCount"),
+            time = formatQidianTime(o.str("createTime")),
+            quoteContent = o.str("quoteContent"),
+            imageUrl = img,
+            replyCount = replyTotal,
+            replies = replies,
+            replyToName = if (isReply) quoteNick else "",
+        )
+    }
+
+    /** 起点时间两种格式：reviewlist4m 是毫秒时间戳串，quotereviewlist 是 "yyyy-MM-dd HH:mm:ss"。 */
+    private fun formatQidianTime(raw: String): String {
+        if (raw.isBlank()) return ""
+        raw.toLongOrNull()?.let { return formatTime(raw) }
+        return Regex("""^\d{4}-(\d{2}-\d{2})[ T](\d{2}:\d{2})""").find(raw)
+            ?.let { "${it.groupValues[1]} ${it.groupValues[2]}" } ?: raw
     }
 
     /** 解析书源对应的起点 bookId/chapterId（在线起点书 或 本地书匹配起点同名书）。 */
@@ -813,20 +905,7 @@ object ChapterCommentRepository {
                 val o = el.asJsonObject
                 val img = o.str("imagePre").ifBlank { o.str("imageDetail") }
                 if (img.startsWith("http", ignoreCase = true) && images.size < 8) images.add(img)
-                val content = o.str("content")
-                    .replace(Regex("\\[(?:fn|em)=\\d+]"), "")
-                    .trim()
-                if (content.isEmpty()) return@mapNotNull null
-                CommentItem(
-                    id = o.str("reviewId"),
-                    paragraphIndex = seg.paragraphId,
-                    nickName = o.str("nickName").ifBlank { "书友" },
-                    avatar = o.str("avatar"),
-                    content = content,
-                    likeCount = o.int("likeCount"),
-                    time = formatTime(o.str("createTime")),
-                    quoteContent = o.str("quoteContent"),
-                )
+                parseQidianComment(o, seg.paragraphId)
             }
             if (comments.isNotEmpty()) {
                 groups.add(ParagraphGroup(seg.paragraphId, seg.count, comments))
