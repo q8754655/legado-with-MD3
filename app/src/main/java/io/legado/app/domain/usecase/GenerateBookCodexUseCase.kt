@@ -822,10 +822,10 @@ class GenerateBookCodexUseCase(
             }
             d.sys?.let { s ->
                 if (type == "other" && s.type != "other") type = s.type
-                sysName = pickLong(sysName, s.name, 30)
-                shelfTitle = pickLong(shelfTitle, s.shelfName, 16)
-                ladder = pickLong(ladder, s.ladder, 12)
-                note = pickLong(note, s.note, 80)
+                sysName = pickLong(sysName, cleanSysText(s.name), 30)
+                shelfTitle = pickLong(shelfTitle, cleanSysText(s.shelfName), 16)
+                ladder = pickLong(ladder, cleanSysText(s.ladder), 12)
+                note = pickLong(note, cleanSysText(s.note), 80)
             }
             d.entries.forEach { e -> if (e.shelf.isNotBlank()) hintedShelves.add(e.shelf) }
         }
@@ -974,7 +974,7 @@ class GenerateBookCodexUseCase(
         if (rule || catRule) return CodexPresets.T_GUIZE
         val powerCat = cat.contains("天赋") || cat.contains("技能") || cat.contains("强化") ||
             cat.contains("血统") || cat.contains("异能") || cat.contains("能力")
-        if (powerCat && (sh == CodexPresets.T_GONGFa || sh == CodexPresets.T_YINENG || sh == CodexPresets.T_FASHU || sh.isBlank())) {
+        if (powerCat && (sh == CodexPresets.T_GONGFA || sh == CodexPresets.T_YINENG || sh == CodexPresets.T_FASHU || sh.isBlank())) {
             return CodexPresets.T_QIANGHUA
         }
         return sh
@@ -1374,7 +1374,7 @@ class GenerateBookCodexUseCase(
         private const val TASK_ENRICH = "codex_enrich"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
         const val VERSION = "codex_v1"
-        const val AGG_VERSION = "codex_agg_v1"
+        const val AGG_VERSION = "codex_agg_v2"
         private const val ENRICH_VERSION = "codex_enrich_v1"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
