@@ -288,8 +288,10 @@ private fun ImageHitCell(
 }
 
 /**
- * 搜图默认关键词：有角色标签/属性时拼上最有辨识度的前两个词（「韩立 剑修 冷峻」），
- * 没有时补「演员 写真」偏向真人形象照。用户仍可在输入框里手动改。
+ * 搜图默认关键词：**只限明星/演员真人**（用户 2027-01-02 定：搜图只找明星）。
+ * 有角色标签/属性时拼上最有辨识度的前两个词（「韩立 剑修 冷峻 明星」），
+ * 没有时用「角色名 明星 写真」。末尾统一带「明星」限定，避免搜到动漫插画/路人照。
+ * 用户仍可在输入框里手动改。
  */
 internal fun buildCharacterImageDefaultQuery(name: String, tags: List<String>): String {
     val n = name.trim()
@@ -301,7 +303,7 @@ internal fun buildCharacterImageDefaultQuery(name: String, tags: List<String>): 
         .distinct()
         .take(2)
         .toList()
-    return if (words.isNotEmpty()) "$n ${words.joinToString(" ")}" else "$n 演员 写真"
+    return if (words.isNotEmpty()) "$n ${words.joinToString(" ")} 明星" else "$n 明星 写真"
 }
 
 private val IMAGE_SEARCH_STOP_TAGS = setOf(

@@ -75,6 +75,10 @@ object ChapterCommentRepository {
     private const val CACHE_MAX = 40
     private const val UA_MOBILE =
         "Mozilla/5.0 (Linux; Android 14; 23116PN5BC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    private const val UA_DESKTOP =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    /** 飞卢书评最多翻页数（防超长书评区无限翻页） */
+    private const val MAX_FEILU_PAGES = 8
     private val PAGE_CONTEXT =
         Regex("""vite-plugin-ssr_pageContext"\s+type="application/json">([\s\S]*?)</script>""")
     private val DATE_FORMAT = SimpleDateFormat("MM-dd", Locale.CHINA)
@@ -597,14 +601,18 @@ object ChapterCommentRepository {
             ?: Regex("""faloo\.com/(\d{4,})(?:[?_/#]|$)""").find(url)?.groupValues?.get(1)
     }
 
-    /** 飞卢页面可能是 JS 下发 C3VK cookie 的挑战页（<2KB、含 document.cookie/window.open），写入 cookie 重试一次。 */
+    /**
+     * 飞卢页面可能是 JS 下发 C3VK cookie 的挑战页（<2KB、含 document.cookie/window.open），写入 cookie 重试一次。
+     * 用桌面 UA 抓：PC 页面带「共X页 Y条」总数与每页约 50 条（移动 UA 无总数文本且每页更少）；
+     * 两种 UA 的 DOM（div.litem / c_CommentID / show_comment_content）一致。
+     */
     private fun getFeiluHtml(url: String): String? {
         for (attempt in 0..1) {
             val text = runCatching {
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", UA_MOBILE)
-                    .header("Referer", "https://wap.faloo.com/")
+                    .header("User-Agent", UA_DESKTOP)
+                    .header("Referer", "https://www.faloo.com/")
                     .header("Accept-Language", "zh-CN,zh;q=0.9")
                     .build()
                 client.newCall(req).execute().use { resp ->
@@ -652,22 +660,44 @@ object ChapterCommentRepository {
             .split('\n').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
     }
 
-    /** 飞卢全书书评（p.faloo.com/3_<bookId>_0_<page>.html，gbk，每页约 50 条）。 */
+    /**
+     * 飞卢全书书评（p.faloo.com/3_<bookId>_0_<page>.html，gbk，桌面 UA 每页约 40–50 条）。
+     * 第 1 页同步抓取并解析「共X页 Y条」总数；其余页按总页数并发抓（最多 8 页）。
+     */
     private fun fetchFeiluReviews(
         bookId: String,
         book: Book,
         chapter: BookChapter,
         chapterContent: String?,
     ): Result {
-        val comments = mutableListOf<CommentItem>()
+        fun pageUrl(p: Int) = "https://p.faloo.com/3_${bookId}_0_$p.html"
+        val first = getFeiluHtml(pageUrl(1))
         var total = 0
-        for (page in 1..3) {
-            val html = getFeiluHtml("https://p.faloo.com/3_${bookId}_0_$page.html") ?: break
-            if (page == 1) {
-                total = Regex("""共(\d+)页[^）)]*?(\d+)条""").find(html)
-                    ?.let { it.groupValues[2].toIntOrNull() } ?: 0
+        var pageCount = 3
+        if (first != null) {
+            Regex("""共(\d+)页[^）)]*?(\d+)条""").find(first)?.let { m ->
+                pageCount = (m.groupValues[1].toIntOrNull() ?: 3).coerceIn(1, MAX_FEILU_PAGES)
+                total = m.groupValues[2].toIntOrNull() ?: 0
             }
-            var added = 0
+        }
+        val pages = arrayOfNulls<String>(MAX_FEILU_PAGES)
+        pages[0] = first
+        if (first != null && pageCount > 1) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+            try {
+                val futures = (2..pageCount).map { p ->
+                    p to pool.submit(java.util.concurrent.Callable { getFeiluHtml(pageUrl(p)) })
+                }
+                futures.forEach { (p, f) ->
+                    runCatching { pages[p - 1] = f.get(25, TimeUnit.SECONDS) }
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+        val comments = mutableListOf<CommentItem>()
+        for (p in 1..pageCount) {
+            val html = pages[p - 1] ?: continue
             html.split("<div class='litem'").drop(1).forEach { block ->
                 val id = Regex("""c_CommentID='(\d+)'""").find(block)?.groupValues?.get(1) ?: return@forEach
                 val nick = Regex("""c_NickName='([^']*)'""").find(block)?.groupValues?.get(1)
@@ -689,9 +719,7 @@ object ChapterCommentRepository {
                     time = date,
                     quoteContent = "",
                 )
-                added++
             }
-            if (added == 0) break
         }
         val shown = if (total > 0) total else comments.size
         return Result(

@@ -66,6 +66,7 @@ import io.legado.app.domain.model.TechState
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -300,9 +301,18 @@ internal class ArchiveArtState(
                         AiCapability.IMAGE_GENERATION in AiImageModels.capabilities(m.modelId, m.capabilities)
                     } ?: error("请先在「AI 设置」里添加支持生图的模型")
                 val config = profileGateway.getModelConfig(model.id) ?: error("生图模型配置不可用")
-                val out = imageGateway.generate(
-                    AiImageRequest(model = config, prompt = card.artPrompt.ifBlank { card.title })
-                )
+                // 免费生图模型偶发限流/超时：失败自动重试一次（等 800ms）再报错
+                val out = runCatching {
+                    imageGateway.generate(
+                        AiImageRequest(model = config, prompt = card.artPrompt.ifBlank { card.title })
+                    )
+                }.getOrElse { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    delay(800)
+                    imageGateway.generate(
+                        AiImageRequest(model = config, prompt = card.artPrompt.ifBlank { card.title })
+                    )
+                }
                 withContext(Dispatchers.IO) {
                     val bmp = BitmapFactory.decodeByteArray(out.bytes, 0, out.bytes.size)
                         ?: error("生图结果无法解码")
@@ -397,6 +407,7 @@ internal fun GlassCardOverlay(
     art: ArchiveArtState,
     onClose: () -> Unit,
     onJump: (Int) -> Unit,
+    onOpenItems: (() -> Unit)? = null,
 ) {
     val grade = gradeStyle(card.grade)
     val artUri = if (card.artKey.isNotBlank()) art.images[card.artKey] else null
@@ -606,10 +617,17 @@ internal fun GlassCardOverlay(
                         }
                         if (card.history.size > 5) {
                             Text(
-                                "…还有 ${card.history.size - 5} 条，完整沿革可在「全书物品」总览查看",
-                                color = Color(0xFFA99FBB),
+                                "…还有 ${card.history.size - 5} 条，点此看「全书物品」完整沿革 ›",
+                                color = if (onOpenItems != null) accent.compositeWhite() else Color(0xFFA99FBB),
                                 fontSize = 9.5.sp,
-                                modifier = Modifier.padding(top = 2.dp),
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clickable(enabled = onOpenItems != null) {
+                                        onOpenItems?.let {
+                                            onClose()
+                                            it()
+                                        }
+                                    },
                             )
                         }
                     }

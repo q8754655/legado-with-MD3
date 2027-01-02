@@ -182,14 +182,23 @@ fun BookArchiveScreen(
                                 onClick = {
                                     state.archive?.let { arc ->
                                         runCatching {
-                                            val name = "《${safeExportFileName(state.bookName)}》伴读档案.jpg"
-                                            val bmp = ArchiveExportImage.render(arc, state.bookName, state.author)
-                                            val saved = runCatching {
-                                                saveArchiveImageToDownloads(ctx, name, bmp)
-                                            }.getOrDefault(false)
-                                            bmp.recycle()
-                                            if (saved) ctx.toastOnUi("长图已保存到 Download/阅读MD3导出")
-                                            else ctx.toastOnUi("长图导出失败（需 Android 10+）")
+                                            val base = "《${safeExportFileName(state.bookName)}》伴读档案"
+                                            val pages = ArchiveExportImage.renderPages(arc, state.bookName, state.author)
+                                            var savedCount = 0
+                                            pages.forEachIndexed { i, bmp ->
+                                                val name = if (pages.size == 1) "$base.jpg" else "${base}_${i + 1}.jpg"
+                                                val ok = runCatching {
+                                                    saveArchiveImageToDownloads(ctx, name, bmp)
+                                                }.getOrDefault(false)
+                                                bmp.recycle()
+                                                if (ok) savedCount++
+                                            }
+                                            if (savedCount == pages.size) {
+                                                if (pages.size == 1) ctx.toastOnUi("长图已保存到 Download/阅读MD3导出")
+                                                else ctx.toastOnUi("长图共 ${pages.size} 页已保存到 Download/阅读MD3导出")
+                                            } else {
+                                                ctx.toastOnUi("长图导出失败（需 Android 10+）")
+                                            }
                                         }.onFailure { e ->
                                             ctx.toastOnUi("导图失败：${e.localizedMessage ?: "未知错误"}")
                                         }
@@ -284,6 +293,7 @@ fun BookArchiveScreen(
                     popupCard = null
                     onJumpToChapter(idx)
                 },
+                onOpenItems = { showItems = true },
             )
         }
     }
