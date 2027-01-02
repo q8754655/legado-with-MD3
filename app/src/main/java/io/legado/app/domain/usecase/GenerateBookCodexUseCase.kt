@@ -992,7 +992,7 @@ class GenerateBookCodexUseCase(
             if (raw.name.trim() in shelfNames || raw.name.trim().endsWith("库") && raw.name.trim().length <= 4 && cat.contains("技能") || raw.name.trim()=="道具库" || raw.name.trim()=="技能库") return@mapNotNull null
             // 纯属性条目（如「妖精系」「龙系」 cat=属性）→ 丢（属性写进灵兽 ex 即可）
             if (cat.contains("属性") && (raw.name.trim().endsWith("系") || raw.name.trim() == "属性")) return@mapNotNull null
-            raw.copy(category = cat)
+            raw.copy(category = cat, extras = sanitizeExtras(raw.extras))
         }
         // 书架：以模板书架为准（模板决定本书有哪些阁），词条按模板规则归位
         val shelfMap = LinkedHashMap<String, CodexShelf>()
@@ -1166,6 +1166,30 @@ class GenerateBookCodexUseCase(
             }
             else -> pick(sh, CodexPresets.T_OTHER)
         }
+    }
+
+    /** 清洗 ex 题材字段（历史缓存里可能残留 "字段"/"内容"/"k"/"v" 占位键，成对还原为真实字段）。 */
+    private fun sanitizeExtras(list: List<CodexExtra>): List<CodexExtra> {
+        if (list.isEmpty()) return emptyList()
+        val out = ArrayList<CodexExtra>()
+        var pending: String? = null
+        list.forEach { x ->
+            val k = x.label.trim()
+            val v = x.value.trim()
+            when {
+                k == "字段" || k == "字段名" || k == "field" -> pending = v
+                k == "内容" || k == "value" || k == "content" || k == "v" -> {
+                    val f = pending
+                    if (!f.isNullOrBlank() && v.isNotBlank() && f !in EX_JUNK_LABELS) {
+                        out.add(CodexExtra(clip(f, 12), clip(v, 44)))
+                    }
+                    pending = null
+                }
+                k == "k" || k == "key" -> pending = v
+                k !in EX_JUNK_LABELS && v.isNotBlank() -> out.add(CodexExtra(clip(k, 12), clip(v, 44)))
+            }
+        }
+        return out.distinctBy { it.label }.take(10)
     }
 
     private fun itemName(nameIn: String): Boolean {
@@ -1723,7 +1747,7 @@ class GenerateBookCodexUseCase(
         private const val TASK_TPL = "codex_tpl"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
         const val VERSION = "codex_v3"
-        const val AGG_VERSION = "codex_agg_v6"
+        const val AGG_VERSION = "codex_agg_v7"
         private const val ENRICH_VERSION = "codex_enrich_v3"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
