@@ -84,7 +84,10 @@ class GenerateBookCodexUseCase(
         }
         val rebuilt = runCatching { reaggregate(bookUrl) }.getOrNull()
         if (rebuilt != null) return rebuilt
-        return latest?.let { runCatching { BookCodex.fromJson(it.output.orEmpty()) }.getOrNull() }
+        // 旧版本 final（AGG_VERSION 不符）且无法离线重聚合时返回 null，交给上层重新整理，避免继续展示旧缓存
+        return if (latest?.promptHash == AGG_VERSION) {
+            latest.let { runCatching { BookCodex.fromJson(it.output.orEmpty()) }.getOrNull() }
+        } else null
     }
 
     /** 仅用已缓存的块 delta + 补全缓存离线重聚合（不调 AI）。 */
@@ -722,7 +725,7 @@ class GenerateBookCodexUseCase(
             shelf = CodexPresets.normalizeShelf(o.jStr("sh").ifBlank { o.jStr("shelf") }),
             name = name,
             aliases = base.aliases.map { clip(cleanVal(it), 30) }.filter { it.isNotEmpty() && normKey(it) != normKey(name) }.distinctBy { normKey(it) }.take(6),
-            category = clip(cleanVal(base.category), 12),
+            category = cleanCategory(base.category),
             summary = clip(cleanVal(base.summary), 70),
             abilities = abilities,
             tiers = tiers,
@@ -809,6 +812,7 @@ class GenerateBookCodexUseCase(
         val real = deltas.filter { !it.skipped }.sortedBy { it.from }
         // 1) 体系信息 & 书架线索
         var type = "other"
+        val typeVotes = HashMap<String, Int>()
         var sysName = ""
         var shelfTitle = ""
         var ladder = ""
@@ -821,7 +825,7 @@ class GenerateBookCodexUseCase(
                 if (!modelShelves.containsKey(s.id)) modelShelves[s.id] = s
             }
             d.sys?.let { s ->
-                if (type == "other" && s.type != "other") type = s.type
+                if (s.type != "other") typeVotes[s.type] = (typeVotes[s.type] ?: 0) + 1
                 sysName = pickLong(sysName, cleanSysText(s.name), 30)
                 shelfTitle = pickLong(shelfTitle, cleanSysText(s.shelfName), 16)
                 ladder = pickLong(ladder, cleanSysText(s.ladder), 12)
@@ -829,6 +833,7 @@ class GenerateBookCodexUseCase(
             }
             d.entries.forEach { e -> if (e.shelf.isNotBlank()) hintedShelves.add(e.shelf) }
         }
+        typeVotes.maxByOrNull { it.value }?.let { type = it.key }
 
         // 2) 词条归并（同名 / 别名）
         val byKey = LinkedHashMap<String, CodexEntry>()
@@ -907,9 +912,14 @@ class GenerateBookCodexUseCase(
         return Merged(sys, modelShelves.values.toList(), list)
     }
 
-    private fun finalize(merged: Merged, entriesIn: List<CodexEntry>, totalCh: Int, analyzedTo: Int): BookCodex {
+    private fun finalize(merged: Merged, entriesInIn: List<CodexEntry>, totalCh: Int, analyzedTo: Int): BookCodex {
         val sys = merged.sys
         val type = sys.type
+        // 清洗：分类占位词回显、地点/人物/势力等纯杂物词条不进设定集
+        val entriesIn = entriesInIn.mapNotNull { raw ->
+            val e = raw.copy(category = cleanCategory(raw.category))
+            if (e.category in JUNK_CATEGORIES) null else e
+        }
         // 书架：预设打底 + 模型自定义（只补充不覆盖预设名） + 词条实际用到的
         val shelfMap = LinkedHashMap<String, CodexShelf>()
         CodexPresets.defaultShelves(type).forEachIndexed { i, s -> shelfMap[s.id] = s.copy(order = i) }
@@ -959,25 +969,83 @@ class GenerateBookCodexUseCase(
     }
 
     /**
+     * 词条 category 清洗：模型经常把提示词里的示例说明原样回显（"品阶/属性/系别（不超过8字）"），
+     * 或回显书架释义（"灵兽/宠物/精灵/战兽"），一律当空；带括号说明的截掉括号部分。
+     */
+    private fun cleanCategory(raw: String): String {
+        var t = cleanVal(raw)
+        if (t.isEmpty()) return ""
+        val cut = t.indexOfAny(charArrayOf('（', '('))
+        if (cut > 0) t = t.substring(0, cut).trim()
+        if (t.contains("不超过")) return ""
+        if (t.contains("系别") || t.contains("阶位") || t.contains("类别（")) return ""
+        if (t in CAT_PLACEHOLDERS) return ""
+        return clip(t, 12)
+    }
+
+    /**
      * 按体系类型做书架归一（代码兜底，弥补小模型的分类漂移）：
      *  - 无限流/规则怪谈：守则/规则/禁忌 → 规则录(guize)；天赋/技能/强化/血统类且落在 功法/异能/法术 → 强化谱(qianghua)
-     *  - 其它题材：不动（修真功法留在藏经阁、异能留在异能阁）
+     *  - 诡秘/途径：序列/魔药/非凡/途径类 → 灰雾之上(tujing)；怪物/封印物 → 怪物志(guaiwu)；其余越界书架归途径
+     *  - 修仙/武道/异能/魔法/御兽/系统：只保留本题材允许的书架，越界的统一回到主架（或题材内合理书架）
      */
     private fun normalizeShelfByType(type: String, e: CodexEntry): String {
         val sh = e.shelf
-        if (type != "infinite") return sh
         val name = e.name
         val cat = e.category
-        val rule = name.startsWith("守则") || name.startsWith("规则") || name.startsWith("禁忌") ||
-            name.startsWith("条例") || name.startsWith("须知") || name.contains("守则：") || name.contains("守则:")
-        val catRule = cat.contains("规则") || cat.contains("禁忌") || cat.contains("守则")
-        if (rule || catRule) return CodexPresets.T_GUIZE
-        val powerCat = cat.contains("天赋") || cat.contains("技能") || cat.contains("强化") ||
-            cat.contains("血统") || cat.contains("异能") || cat.contains("能力")
-        if (powerCat && (sh == CodexPresets.T_GONGFA || sh == CodexPresets.T_YINENG || sh == CodexPresets.T_FASHU || sh.isBlank())) {
-            return CodexPresets.T_QIANGHUA
+        val key = name + cat
+        when (type) {
+            "infinite" -> {
+                val rule = name.startsWith("守则") || name.startsWith("规则") || name.startsWith("禁忌") ||
+                    name.startsWith("条例") || name.startsWith("须知") || name.contains("守则：") || name.contains("守则:")
+                val catRule = cat.contains("规则") || cat.contains("禁忌") || cat.contains("守则")
+                if (rule || catRule) return CodexPresets.T_GUIZE
+                val powerCat = cat.contains("天赋") || cat.contains("技能") || cat.contains("强化") ||
+                    cat.contains("血统") || cat.contains("异能") || cat.contains("能力")
+                if (powerCat && (sh == CodexPresets.T_GONGFA || sh == CodexPresets.T_YINENG || sh == CodexPresets.T_FASHU || sh.isBlank())) {
+                    return CodexPresets.T_QIANGHUA
+                }
+                return when (sh) {
+                    CodexPresets.T_SHIJIE, CodexPresets.T_GUIZE, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER -> sh
+                    else -> CodexPresets.T_QIANGHUA
+                }
+            }
+            "pathway" -> {
+                // 诡秘型：序列/魔药/非凡/途径相关一律归途径阁；怪物/封印物类归怪物志；其余两不分也归途径
+                if (key.contains("序列") || key.contains("魔药") || key.contains("途径") || key.contains("非凡") ||
+                    key.contains("占卜") || key.contains("仪式")
+                ) return CodexPresets.T_TUJING
+                return when (sh) {
+                    CodexPresets.T_GUAIWU -> CodexPresets.T_GUAIWU
+                    CodexPresets.T_OTHER -> CodexPresets.T_OTHER
+                    CodexPresets.T_TUJING -> CodexPresets.T_TUJING
+                    CodexPresets.T_GONGFA, CodexPresets.T_YINENG, CodexPresets.T_FASHU,
+                    CodexPresets.T_LINGSHOU, CodexPresets.T_SHIJIE, CodexPresets.T_GUIZE, CodexPresets.T_QIANGHUA, "" -> CodexPresets.T_TUJING
+                    else -> sh
+                }
+            }
+            "xiuxian", "martial" -> return when (sh) {
+                CodexPresets.T_GONGFA, CodexPresets.T_LINGSHOU, CodexPresets.T_GUAIWU, CodexPresets.T_QIANGHUA, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_GONGFA }
+                else -> CodexPresets.T_GONGFA
+            }
+            "power" -> return when (sh) {
+                CodexPresets.T_YINENG, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_YINENG }
+                else -> CodexPresets.T_YINENG
+            }
+            "magic" -> return when (sh) {
+                CodexPresets.T_FASHU, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_FASHU }
+                else -> CodexPresets.T_FASHU
+            }
+            "pet" -> return when (sh) {
+                CodexPresets.T_LINGSHOU, CodexPresets.T_QIANGHUA, CodexPresets.T_GUAIWU, CodexPresets.T_OTHER, "" -> sh.ifBlank { CodexPresets.T_LINGSHOU }
+                else -> CodexPresets.T_LINGSHOU
+            }
+            "system" -> return when (sh) {
+                CodexPresets.T_QIANGHUA, CodexPresets.T_OTHER -> sh
+                else -> CodexPresets.T_QIANGHUA
+            }
+            else -> return sh
         }
-        return sh
     }
 
     // ---- 词条合并 ----
@@ -1373,9 +1441,9 @@ class GenerateBookCodexUseCase(
         private const val TASK_DELTA = "codex_delta"
         private const val TASK_ENRICH = "codex_enrich"
         private const val TASK_ARCHIVE_FINAL = "archive_final"
-        const val VERSION = "codex_v1"
-        const val AGG_VERSION = "codex_agg_v2"
-        private const val ENRICH_VERSION = "codex_enrich_v1"
+        const val VERSION = "codex_v2"
+        const val AGG_VERSION = "codex_agg_v3"
+        private const val ENRICH_VERSION = "codex_enrich_v2"
         private const val BLOCK_CHAPTERS = 10
         private const val MIN_BLOCK_CHARS = 800
         private const val MIN_REAL_CHAPTER_CHARS = 100
@@ -1393,6 +1461,15 @@ class GenerateBookCodexUseCase(
             "体系名", "体系名称", "题材阁名", "阁名", "阶梯叫法", "一句话概括本书体系", "概括本书体系",
             "体系", "xx", "xxx", "示例", "名称", "描述", "简介", "可空",
         )
+        private val CAT_PLACEHOLDERS = setOf(
+            "品阶/属性/系别", "分类/品阶/属性/系别", "分类/品阶/属性/系别/阶位", "分类/品阶",
+            "灵兽/宠物/精灵/战兽", "规则/禁忌/怪谈守则", "其他体系设定", "其它体系设定",
+            "层次/阶段", "品阶", "分类",
+        )
+        /** 模型越界抽到的纯杂物词条（地点/人物/势力等），不属于力量体系设定。 */
+        private val JUNK_CATEGORIES = setOf(
+            "地点", "人物", "角色", "组织", "势力", "门派", "事件", "剧情", "国家",
+        )
 
         private val DELTA_SYSTEM_PROMPT = """
 你是小说设定集的资料员。下面会给你一部小说的一段正文，每章以【本段 k】《章节标题》开头，k 是这块里的章号（1、2、3…）。
@@ -1403,18 +1480,18 @@ class GenerateBookCodexUseCase(
 - yineng：异能、超能力、觉醒天赋（都市异能/末世）
 - fashu：魔法、法术、咒语、奥术、神术（法师/巫师）
 - tujing：非凡途径（诡秘型：多条途径、序列9→0；同一组相邻途径可互换）
-- lingshou：灵兽、宠物、精灵、战兽（御兽/类宝可梦对战：属性、技能、进化阶段）
+- lingshou：灵兽、宠物、精灵、战兽（只限有契约/收服关系、能出战或进化的兽宠；修仙者的功法/剑法/神通不要放这里）
 - shijie：副本、世界、秘境、位面（无限流/主神空间）
 - guize：规则、禁忌、怪谈守则（规则怪谈/无限流）
 - qianghua：血统、强化、兑换技能、系统奖励（无限流/系统流）
-- guaiwu：怪物、诡异、BOSS（图鉴类）
+- guaiwu：怪物、诡异、BOSS、妖兽、封印物（图鉴类）
 - other：其它体系设定
-普通物品、人物、地名、剧情事件不要抽（物品/人物由别的流程负责）。
+普通物品（丹药、秘籍、店铺）、人物、地名、门派势力、剧情事件不要抽（由别的流程负责）。
 每块最多 12 条；同一词条本块多次出现合并成一条。
 
 输出格式（键名固定）：
 {"sys":{"t":"xiuxian|power|magic|pathway|pet|infinite|martial|system|other","n":"体系名","shelf":"题材阁名","ladder":"阶梯叫法","note":"一句话概括本书体系","shelves":[{"id":"shijie","n":"世界志","u":"副本"}]},
- "lib":[{"n":"词条名","sh":"gongfa","cat":"品阶/属性/系别（不超过8字）","sum":"一句话定位（不超过30字）","c":章号,
+ "lib":[{"n":"词条名","sh":"gongfa","cat":"类别（2-6字，如 功法/剑法/异能/法术/序列/灵兽/规则/副本/怪物；禁止照抄这段括号说明）","sum":"一句话定位（不超过30字）","c":章号,
    "ab":[{"n":"能力名","e":"效果（不超过25字）","k":"代价/限制（可省略）"}],
    "tiers":[{"l":"层次/序列/阶段","n":"该层名称（可省略）","e":"该层效果（可省略）"}],
    "ceil":"能修炼到哪一步/最高上限（不超过20字，可省略）",
@@ -1427,10 +1504,11 @@ class GenerateBookCodexUseCase(
 硬性规则：
 1. c 与 ppl.c 填该章开头【本段 k】里的 k（1 到本段章数），不要填章节标题里的数字。
 2. 只写正文里明确写到的内容，禁止编造；原文没写的能力/上限/条件就省略对应字段，不要写「未知/无/暂无」。
-3. sys 只有能从本段判断时才填（不确定就省略 sys 整个字段）；同一本书尽量保持同一种 t。shelf 用题材叫法：修仙=藏经阁、异能=异能阁、魔法=法师塔、诡秘=灰雾之上、御兽=灵兽谱、无限流=轮回手册、武道=武库、系统=系统面板；多书架题材（如无限流）可同时给 shelves 数组（id 从 gongfa/yineng/fashu/tujing/lingshou/shijie/guize/qianghua/guaiwu/other 里选）。
+3. sys 每块都必须输出，其中 t 必填（从九类里选最贴近本书的一种，整本书保持一致）：修仙/玄幻/仙侠/宗门/练气筑基→xiuxian；都市异能/觉醒/末世→power；魔法/巫师/法师/奥术→magic；诡秘/非凡途径/序列/魔药→pathway；御兽/宠物/宝可梦/精灵→pet；无限流/副本/规则怪谈/惊悚求生→infinite；武道/武侠/斗气→martial；系统流→system；实在拿不准才填 other。shelf 用题材叫法：修仙=藏经阁、异能=异能阁、魔法=法师塔、诡秘=灰雾之上、御兽=灵兽谱、无限流=轮回手册、武道=武库、系统=系统面板；多书架题材（如无限流）可同时给 shelves 数组（id 从 gongfa/yineng/fashu/tujing/lingshou/shijie/guize/qianghua/guaiwu/other 里选）。
 4. tiers 写成长阶梯（功法第几层、途径序列几、宠物进化阶段、异能等阶），按从低到高；原文没点到具体层次就不要凭空补数字。
 5. ab 每条词条本段最多列 4 条能力；e/k 原文没写就省略对应字段。
-5.1 书架必须稳定：无限流/规则怪谈书里，守则/规则/禁忌/条例/须知一律放 guize；副本世界/秘境放 shijie；天赋/技能/血统/强化兑换放 qianghua；怪物放 guaiwu；不要把这些塞进 gongfa 或 yineng。御兽/宝可梦书里，灵兽/宠物放 lingshou。
+5.1 书架必须稳定且贴合本书题材：修仙书只用 gongfa（妖兽灵宠可用 lingshou/guaiwu）；异能书只用 yineng（强化/血脉可用 qianghua）；魔法书只用 fashu；诡秘书只用 tujing（怪物/封印物用 guaiwu）；御兽书只用 lingshou（技能可用 qianghua）；无限流/规则怪谈书：守则/规则/禁忌/条例/须知一律放 guize、副本世界/秘境放 shijie、天赋/技能/血统/强化兑换放 qianghua、怪物放 guaiwu，不要塞进 gongfa 或 yineng。
+5.2 cat 只写真实类别词（如 功法、剑法、异能、法术、魔药、序列、灵兽、技能、规则、副本、怪物），不要写「品阶/属性/系别（不超过8字）」这类说明文字。
 6. rel 的 t 只能从词表里原样选一个；to 写目标词条名（前文已有的尽量沿用前文名字）。相邻途径互换写 t=相邻可互换，note 写可互换条件（原文写了才写）。进化链写 t=进化。
 7. ppl 只写本段明确提到的学习者/持有者/契约者/兑换者/创造者；lv 写当时层次。
 8. lingshou（灵兽/宠物）用 ex 写 属性/进化形态/习性/弱点；宠物技能写进 ab。shijie（副本）用 ex 写 类型/难度/人数/通关条件；guize（规则）用 ab 或 ex 写触发条件/违反后果；qianghua（强化/血统）用 ex 写 来源/副作用。
@@ -1442,7 +1520,7 @@ class GenerateBookCodexUseCase(
 请依据词条已有信息与该书公认设定，补全每个词条的设定，输出一个 JSON 对象（不要 markdown 代码块、不要任何解释）。
 
 输出格式（键名固定，n 必须与输入完全一致、顺序一致）：
-{"lib":[{"n":"词条名","sh":"书架id","cat":"分类/品阶/属性/系别（不超过8字）","sum":"一句话定位（20-40字）",
+{"lib":[{"n":"词条名","sh":"书架id","cat":"类别（2-6字，如 功法/剑法/序列/魔药/异能/法术/灵兽/技能/规则/副本/怪物；禁止照抄这段括号说明）","sum":"一句话定位（20-40字）",
  "ab":[{"n":"能力名","e":"效果（10-30字）","k":"代价或限制（可省略）"}],
  "tiers":[{"l":"层次/阶段（如 第一层 / 序列9 / 一阶 / 幼年期）","n":"该层称号（可省略）","e":"该层效果（可省略，10-25字）"}],
  "ceil":"能修炼到哪一步/最高上限（10-20字）",
@@ -1458,7 +1536,8 @@ class GenerateBookCodexUseCase(
 4. ceil 写「能修炼到哪一步」（如「最高第九层，对应筑基圆满」「序列0 真神」）；req 写条件代价（如「需灵根」「需扮演法消化魔药」「契约需灵兽认可」）。没有就省略。
 5. ex 写题材特有字段：灵兽/宠物可写 属性/进化形态/习性/弱点；副本可写 类型/难度/人数/通关条件；血统强化可写 来源/副作用；规则可写 触发条件/违反后果；途径可写 对应序列/魔药主材。只写适用键，没有就省略。
 6. rel 的 t 只能从词表选；to 优先引用输入里「本书已有词条」的名字；诡秘型书里同组相邻途径之间写 t=相邻可互换，note 写可换条件；宠物进化写 t=进化。
-7. 输出必须是完整合法的 JSON（以 { 开头、以 } 结尾），词条数与顺序与输入一致；sh 字段保持输入里的书架不变（不要改书架），除非输入 sh 为空。
+7. 输出必须是完整合法的 JSON（以 { 开头、以 } 结尾），词条数与顺序与输入一致；sh 字段保持输入里的书架不变（不要改书架），除非输入 sh 为空；cat 只写类别词，不要写括号说明。
+8. 只保留力量体系相关的词条内容；如果输入里有明显不是体系设定的地点/人物/普通物品（商铺、丹药、杂物），总结里不要扩写它们。
 """.trimIndent()
     }
 }
